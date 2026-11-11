@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node
+node_modules/
+dist/
+
+# 환경 변수 / 비밀 값
+.env
+.env.*
+!.env.example
+
+# 생성물
+schemas/jsonschema/
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

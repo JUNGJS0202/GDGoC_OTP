@@ -1,0 +1,8 @@
+# push 전에 아래 GitHub 아이디를 실제 팀원 아이디로 바꿀 것.
+# 파일과 일치하는 마지막 규칙이 적용되고, 나열된 사람 중 한 명이 승인하면 된다.
+# 브랜치 보호 규칙에서 "Require review from Code Owners"를 켜야 강제된다.
+
+/schemas/   @AI-github-id @FRONT-github-id @BACKEND1-github-id @BACKEND2-github-id
+/backend/   @BACKEND1-github-id @BACKEND2-github-id
+/ai/        @AI-github-id
+/frontend/  @FRONT-github-id

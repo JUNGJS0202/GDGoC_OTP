@@ -1,0 +1,48 @@
+/* 디자인 토큰 — 색, 반경, 그림자, 글꼴. 화면 스타일은 이 변수만 참조한다.
+ * 뉴모피즘: 카드·버튼이 배경과 같은 색이고, 밝은 그림자(왼쪽 위) + 어두운 그림자(오른쪽 아래)로
+ * 튀어나와 보이거나(raised) 눌려 보이게(inset) 만든다. */
+:root {
+  /* 색 — 바탕 */
+  --c-bg: #eaeef6;
+  --c-bg-glow: #c3cdf0;              /* 화면 상단 블루 블러 (기존 디자인에서 가져옴) */
+  --c-surface: #f6f8fc;              /* 카드는 바탕보다 살짝 밝게 → 은은하게 떠 보임 */
+  --c-ink: #1d2230;
+  --c-ink-sub: #5f667a;
+  --c-ink-mute: #8b91a3;
+
+  /* 색 — 포인트 (채도를 살짝 낮춘 블루) */
+  --c-primary: #4363c8;
+  --c-primary-dark: #3550a8;
+  --c-primary-soft: #b4c0e3;
+  --c-primary-tint: #d9dfee;
+  --c-stripe: #eceff9;                /* 줄무늬 선 = primary 10% + 흰색 90% */
+  --c-stripe-bg: #d9e0f4;             /* 줄무늬 카드 바탕 = primary 20% + 흰색 80% */
+
+  /* 색 — 선택된 탭 */
+  --c-black: #111318;
+
+  /* 펫 */
+  --pet-body: #fffdf8;
+  --pet-line: #5a3e36;
+  --pet-blush: #f2b8c2;
+
+  /* 반경 */
+  --r-card: 28px;
+  --r-btn: 999px;
+
+  /* 뉴모피즘 그림자 */
+  /* 약한 뉴모피즘: 어두운 그림자는 옅고 넓게 퍼뜨리고, 밝은 그림자는 짧게 */
+  --nm-light: rgba(255, 255, 255, 0.9);
+  --nm-dark: rgba(140, 152, 190, 0.22);
+  --nm-raised: 6px 8px 22px var(--nm-dark), -5px -5px 14px var(--nm-light);
+  --nm-raised-sm: 3px 4px 10px var(--nm-dark), -3px -3px 8px var(--nm-light);
+  --nm-inset: inset 3px 3px 8px rgba(140, 152, 190, 0.2), inset -3px -3px 8px var(--nm-light);
+  --nm-inset-sm: inset 1px 1px 3px rgba(140, 152, 190, 0.28), inset -1px -1px 3px var(--nm-light);
+  /* 블루 카드용: 바깥 그림자는 블루 톤, 안쪽에 얇은 하이라이트 */
+  --nm-blue: 6px 10px 22px rgba(67, 99, 200, 0.22), -4px -4px 12px var(--nm-light),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.3);
+
+  /* 글꼴 */
+  --font: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Malgun Gothic", "Segoe UI", sans-serif;
+}

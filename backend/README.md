@@ -4,7 +4,7 @@ FastAPI 앱 하나가 API, 백그라운드 job 워커, 프론트 정적 파일�
 
 - **AI ↔ 백엔드 규약은 [`schemas/ai_backend.py`](../schemas/ai_backend.py)가 기준**입니다. 백엔드는 AI 출력(개념, 레슨, 루브릭, 채점 결과 등)을 고치지 않고 JSONB 열에 그대로 저장하고, API로도 그 모양 그대로 돌려줍니다. 백엔드가 붙이는 값(번들 상태, 시도 번호 등)은 그 옆에 필드를 추가하는 식으로만 붙입니다.
 - 테스트(`tests/test_api.py`)가 API 응답을 규약 모델로 검증합니다.
-- 목업(`BDUCKYEE/OTP_mockup`)의 `main.py`, `pipeline.py`, `db.py`를 옮긴 것입니다. 바뀐 점은 맨 아래에 정리했습니다.
+- 목업(`BDUCKYEE/OTP_mockup`)의 `main.py`, `pipeline.py`, `db.py`, `config.py`를 옮긴 것입니다. 바뀐 점은 맨 아래 [목업에서 바뀐 점](#목업에서-바뀐-점)에 정리했습니다.
 
 ## 구조
 
@@ -130,17 +130,89 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 
 ## 목업에서 바뀐 점
 
+목업(`BDUCKYEE/OTP_mockup`)의 `backend/app/{main,pipeline,db,config}.py`를 옮긴 것입니다. API 흐름은 그대로이고, 아래 네 가지 이유로 바뀌었습니다.
+
+### 1. PostgreSQL 전환 (`db.py`)
+
+| 목업 (SQLite, aiosqlite) | 여기 (PostgreSQL, asyncpg) | 이유 |
+|---|---|---|
+| 연결 1개 | 연결 풀 (`OTP_DB_POOL_MAX`, 기본 5) | asyncpg 연결 하나는 동시에 쿼리 하나만 처리. 워커와 API가 같이 씀 |
+| `?` 자리표시자 | `$1, $2, …` | PostgreSQL 문법 |
+| JSON을 TEXT에 넣고 `dumps`/`loads` | JSONB + 연결별 코덱 | dict/list를 그대로 넣고 꺼냄 |
+| `AUTOINCREMENT`, `lastrowid` | `GENERATED ALWAYS AS IDENTITY`, `RETURNING id` | asyncpg에는 `lastrowid`가 없음 |
+| 0/1 정수 | `BOOLEAN` (`pet_enabled`, `exposed`, `passed`) | |
+| `REAL` 시각 | `DOUBLE PRECISION` (유닉스 초) | PostgreSQL `REAL`은 4바이트라 유닉스 초가 약 2분(128초) 단위로 뭉개짐 |
+| `IFNULL(x,'')=IFNULL(?,'')` | `x IS NOT DISTINCT FROM $n` | NULL끼리 같다고 보는 표준 비교 |
+| `PRAGMA` (WAL, `table_info`로 열 추가) | 삭제. 열 변경은 `MIGRATIONS`에 `ALTER … IF NOT EXISTS` | |
+| 스키마 생성에 잠금 없음 | `pg_advisory_xact_lock` 안에서 생성 | 배포 중 두 인스턴스가 동시에 만드는 것 방지 |
+| (없음) | 문자열의 NUL(`\x00`) 제거 | PostgreSQL TEXT/JSONB는 NUL을 거부 → LLM 출력에 섞이면 INSERT 실패 |
+| `mark_stage`: 읽고 고쳐서 다시 씀 | SQL 한 문장 (`stage_times || jsonb_build_object(…)`) | 읽기·쓰기 사이에 끼어들 틈 없음 |
+
+테이블 구조:
+
+| 테이블 | 변경 |
+|---|---|
+| `chunks` | 삭제. `sources.source`에 `Source` 전체(줄·셀·청크·meta)를 JSONB로 저장 |
+| `sources` | `pasted` 열 추가 (목업은 meta 안) |
+| `concepts` | 열 8개 → `data` JSONB 하나. `Concept`를 규약 모양 그대로 (`order` 포함) |
+| `jobs` | `rule_added`, `notes`, `finished_at` 추가. `todo_sites`, `settings`, `stage_times`는 JSONB |
+| `explain_attempts` | `feedback`, `misconceptions`, `absorbed` 추가 |
+| `impl_checks` | `syntax` 열 삭제 (`result` 안에 있음) |
+| 전체 | job을 가리키는 테이블에 `ON DELETE CASCADE`, 조회용 인덱스 추가 |
+
+### 2. AI 모듈 분리 (`otp_ai`)에 맞춤
+
 | 목업 | 여기 |
 |---|---|
-| SQLite (aiosqlite), `?` 자리표시자, JSON은 TEXT | PostgreSQL (asyncpg), `$1`, AI 출력은 JSONB |
-| `INTEGER PRIMARY KEY AUTOINCREMENT`, `lastrowid` | `BIGINT GENERATED ALWAYS AS IDENTITY`, `RETURNING id` |
-| `IFNULL(session_id,'')=IFNULL(?,'')` | `session_id IS NOT DISTINCT FROM $3` |
-| `pipeline.py`가 추출·번들 생성 함수를 직접 부름 | `otp_ai.run_job` + 콜백 저장 |
+| `pipeline.process()`가 `ingest`·`extract_concepts`·`generate_bundle`을 직접 부르고 단계마다 저장 | `otp_ai.run_job` 한 번 + 콜백 저장 (`on_stage`, `on_concepts`, `on_bundle`, `on_attempt`). 단계 진행 로직은 `ai/otp_ai/runner.py` |
+| 재시작 복구: DB를 보고 끝난 단계 건너뜀 | 저장한 `source`·`concepts`·`done`(끝난 번들)을 `run_job`에 넘김 |
 | `llm.py`가 `llm_calls`에 직접 기록 | `LLM(log_hook=save_llm_call)` |
-| 개념을 열 여러 개로 저장 | `concepts.data`에 `Concept` 그대로 (`order` 포함) |
-| `chunks` 테이블 | `sources.source`(Source 전체)에 포함 |
-| job 삭제 시 테이블별로 DELETE, LLM 기록은 남음 | 외래 키 `ON DELETE CASCADE`, LLM 기록(원문 포함)도 삭제 |
-| 피드백 문장 없음 | `make_feedback` 결과를 `feedback`으로 저장·응답 |
-| `OTP_DEBUG_API` 기본 `1` | 기본 `0`. 내부 오류(traceback)는 디버그일 때만 응답에 노출 |
-| 프론트 `/static` + `/` | `frontend/`를 `/`에 그대로 서빙 (상대 경로 `css/…`, `js/…`) |
-| 워커는 인스턴스마다 | advisory lock으로 하나만 |
+| `config.py`에 LLM·백엔드 설정이 섞임, strata 설정 파일에서 API 키를 읽음 | AI 설정은 `otp_ai.settings`, 여기는 DB·인증·디버그·프론트 경로만. 키는 환경 변수로만 |
+| 개념 추출 안내를 `attempt_log`에 `verdict='extract_note'`로 저장 | `jobs.notes` (`JobResult.notes`) |
+| 예상 못 한 오류의 traceback을 `attempt_log`에 저장 | `run_job`이 채운 `jobs.error_message` |
+| (해당 없음) | 제목은 `extracting` 단계에서 파일명, `on_concepts`에서 LLM 제목. `run_job`이 재시작 때 제목을 파일명으로 되돌리는 것을 DB에 덮어쓰지 않음 |
+
+### 3. 목업의 버그·위험한 동작 수정
+
+| 목업 | 문제 | 여기 |
+|---|---|---|
+| 개념을 한 줄씩 INSERT (트랜잭션 없음) | 중간에 죽으면 개념 목록이 반만 남고, 재시작 복구가 "개념이 있으면 추출 생략"이라 반쪽 목록으로 진행 | 개념·번들 행을 트랜잭션 한 번으로 저장 |
+| job 생성 시 `jobs`, `sources`를 따로 INSERT | 사이에 실패하면 원문 없는 job | 트랜잭션 |
+| job 삭제가 테이블 5개만 지우고, 없는 job에도 `ok` | `attempt_log`(LLM 원문), 설명·힌트·점검 기록, `llm_calls`(사용자 코드 포함)가 남음 | cascade + `llm_calls` 삭제, 없으면 404 |
+| 이벤트 payload JSON 문자열을 `[:5000]`으로 자름 | 깨진 JSON 저장 | 넘으면 400 `E_TOO_LARGE` |
+| 처리 중인 job도 `retry` 허용 | 처리 중 상태를 `queued`로 덮어씀 | 처리 중이면 409 `E_BUSY` |
+| Basic Auth를 `compare_digest(str, str)`로 비교 | 헤더에 ASCII 아닌 글자가 오면 `TypeError` → 500 | bytes로 비교 |
+| LLM·채점 오류 응답에 `str(e)` | LLM 서버 주소·응답 원문 노출 가능 | 고정 안내 문구 (상세는 로그·`llm_calls`) |
+| `E_INTERNAL` 메시지(traceback)를 그대로 응답 | 내부 경로·코드 노출 | `OTP_DEBUG_API=1`일 때만 |
+| `OTP_DEBUG_API` 기본 `1` | 설정을 빠뜨리면 디버그 API와 전체 job 목록이 공개 | 기본 `0` |
+| `ask` 질문이 길면 조용히 자름 | 사용자는 잘린 걸 모름 | 400 `E_TOO_LARGE` |
+| `pet`에 잘못된 값이 와도 `forced`로 기록 | 펫 A/B 분석 데이터 오염 | `on`/`off`일 때만 `forced` |
+| 대기 순번: 큐에 있으면 항상 1 | 실제 순번이 아님 | 큐 순서대로 |
+
+### 4. 추가
+
+- **워커 잠금**: PostgreSQL advisory lock(`WORKER_LOCK`)을 잡은 인스턴스에서만 워커가 돈다. 배포 중 옛·새 인스턴스가 같은 job을 동시에 처리하는 것을 막고, 재시작 복구도 잠금을 잡은 뒤에 한다. (목업은 SQLite 파일이 인스턴스마다 따로라 이 문제가 없었음)
+- **피드백 문장**: `make_feedback` 결과를 저장·응답 (`feedback`)
+- **`/api/health`**: DB 확인, 워커 상태(`waiting_lock`/`running`), 설정을 AI·백엔드로 나눠 표시
+- **응답 필드**: `GET /api/jobs/{id}`에 `notes`, `finished_at`, `processing`, 개념별 `ready_at` / 결과에 `order`, `feedback`, `n_passed` / 설명 시도에 `attempt_id`, `feedback`, `misconceptions`
+- **디버그**: `/api/debug/jobs/{id}/error` (숨긴 내부 오류 원문)
+- **테스트**: 목업 API 테스트 5개를 옮기고, 재시작 복구·재시도·삭제·워커 잠금·프론트 서빙·규약 모델 검증을 추가 (ingest·검증 단위 테스트는 `ai/tests`로 감)
+- **실행 환경**: Dockerfile(`ai/`를 패키지로 설치, SQLite용 `/app/data` 제거), `docker-compose.yml`, CI 백엔드·Docker 잡, Deploy의 Cloud SQL 연결, `infra/terraform/cloudsql.tf`
+
+### 옮기지 않은 것
+
+| 목업 | 이유 |
+|---|---|
+| `frontend/` (업로드~결과 전체 화면) | 팀 프론트가 따로 있음. 팀 `frontend/`를 `/`에 서빙 (목업은 `/static` + `/`) |
+| `scripts/` (로컬 LLM 실행, 공개 터널) | Cloud Run 배포로 대체. 로컬 LLM 터널은 AI 파트와 정할 일 |
+| `eval/` | `ai/eval`로 감 |
+
+### 목업 프론트 기준으로 달라진 응답
+
+| 목업 | 여기 |
+|---|---|
+| 개념의 `lines` (`ranges` 별칭) | 삭제. `ranges` 사용 |
+| 설명 시도의 `misconceptions_hit`, `absorbed` | `misconceptions`. `absorbed`는 응답에서 뺌 (디버깅용) |
+| `round: 0` (시도 없음) | 없음. 시도가 없으면 `last_attempt: null` |
+| 정적 파일 `/static/…` | `/css/…`, `/js/…` (팀 프론트의 상대 경로) |
+| 긴 질문을 잘라서 처리 | 400 `E_TOO_LARGE` |

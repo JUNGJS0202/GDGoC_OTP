@@ -1,6 +1,7 @@
 """[4] 개념 추출 · [5][6] 번들 생성 · [7] 검증 · 부분 재생성."""
 from __future__ import annotations
 
+import collections
 import json
 import re
 from dataclasses import dataclass, field
@@ -42,7 +43,7 @@ async def call_json(llm: LLM, system: str, user: str, *, purpose: str, schema_hi
                     fake_meta: dict | None = None) -> JSONCall:
     common = dict(max_tokens=max_tokens, temperature=temperature, reasoning=reasoning, priority=priority,
                   job_id=job_id, concept_id=concept_id, attempt=attempt, fake_meta=fake_meta)
-    if settings.json_mode == "two_stage" and settings.llm_provider != "fake":
+    if settings.json_mode == "two_stage" and llm.provider != "fake":
         free = await llm.chat([{"role": "system", "content": system + P.FREE_TEXT_NOTE},
                                {"role": "user", "content": user}], purpose=purpose + ":free", **common)
         if not free.content.strip():
@@ -271,10 +272,10 @@ _MARK_WORDS = re.compile(r"your\s+implementation\s+here|your\s+code\s+here|compl
 
 
 def _block_key(src: Source, ln: int) -> str:
-    """함수 밖(module code) TODO를 묶는 단위: ipynb면 셀, 아니면 감싸는 청크."""
-    for c in src.cells or []:
-        if c["start"] <= ln <= c["end"]:
-            return f"cell{c['index']}"
+    """함수 밖(module code) TODO를 묶는 단위: 노트북 셀이면 셀, 아니면 감싸는 청크."""
+    seg = src.segment_of(ln)
+    if seg is not None and seg.index is not None:
+        return f"cell{seg.index}"
     ch = next((c for c in src.chunks if c.start <= ln <= c.end), None)
     return f"chunk{ch.start}" if ch else f"L{ln}"
 
@@ -339,6 +340,13 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
         key = _site_key(src, site, span)   # 같은 함수 안의 여러 구역, 또는 같은 셀의 함수 밖 코드는 하나로 묶음
         if key in pending:
             pending[key]["ranges"].append((site["start"], site["end"]))
+            continue
+        # 같은 함수(묶음)의 다른 TODO를 이미 덮은 task가 있으면 그 task의 범위를 넓힌다 (같은 함수에 task 2개 방지)
+        sib = next((t for t in tasks for o in sites if o is not site
+                    and _site_key(src, o, _site_span(spans, o)) == key
+                    and covered(TodoSite(o["start"], o["end"], o["kind"], o["where"]), t["ranges"])), None)
+        if sib is not None:
+            sib["ranges"] = list(sib["ranges"]) + [(site["start"], site["end"])]
             continue
         name = _task_name(src, site["where"], site["start"])
         rng = (site["start"], site["end"])
@@ -413,6 +421,11 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
         rs = _merge_ranges([tuple(r) for r in c["ranges"]])
         # 범위는 최대 4개. 넘으면 자르지 않고 하나로 합친다(잘리면 TODO가 덮이지 않음)
         c["ranges"] = [tuple(r) for r in rs] if len(rs) <= 4 else [(rs[0][0], rs[-1][1])]
+    # 이름이 겹치면(예: 서로 다른 셀에 같은 표시 문구) 시작 줄을 붙여 구분
+    dup = collections.Counter(c["name"] for c in ordered)
+    for c in ordered:
+        if dup[c["name"]] > 1:
+            c["name"] = f"{c['name']} (L{c['ranges'][0][0]})"
     for c in ordered:
         c["needs"] = [m["id"] for m in c.pop("_needs", []) if "id" in m and m in ordered]
     for c in ordered:
@@ -479,6 +492,18 @@ async def repair_language(llm: LLM, bundle: dict, allowed: set[str], *, job_id: 
     return bundle
 
 
+def excerpt_ranges(excerpt: str) -> list[tuple[int, int]]:
+    """`L0123| ...` 형식 발췌에 실제로 들어 있는 줄 번호를 연속 구간으로."""
+    nums = sorted({int(m) for m in re.findall(r"^L(\d+)\|", excerpt, re.M)})
+    out: list[tuple[int, int]] = []
+    for n in nums:
+        if out and n == out[-1][1] + 1:
+            out[-1] = (out[-1][0], n)
+        else:
+            out.append((n, n))
+    return out
+
+
 def context_ranges(src: Source, concept: dict) -> list[tuple[int, int]]:
     """개념 범위 바로 앞(빈 줄·셀 머리 포함 3줄 이내)에 붙은 마크다운 청크 = 과제 안내. 루브릭 근거로 허용."""
     out = []
@@ -521,6 +546,10 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     base_system = {"task": P.SOLVE_TASK_SYSTEM, "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
     # 루브릭 근거로 허용할 추가 범위: 앞의 마크다운 안내 셀 + (선행 개념이면) 그것을 쓰는 TODO 범위
     allowed_extra = context_ranges(src, concept) + [tuple(r) for c in used_by for r in c["ranges"]]
+    if settings.rubric_grounding == "excerpt":
+        # 모델에게 보여 준 줄을 인용한 포인트는 근거가 있는 것으로 본다. CAS 검증에서 '근거 줄이 범위 밖' 반려
+        # 74건이 모두 보여 준 줄 안이었다 (번호를 지어낸 경우 0건). 보여 주지 않은 줄은 여전히 반려된다.
+        allowed_extra += excerpt_ranges(excerpt)
     keep: dict = {}
     reasons: list[str] = []
     last_v: Verdict | None = None
@@ -557,12 +586,12 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode)
+                            allowed_extra, mode, settings.hint_leak_limit)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode)
+                                     allowed_extra, mode, settings.hint_leak_limit)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2

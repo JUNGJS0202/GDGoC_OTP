@@ -493,11 +493,59 @@ def _is_cjk_ideograph(ch: str) -> bool:
     return 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0x3040 <= o <= 0x30FF
 
 
+_INLINE = re.compile(r"`([^`\n]+)`")
+# 대입(`a = b`, `x += 1`, 키워드 인자 `p=0.5`는 제외), 제어문(`for i in ...`, `return x`), 인자가 있는 호출(`f(x)`; `f()`·`f(...)`는 제외)
+_ASSIGN_CTRL = re.compile(r"[\w\])]\s*(?:[-+*/@%]|//)?=\s(?!=)|[\w\])]\s+(?:[-+*/@%]|//)?=(?!=)"
+                          r"|^\s*(?:return\s+\S|for\s+.+\s+in\s|while\s+\S|if\s+.+:)")
+_CALL = re.compile(r"\w\((?!\s*(?:\.\.\.)?\s*\))[^)]")
+_STMT = re.compile(f"{_ASSIGN_CTRL.pattern}|{_CALL.pattern}")
+
+
+def inline_code_kinds(text: str) -> tuple[int, int]:
+    """코드 블록 밖 인라인 코드 중 (문장처럼 보이는 것 수, 그중 대입·제어문 수). 호출만 있는 것은 뒤 숫자에 안 셈."""
+    rest = re.sub(r"```.*?```", " ", text, flags=re.S)
+    n = heavy = 0
+    for m in _INLINE.finditer(rest):
+        c = m.group(1)
+        if _ASSIGN_CTRL.search(c):
+            n += 1
+            heavy += 1
+        elif _CALL.search(c):
+            n += 1
+    return n, heavy
+
+
+def inline_code_statements(text: str) -> int:
+    """코드 블록 밖에서 문장처럼 보이는 인라인 코드 수 (대입·호출·제어문)."""
+    return inline_code_kinds(text)[0]
+
+
+def hint_leaks(text: str, limit: int) -> int:
+    """힌트가 정답 코드를 주는지: 문장 같은 인라인 코드가 limit개 이상이고 그중 대입·제어문이 있거나,
+    호출만이라도 limit+1개 이상이면 그 개수를 돌려준다 (아니면 0). 호출 이름 두어 개(`model(x)`, `.argmax(dim=1)`)는
+    무엇을 쓸지 알려 주는 정도라 통과시킨다. limit<=0이면 검사 안 함."""
+    if limit <= 0:
+        return 0
+    n, heavy = inline_code_kinds(text)
+    return n if (n >= limit and heavy >= 1) or n >= limit + 1 else 0
+
+
+def code_leak_lines(text: str) -> int:
+    """답변에 드러난 '코드 줄' 수: 코드 블록의 비어 있지 않은 줄 + 문장처럼 보이는 인라인 코드(대입·호출·제어문)."""
+    n = 0
+    for m in re.finditer(r"```[^\n]*\n?(.*?)```", text, re.S):
+        n += len([ln for ln in m.group(1).splitlines() if ln.strip()])
+    return n + inline_code_statements(text)
+
+
 def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     ok_bundles: list[dict] | None = None, keep: dict | None = None,
                     source_chars: set[str] | None = None,
-                    extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default") -> Verdict:
-    """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}."""
+                    extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default",
+                    hint_leak_limit: int = 0) -> Verdict:
+    """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}.
+    hint_leak_limit: 미완성 과제의 힌트 하나에 문장 같은 인라인 코드가 이만큼 이상(그중 대입·제어문 포함)이거나
+    호출만 limit+1개 이상이면 반려 (0이면 검사 안 함, hint_leaks 참고)."""
     v = Verdict(ok=False)
     if not isinstance(obj, dict):
         v.reasons.append("출력이 JSON 객체가 아닙니다.")
@@ -535,6 +583,15 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
             else:
                 continue
             break
+        # 인라인 코드로 정답 줄을 그대로 주는 힌트 (예: `dx = probs / N`). 코드 블록 검사로는 못 잡는다.
+        if hint_leak_limit > 0 and "rubric" not in keep and "rubric" not in v.failed_parts:
+            for i, ht in enumerate(hints, 1):
+                n = hint_leaks(ht, hint_leak_limit)
+                if n:
+                    v.reasons.append(f"힌트 {i}에 정답 코드처럼 보이는 인라인 코드가 {n}개 있습니다 (예: `x = ...`). "
+                                     "코드 대신 무엇을 어떤 순서로 계산할지 말로 안내하세요.")
+                    v.failed_parts.add("rubric")
+                    break
 
     # 번들 간 중복 (새로 생성/재생성된 번들만 대상; 이미 노출된 번들은 수정하지 않음)
     if level != "lenient" and ok_bundles and rubric["points"] and "rubric" not in v.failed_parts:

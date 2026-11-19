@@ -24,6 +24,10 @@ _MARK = re.compile(
     r"|COMPLETE\s+THE\s+CODE|WRITE\s+YOUR\s+CODE|FILL\s+(IN\s+)?THE\s+BLANKS?"
     r"|구현\s*하세요|작성\s*하세요|채우세요|채워\s*넣)", re.I)
 _NIE = re.compile(r"raise\s+NotImplementedError")
+# 추상 메서드 docstring ("Subclasses will override this.") / docstring 안의 과제 표시
+_ABSTRACT_DOC = re.compile(r"subclass(?:es)?\s+(?:will|should|must|can)\s+override|override\s+(?:this|it)\b|\babstract\b"
+                           r"|하위\s*클래스에서\s*(?:재정의|오버라이드)", re.I)
+_DOC_MARK = re.compile(r"\bTODO\b|\bFIXME\b|YOUR\s+CODE|YOUR\s+IMPLEMENTATION|구현\s*하세요|작성\s*하세요|채우세요", re.I)
 
 
 @dataclass
@@ -38,14 +42,8 @@ class TodoSite:
 
 
 def _code_lines(src: Source) -> set[int]:
-    """코드로 볼 줄 번호. ipynb면 코드 셀 본문만."""
-    if src.kind != "ipynb" or not src.cells:
-        return set(range(1, src.n_lines + 1))
-    out: set[int] = set()
-    for c in src.cells:
-        if c["type"] == "code":
-            out.update(range(c["start"] + 1, c["end"] + 1))
-    return out
+    """코드로 볼 줄 번호: 코드 구역의 내용 줄 (ipynb면 코드 셀 본문만)."""
+    return src.code_lines()
 
 
 def _enclosing(chunks: list[Chunk], ln: int) -> Chunk | None:
@@ -76,15 +74,43 @@ def _trailing_end(lines: list[str], fs: int, fe: int, limit: int) -> int:
     return end
 
 
-def _def_spans(src: Source) -> list[tuple[int, int, str]]:
-    """모든 함수·클래스의 (시작, 끝, 한정 이름). 셀/파일 단위로 ast를 돌리고 실패한 블록은 건너뜀."""
-    blocks = ([(c["start"] + 1, c["end"]) for c in src.cells if c["type"] == "code" and c["end"] > c["start"]]
-              if src.kind == "ipynb" and src.cells else [(1, src.n_lines)])
+_DEF_LINE = re.compile(r"^(\s*)(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
+
+
+def _indent_def_spans(lines: list[str], s: int, e: int) -> list[tuple[int, int, str]]:
+    """문법 오류 블록용(과제 뼈대의 `elif ...:` 아래가 주석뿐인 경우 등): def/class 줄부터
+    그보다 깊게 들여쓴 줄(빈 줄·주석 포함)이 이어지는 데까지를 범위로 본다."""
     out: list[tuple[int, int, str]] = []
-    for s, e in blocks:
+    stack: list[tuple[int, str]] = []   # (들여쓰기, 한정 이름) — 중첩 이름용
+    for ln in range(s, e + 1):
+        m = _DEF_LINE.match(lines[ln - 1])
+        if not m:
+            continue
+        ind = len(m.group(1).expandtabs())
+        while stack and stack[-1][0] >= ind:
+            stack.pop()
+        name = (stack[-1][1] + "." if stack else "") + m.group(2)
+        end, j = ln, ln + 1
+        while j <= e:
+            t = lines[j - 1]
+            if t.strip():
+                if len(t.expandtabs()) - len(t.expandtabs().lstrip()) <= ind:
+                    break
+                end = j
+            j += 1
+        out.append((ln, end, name))
+        stack.append((ind, name))
+    return out
+
+
+def _def_spans(src: Source) -> list[tuple[int, int, str]]:
+    """모든 함수·클래스의 (시작, 끝, 한정 이름). 셀/파일 단위로 ast를 돌리고, 문법 오류 블록은 들여쓰기로 찾음."""
+    out: list[tuple[int, int, str]] = []
+    for s, e in src.code_blocks():
         try:
             tree = ast.parse("\n".join(src.lines[s - 1:e]))
         except (SyntaxError, ValueError, RecursionError, MemoryError):
+            out.extend(_indent_def_spans(src.lines, s, e))
             continue
 
         def walk(node: ast.AST, prefix: str) -> None:
@@ -114,12 +140,7 @@ def _innermost(spans: list[tuple[int, int, str]], ln: int) -> str | None:
 def _stub_functions(src: Source, code: set[int]) -> list[tuple[int, int, str]]:
     """본문이 비어 있는(pass/.../docstring/NotImplementedError) 함수. ast로 찾되, 실패한 영역은 건너뜀."""
     out: list[tuple[int, int, str]] = []
-    blocks: list[tuple[int, int]] = []
-    if src.kind == "ipynb" and src.cells:
-        blocks = [(c["start"] + 1, c["end"]) for c in src.cells if c["type"] == "code" and c["end"] > c["start"]]
-    else:
-        blocks = [(1, src.n_lines)]
-    for s, e in blocks:
+    for s, e in src.code_blocks():
         try:
             tree = ast.parse("\n".join(src.lines[s - 1:e]))
         except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -141,7 +162,15 @@ def _stub_functions(src: Source, code: set[int]) -> list[tuple[int, int, str]]:
                     exc = stmt.exc.func if isinstance(stmt.exc, ast.Call) else stmt.exc
                     return isinstance(exc, ast.Name) and exc.id == "NotImplementedError"
                 return False
+            # 하위 클래스가 재정의할 추상 메서드는 과제가 아니다 (CAS3201_assn1_skeleton `LinearClassifier.loss`:
+            # docstring "Subclasses will override this." + pass). docstring에 TODO 표시가 있으면 과제로 본다.
+            doc = node.body[0].value.value if has_doc else ""
+            abstract = any(isinstance(d, ast.Name) and d.id == "abstractmethod"
+                           or isinstance(d, ast.Attribute) and d.attr == "abstractmethod" for d in node.decorator_list) \
+                or (bool(_ABSTRACT_DOC.search(doc)) and not _DOC_MARK.search(doc))
             # 본문이 비었거나(pass/.../NotImplementedError) docstring뿐인 함수
+            if abstract:
+                continue
             if (body and all(empty(b) for b in body)) or (has_doc and not body):
                 fs = node.lineno + s - 1
                 fe = _trailing_end(src.lines, fs, (node.end_lineno or node.lineno) + s - 1, e)

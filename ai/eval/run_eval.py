@@ -557,7 +557,8 @@ def report_md(summary: dict, val: list[dict], edge: list[dict], grading: list[di
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", default="all", choices=["all", "valset", "edge", "grading", "none"])
+    # regression = all (valset 8 + edge 18 + 채점 정답 세트, solve면 구현 점검 정답 세트까지)
+    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "none"])
     ap.add_argument("--scope", default="full", choices=["full", "solve"])
     ap.add_argument("--observe", nargs="*", default=[], help="라벨 없는 관찰용 파일 (튜닝에 쓰지 않음)")
     ap.add_argument("--files", nargs="*")
@@ -566,6 +567,8 @@ async def main() -> None:
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--grade-repeat", type=int, default=1)
     a = ap.parse_args()
+    if a.set == "regression":
+        a.set = "all"
     opts = {}
     for kv in a.opt:
         k, v = kv.split("=", 1)
@@ -598,7 +601,7 @@ async def main() -> None:
             all_obs += await eval_observe(rt, a.observe, a.scope)
     summary = summarize(all_val, all_edge, all_grade, all_impl, all_obs)
     meta = {"tag": a.tag, "started": started.isoformat(timespec="seconds"), "elapsed_s": round(time.time() - t0),
-            "model": settings.llm_model, "opts": {**opts, "scope": a.scope},
+            "model": _model_label(), "opts": {**opts, "scope": a.scope},
             "settings": settings.snapshot()}
     (outdir / "results.json").write_text(json.dumps({"meta": meta, "summary": summary, "valset": all_val, "edge": all_edge,
                                                      "grading": all_grade, "impl": all_impl, "observe": all_obs},
@@ -608,6 +611,13 @@ async def main() -> None:
     print("→", outdir / "report.md")
     await llm.aclose()
     rt.close()
+
+
+def _model_label() -> str:
+    """결과 파일에 남길 "공급자:모델" (주소는 저장소에 올리므로 남기지 않음)."""
+    from otp_ai.llm import active_provider, provider_model
+    p = active_provider()
+    return f"{p}:{provider_model(p)}"
 
 
 if __name__ == "__main__":

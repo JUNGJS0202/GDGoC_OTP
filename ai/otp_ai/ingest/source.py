@@ -35,17 +35,107 @@ class Chunk:
 
 
 @dataclass
+class Segment:
+    """문서 안의 한 구역. 줄 번호는 Source 전체의 전역 번호(1부터, 양 끝 포함)."""
+    type: str                  # code | text
+    start: int                 # 머리줄이 있으면 머리줄 포함 (ipynb `# %% [cell N: ...]`)
+    end: int
+    label: str = ""            # "cell 3", "p.4", "문제 1" …
+    index: int | None = None   # ipynb 셀 번호
+    head: bool = False         # start 줄이 머리줄인지 (내용은 start+1부터)
+    subtype: str = ""          # 원래 형식의 구역 종류 (ipynb: code | markdown | raw)
+
+    @property
+    def body_start(self) -> int:
+        return self.start + 1 if self.head else self.start
+
+    def as_dict(self) -> dict:
+        return {"type": self.type, "start": self.start, "end": self.end, "label": self.label, "index": self.index,
+                "head": self.head, "subtype": self.subtype}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Segment":
+        return cls(d["type"], d["start"], d["end"], d.get("label", ""), d.get("index"), bool(d.get("head")),
+                   d.get("subtype", ""))
+
+
+@dataclass
+class Document:
+    """입력 파일 하나(또는 붙여넣은 글 하나). kind: code(코드 파일 · 노트북) | text(지시문 · PDF)."""
+    id: str
+    name: str
+    kind: str
+    lang: str | None           # python, java … (text면 None)
+    start: int
+    end: int
+    segments: list[Segment] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"id": self.id, "name": self.name, "kind": self.kind, "lang": self.lang, "start": self.start,
+                "end": self.end, "segments": [s.as_dict() for s in self.segments]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Document":
+        return cls(d["id"], d["name"], d["kind"], d.get("lang"), d["start"], d["end"],
+                   [Segment.from_dict(s) for s in d.get("segments") or []])
+
+
+def build_documents(filename: str, kind: str, cells: list[dict] | None, n_lines: int) -> list[Document]:
+    """지금 입력(.py · .ipynb 한 파일)을 문서 리스트로. .py는 코드 구역 1개, .ipynb는 셀마다 구역 1개."""
+    if kind == "ipynb" and cells:
+        segs = [Segment("code" if c["type"] == "code" else "text", c["start"], c["end"], f"cell {c['index']}",
+                        c["index"], True, c["type"]) for c in cells]
+    else:
+        segs = [Segment("code", 1, n_lines, "", None, False, "code")]
+    return [Document("d1", filename, "code", "python", 1, n_lines, segs)]
+
+
+@dataclass
 class Source:
+    """원문 = 문서 리스트 + 모든 문서를 이은 전역 줄. 줄 번호(L0001|, 개념·루브릭 [s, e])는 전역 번호.
+
+    kind·cells는 예전 형식(.py | .ipynb 한 파일)과의 호환용이다. 새 코드는 documents와 아래 헬퍼를 쓴다.
+    """
     filename: str
-    kind: str                      # py | ipynb
+    kind: str                      # py | ipynb (호환용)
     lines: list[str]
-    cells: list[dict] | None = None   # [{index, type, start, end}] (ipynb)
+    cells: list[dict] | None = None   # [{index, type, start, end}] (ipynb, 호환용)
     chunks: list[Chunk] = field(default_factory=list)
     meta: dict = field(default_factory=dict)
+    documents: list[Document] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.documents:
+            self.documents = build_documents(self.filename, self.kind, self.cells, len(self.lines))
 
     @property
     def n_lines(self) -> int:
         return len(self.lines)
+
+    @property
+    def segments(self) -> list[Segment]:
+        return [s for d in self.documents for s in d.segments]
+
+    def segment_of(self, ln: int) -> Segment | None:
+        """ln을 담은 구역 (머리줄 포함). 셀 사이 빈 줄이면 None."""
+        return next((s for s in self.segments if s.start <= ln <= s.end), None)
+
+    def document_of(self, ln: int) -> Document | None:
+        return next((d for d in self.documents if d.start <= ln <= d.end), None)
+
+    def code_blocks(self) -> list[tuple[int, int]]:
+        """코드 구역의 내용 범위 (머리줄 제외, 빈 구역 제외). ast·TODO 탐지 단위."""
+        return [(s.body_start, s.end) for s in self.segments if s.type == "code" and s.body_start <= s.end]
+
+    def code_lines(self) -> set[int]:
+        out: set[int] = set()
+        for s, e in self.code_blocks():
+            out.update(range(s, e + 1))
+        return out
+
+    def is_code(self, ln: int) -> bool:
+        seg = self.segment_of(ln)
+        return bool(seg and seg.type == "code" and ln >= seg.body_start)
 
     def numbered(self, start: int = 1, end: int | None = None) -> str:
         """LLM 입력용 `L0001| ...` 형식."""
@@ -297,27 +387,27 @@ def _trim_chunk(lines: list[str], c: Chunk) -> Chunk | None:
 def chunk(source: Source) -> list[Chunk]:
     lines = source.lines
     raw: list[Chunk] = []
-    if source.kind == "ipynb" and source.cells:
-        for cell in source.cells:
-            body_s, body_e = cell["start"] + 1, cell["end"]
-            if body_s > body_e:
-                continue
-            if cell["type"] == "markdown":
+    for seg in source.segments:
+        body_s, body_e = seg.body_start, seg.end
+        if body_s > body_e:
+            continue
+        if seg.head:   # 노트북 셀: 셀마다 따로 나누고 첫 청크에 셀 머리줄 포함
+            if seg.subtype == "markdown":
                 heading = next((x.lstrip("# ").strip() for x in lines[body_s - 1:body_e] if x.strip()), "markdown")
-                raw.append(Chunk("markdown", heading[:80], cell["start"], body_e))
+                raw.append(Chunk("markdown", heading[:80], seg.start, body_e))
                 continue
+            # raw 셀도 코드처럼 나눈다 (예전 동작 유지. TODO 탐지에서는 코드로 보지 않음)
             parts = _ast_chunks(lines, body_s, body_e) or _indent_chunks(lines, body_s, body_e)
             if parts:
-                parts[0] = Chunk(parts[0].kind, parts[0].name, cell["start"], parts[0].end)  # 셀 머리줄 포함
+                parts[0] = Chunk(parts[0].kind, parts[0].name, seg.start, parts[0].end)
             raw.extend(parts)
-    else:
-        n = len(lines)
-        parts = _ast_chunks(lines, 1, n)
-        if parts is None:
-            # 긴 줄을 잘라서 생긴 문법 오류는 원본 문법 오류로 보지 않음
-            source.meta["syntax_error"] = not any(x.endswith(TRUNC_MARK) for x in lines)
-            parts = _indent_chunks(lines, 1, n)
-        raw.extend(parts)
+        else:          # 코드 파일 하나
+            parts = _ast_chunks(lines, body_s, body_e)
+            if parts is None:
+                # 긴 줄을 잘라서 생긴 문법 오류는 원본 문법 오류로 보지 않음
+                source.meta["syntax_error"] = not any(x.endswith(TRUNC_MARK) for x in lines[body_s - 1:body_e])
+                parts = _indent_chunks(lines, body_s, body_e)
+            raw.extend(parts)
     out = [c2 for c in _split_big(raw) if (c2 := _trim_chunk(lines, c))]
     if not out and lines:
         out = [Chunk("window", "whole file", 1, len(lines))]

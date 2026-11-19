@@ -1,3 +1,4 @@
 httpx>=0.27
 pytest>=8
 pydantic>=2.7,<3   # 테스트(schemas/ai_backend.py 규약 검증)에만 필요
+anthropic>=2.10,<3   # Claude 공급자를 쓸 때만 (없으면 Claude 테스트는 건너뜀)

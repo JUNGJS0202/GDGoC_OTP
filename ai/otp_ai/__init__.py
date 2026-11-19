@@ -3,15 +3,16 @@
     from otp_ai import LLM, run_job, grade, compute_score, ...
 
 입출력 데이터 모양은 ai/README.md "데이터 규약"에 있다.
-LLM 없이 개발하려면 환경 변수 OTP_LLM_PROVIDER=fake.
+LLM 없이 개발하려면 환경 변수 OTP_LLM_PROVIDER=fake. 공급자는 local | gpt | claude | fake.
 """
-from .config import GOAL_LABEL, HINT_PENALTY, PASS_THRESHOLD, SCOPE_LABEL, settings
+from .config import GOAL_LABEL, HINT_PENALTY, PASS_THRESHOLD, PROVIDER_LABEL, PROVIDERS, SCOPE_LABEL, normalize_provider, settings
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, finalize_solve, generate_bundle
 from .grading import (GradeError, ask, check_implementation, compute_score, grade, make_feedback, make_followup, merge_rounds, next_hint,
                     passed, pick_followup_point, submit_feedback, syntax_check)
-from .ingest.source import Chunk, IngestError, Source, ingest
+from .ingest.source import Chunk, Document, IngestError, Segment, Source, ingest
 from .ingest.todos import TodoSite, find_todos
-from .llm import PRIORITY_GENERATE, PRIORITY_INTERACTIVE, LLM, LLMError, LLMResult
+from .llm import (PRIORITY_GENERATE, PRIORITY_INTERACTIVE, LLM, LLMError, LLMResult, active_provider, provider_configured,
+                  provider_model, use_provider)
 from .runner import BundleState, JobResult, run_job
 
 __all__ = [
@@ -19,8 +20,11 @@ __all__ = [
     "settings", "PASS_THRESHOLD", "GOAL_LABEL", "SCOPE_LABEL", "HINT_PENALTY",
     # LLM 클라이언트
     "LLM", "LLMError", "LLMResult", "PRIORITY_INTERACTIVE", "PRIORITY_GENERATE",
+    # 공급자 (local | gpt | claude | fake)
+    "PROVIDERS", "PROVIDER_LABEL", "normalize_provider", "use_provider", "active_provider", "provider_model",
+    "provider_configured",
     # [1]~[3] 입력 처리
-    "ingest", "IngestError", "Source", "Chunk", "find_todos", "TodoSite",
+    "ingest", "IngestError", "Source", "Document", "Segment", "Chunk", "find_todos", "TodoSite",
     # [4]~[7] 생성
     "extract_concepts", "finalize_solve", "generate_bundle", "ExtractResult", "ExtractError", "AttemptRecord",
     "run_job", "JobResult", "BundleState",

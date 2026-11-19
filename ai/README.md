@@ -3,9 +3,9 @@
 과제 파일(`.py`, `.ipynb`)을 받아 **개념 → 레슨·루브릭·힌트(번들)** 를 만들고, 학생의 설명을 **채점 → 추가 질문 → 재채점** 하는 파이썬 패키지입니다.
 백엔드는 이 패키지의 함수를 직접 import해서 부릅니다. HTTP API, DB, 화면은 이 디렉터리에 없습니다.
 
-- 개인 목업에서 AI 부분만 옮겼습니다(2026-11-19 검증 반영까지). 목업과 같은 동작이며, 바뀐 점은 [목업에서 바뀐 점](#목업에서-바뀐-점)에 있습니다.
+- 개인 목업에서 AI 부분만 옮겼습니다(v1: 2026-11-19 저녁, 공급자 선택·문서 리스트·0.5단계 품질 보강까지). 목업과 같은 동작이며, 바뀐 점은 [목업에서 바뀐 점](#목업에서-바뀐-점), v0 이후 변경은 [v1 변경 사항](#v1-변경-사항-ai-030)에 있습니다.
 - 데이터 모양은 [`schemas/ai_backend.py`](../schemas/ai_backend.py)(pydantic 모델)와 이 문서의 [데이터 규약](#데이터-규약)(예시 JSON)이 기준입니다. 팀 합의로 백엔드·프론트가 이 규약에 맞추기로 했습니다. `schemas/models.py`는 그 전의 초안입니다.
-- LLM: Qwen3.8-Flash-Next UD-Q4_K_XL (120B, 활성 12B MoE, 4bit). OpenAI 호환 `/v1/chat/completions` 서버면 어떤 것이든 씁니다.
+- LLM 공급자는 job마다 고릅니다: `local`(OpenAI 호환 `/v1/chat/completions` 서버, 기본. 평가는 Qwen3.8-Flash-Next UD-Q4_K_XL) / `gpt`(OpenAI) / `claude`(Anthropic) / `fake`(테스트). GPT·Claude는 실제 키로 아직 돌려 보지 않았습니다(가짜 전송 계층 테스트만).
 
 ---
 
@@ -14,6 +14,7 @@
 ```bash
 cd ai
 pip install -e .            # 백엔드에서 쓸 때: pip install -e ai  (의존성은 httpx 하나)
+pip install -e ".[api]"     # Claude 공급자를 쓸 때만 (anthropic SDK). 없으면 Claude 테스트 2개는 건너뜀
 pip install pytest
 
 # 테스트 (LLM 불필요, 1초 이내). 규약 테스트는 pydantic이 있을 때만 돈다
@@ -23,7 +24,7 @@ python -m pytest
 # 가짜 LLM으로 파일 하나 처리
 OTP_LLM_PROVIDER=fake python -m eval.one_job samples/valset/03_text_stats.py explain solve
 
-# 실제 LLM으로 처리 (주소·키는 환경 변수로만)
+# 실제 LLM으로 처리 (주소·키는 환경 변수로만). GPT·Claude는 OTP_LLM_PROVIDER=gpt|claude + OPENAI_API_KEY / ANTHROPIC_API_KEY
 OTP_LLM_BASE_URL=http://127.0.0.1:8100/v1 OTP_LLM_API_KEY=... python -m eval.one_job samples/valset/03_text_stats.py
 
 # 평가 (LLM 필요)
@@ -49,7 +50,7 @@ ai/
 │   ├── llm.py             [9] LLM 클라이언트 · 우선순위 잠금 · 호출 기록(log_hook)
 │   ├── fake.py            가짜 LLM
 │   └── config.py          설정(환경 변수), 통과 기준, 힌트 감점
-├── tests/                LLM 없이 도는 테스트 75개 (test_core.py 62 + test_schema_contract.py 13: 출력이 schemas/ai_backend.py와 맞는지)
+├── tests/                LLM 없이 도는 테스트 92개 (test_core.py, test_providers.py: 공급자 요청 변환·가짜 전송 계층, test_schema_contract.py: 출력이 schemas/ai_backend.py와 맞는지)
 ├── eval/                  run_eval.py, one_job.py, check_probe.py, sets/*.json, results/*/report.md
 └── samples/               valset/(검증셋 8개), make_samples.py(비정상 입력 18개를 samples/edge/에 생성)
 ```
@@ -58,7 +59,7 @@ ai/
 
 ## 백엔드에서 부르는 법
 
-모든 LLM 호출 함수는 `async`입니다. `LLM` 객체 하나를 앱 전체에서 같이 씁니다(호출을 한 번에 하나씩 처리하고 우선순위를 매기기 때문).
+모든 LLM 호출 함수는 `async`입니다. `LLM` 객체 하나를 앱 전체에서 같이 씁니다(공급자마다 동시 호출 수를 제한하고 우선순위를 매기기 때문).
 
 ```python
 from otp_ai import LLM, run_job, grade, compute_score, passed, pick_followup_point, make_followup, merge_rounds
@@ -69,6 +70,12 @@ llm = LLM(log_hook=save_llm_call)          # save_llm_call(rec: dict) -> int | N
 job = await run_job(llm, raw_bytes, filename, instructions=None, goal="explain", scope="solve",
                     on_stage=..., on_concepts=..., on_bundle=...)   # 콜백에서 DB 저장
 # job.status, job.source, job.extract, job.concepts, job.bundles[cid].lesson/rubric/hints
+# 공급자를 job마다 고르려면 run_job(..., provider="claude"). 결과의 job.provider·job.model을 저장해 둔다
+
+# 같은 job의 채점·질문·구현 점검도 그 공급자로 (없으면 settings.llm_provider)
+from otp_ai import use_provider
+with use_provider(saved_job_provider):
+    ...  # 아래 grade / make_followup / ask / check_implementation 호출
 
 # 설명 제출 시점 (사용자가 기다림)
 points, absorbed, misconceptions = await grade(llm, job.source, concept, bundle.rubric, goal, text, job_id=job_id)
@@ -139,6 +146,8 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 - LLM 없이 규칙으로 TODO 위치를 찾습니다: `START/END OF YOUR CODE` 구역, `# TODO`·`YOUR CODE HERE`·`Your implementation here`·`Complete the code`·`구현하세요` 같은 주석, `raise NotImplementedError`, 본문이 `pass`/`...`/docstring뿐인 함수.
 - 함수 본문 뒤에 붙은 표시 주석(`#### Complete the code ####`)도 그 함수로 봅니다(`_trailing_end`: `ast`의 끝 줄은 마지막 문장까지라 뒤 주석이 빠지던 문제).
 - 코드 줄만 봅니다(마크다운 안내문 속 "TODO"는 세지 않음). 위치마다 감싸는 함수 이름(`FCLayer.backward`)을 붙입니다.
+- **추상 메서드는 TODO가 아닙니다**: `@abstractmethod`이거나, docstring에 재정의 문구(override, abstract …)가 있고 과제 표시(TODO, 구현하세요 …)가 없는 빈 함수는 건너뜁니다.
+- 문법 오류가 있는 셀(뼈대 코드의 `elif ...:` 아래가 주석뿐인 경우 등)도 들여쓰기로 함수 범위를 찾아, 같은 함수의 TODO 구역들을 한 task로 묶습니다.
 - 이 목록은 개념 추출 프롬프트에 함께 들어가고, 후처리에서 TODO 누락 검사에 씁니다.
 
 #### 4. 개념 추출 — [generate.py](otp_ai/generate.py) `extract_concepts`, `_extract`, `plan_parts`
@@ -169,10 +178,11 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 | solve: prereq | `explain` + `link`(어느 TODO에서 어떻게 쓰이는지) | "○○이 TODO를 푸는 데 어떻게 쓰이는지 설명해 보세요" | 2~4개 | 없음 |
 
 #### 7. 번들 검증·재생성 — [validate.py](otp_ai/validate.py) `normalize_lesson`, `normalize_rubric`, `validate_bundle` · [generate.py](otp_ai/generate.py) `repair_language`
-- **반려**(다시 생성): JSON을 읽을 수 없음 / 필수 블록 없음 / 줄 범위 해석 불가 / 루브릭 포인트 개수가 범위 밖 / 루브릭 근거 줄이 레슨·개념 범위와 겹치지 않음 / 이미 통과한 다른 개념과 루브릭이 거의 같음 / task에서 범주 누락 / **정답 유출**(TODO 레슨·힌트에 3줄 이상 코드 블록).
+- **반려**(다시 생성): JSON을 읽을 수 없음 / 필수 블록 없음 / 줄 범위 해석 불가 / 루브릭 포인트 개수가 범위 밖 / 루브릭 근거 줄이 허용 범위와 겹치지 않음 / 이미 통과한 다른 개념과 루브릭이 거의 같음 / task에서 범주 누락 / **정답 유출**(TODO 레슨·힌트에 3줄 이상 코드 블록) / **힌트 인라인 코드**(아래).
+- **힌트 인라인 코드** (`hint_leaks`, `OTP_HINT_LEAK_LIMIT=2`): 미완성 과제 힌트 하나에 문장 같은 인라인 코드가 2개 이상이고 그중 대입·제어문(`` `dx = probs / N` ``, `` `for ...` ``)이 있거나, 호출만이라도 3개 이상이면 반려하고 "말로 안내하라"는 사유로 다시 만듭니다. 호출 이름 두어 개(`` `model(x)` ``, `` `.argmax(dim=1)` ``)는 쓸 도구를 알려 주는 정도라 통과합니다.
 - **흡수**(고쳐서 통과): 모르는 블록 타입 → `explain` / 원문 밖 줄 번호 → 원문 끝으로 자름 / 뒤집힌 범위 정렬 / 숫자 하나면 `[n, n]` / 포인트 7개 이상이면 앞 6개 / 블록 타입 별칭(`code`→`code_ref`, `latex`→`math`, `warning`→`pitfall`, `quiz`→`check`) / 포인트 id 재부여.
 - 원문에 없는 한자·가나가 섞이면 그 문장만 한국어로 고치는 짧은 호출을 한 번 합니다. 그래도 남으면 반려(Qwen 계열이 가끔 중국어를 섞음).
-- 근거로 허용하는 추가 범위: 개념 바로 앞의 마크다운 안내 셀, (선행 개념이면) 그것을 쓰는 TODO 줄.
+- 루브릭 근거로 허용하는 범위 (`OTP_RUBRIC_GROUNDING`): `excerpt`(기본) = **번들 생성 때 모델에게 보여 준 원문 줄 전체**(`excerpt_ranges`). 보여 주지 않은 줄을 인용하면 반려합니다. `concept`(예전 규칙) = 개념 범위·`code_ref`·개념 바로 앞의 마크다운 안내 셀·(선행 개념이면) 그것을 쓰는 TODO 줄만.
 - 반려되면 반려 사유를 프롬프트에 넣어 최대 2회(`OTP_MAX_REGEN`) 다시 만듭니다. 최종 실패한 개념은 화면에서 원문 위치만 보여 주고 건너뜁니다.
 - 검증 강도 `OTP_VALIDATION`: `lenient`(중복·언어 검사 없음) / `normal` / `strict`(범위 밖 줄 반려, code_ref 필수, 포인트 3~5개).
 
@@ -180,9 +190,13 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 1. `<think>` 태그 제거 → 2. LaTeX 역슬래시 보정(`\frac`이 JSON에서 `\f`로 읽히는 문제) → 3. 코드 펜스 제거 → 4. 바깥 `{`부터 짝이 맞는 `}`까지 추출 → 5. 후행 쉼표 제거 → 6. 문자열 안 큰따옴표 이스케이프 → 7. 잘린 JSON 닫기.
 - 잘린 JSON 닫기로만 읽혔는데 모델이 정상 종료(`stop`)했다면 중간이 깨진 것으로 보고 정확한 사유("JSON 문법 오류")로 반려합니다. 생각만 하다 끝나 본문이 빈 출력도 반려합니다.
 
-#### 9. LLM 호출 관리 — [llm.py](otp_ai/llm.py) `PriorityLock`, `LLM.chat`, `_openai`, `_log`
-- OpenAI 호환 `/v1/chat/completions`를 씁니다(strata, llama.cpp 둘 다 됨). 연결 실패·5xx·429는 최대 3회 재시도.
-- LLM 호출은 한 번에 하나만 합니다. 사용자가 기다리는 호출(채점·추가 질문·질문·구현 점검, `PRIORITY_INTERACTIVE`)이 생성 호출보다 먼저 차례를 받습니다(진행 중인 생성 호출 하나가 끝난 뒤).
+#### 9. LLM 호출 관리 — [llm.py](otp_ai/llm.py) `PriorityLock`, `LLM.chat`, `_call_openai`, `_call_claude`, `use_provider`, `_log`
+- 공급자는 호출마다 정합니다: `use_provider(p)` 블록(같은 asyncio 태스크와 그 자식) 안이면 `p`, 아니면 `settings.llm_provider`. `run_job(provider=...)`은 job 전체를 이 블록으로 감쌉니다.
+  - `local`: OpenAI 호환 `/v1/chat/completions` (strata, llama.cpp). `reasoning_effort`, `chat_template_kwargs` 사용.
+  - `gpt`: OpenAI Chat Completions. `max_completion_tokens`, temperature 안 보냄. 모델이 거부한 인자(400 응답에 이름이 나오면)는 빼고 다시 보내고, 다음부터는 처음부터 뺍니다.
+  - `claude`: anthropic SDK 스트리밍. adaptive thinking, `effort`(reasoning 값에서), 시스템 프롬프트 캐시, temperature 안 보냄. 과부하(529)는 재시도 대상.
+- 종료 사유는 공급자와 상관없이 `stop` / `length` / `refusal`로 맞춥니다. 연결 실패·5xx·429·529는 최대 3회 재시도.
+- 공급자마다 동시 호출 수가 다릅니다: `local` 1(GPU 하나라 직렬), `gpt`·`claude` 4. 자리가 없으면 사용자가 기다리는 호출(채점·추가 질문·질문·구현 점검, `PRIORITY_INTERACTIVE`)이 생성 호출보다 먼저 자리를 받습니다. 그래서 API 공급자에서는 질문이 생성을 기다리지 않습니다.
 - 모든 호출 기록을 `log_hook`에 넘깁니다. 키는 [데이터 규약 ⑦](#-llm-호출-기록)에 있습니다.
 
 #### 10. 설명 채점 (1차 → 추가 질문 → 2차) — [grading.py](otp_ai/grading.py) `grade`, `make_followup`, `merge_rounds`, `compute_score`, `is_code_only`
@@ -267,8 +281,14 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
 {"filename": "04_kmeans.ipynb", "kind": "ipynb",
  "lines": ["# %% [cell 1: markdown]", "# 과제 4: K-평균 군집화", "..."],
  "cells": [{"index": 1, "type": "markdown", "start": 1, "end": 9}, {"index": 2, "type": "code", "start": 10, "end": 16}],
- "chunks": [{"kind": "function", "name": "init_centroids", "start": 18, "end": 27}]}
+ "chunks": [{"kind": "function", "name": "init_centroids", "start": 18, "end": 27}],
+ "documents": [{"id": "d1", "name": "04_kmeans.ipynb", "kind": "code", "lang": "python", "start": 1, "end": 80,
+                "segments": [{"type": "text", "start": 1, "end": 9, "label": "cell 1", "index": 1, "head": true, "subtype": "markdown"},
+                             {"type": "code", "start": 10, "end": 16, "label": "cell 2", "index": 2, "head": true, "subtype": "code"}]}]}
 ```
+
+- `documents`(ai-0.3.0): 입력을 문서 리스트로 적은 것. 지금은 항상 문서 1개이고 `cells`와 같은 정보입니다. 다음 단계(지시문 + 코드 여러 문서, PDF 페이지)에서 문서가 여러 개가 되며, 줄 번호는 문서를 이어 붙인 전역 번호입니다. 새 화면 코드는 `documents`를 쓰고, `kind`·`cells`는 호환용으로 남깁니다.
+- 예전에 저장한 `Source`에 `documents`가 없어도 `otp_ai.Source(...)`로 되살리면 `kind`·`cells`에서 다시 계산합니다.
 
 ### ① 개념 목록
 `extract_concepts(...)` → `ExtractResult` (run_job에서는 `job.extract`, `job.concepts`)
@@ -440,9 +460,9 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | --- | --- |
 | `purpose` | `extract`, `extract_merge`, `bundle`, `bundle_regen`, `lang_fix`, `grade1`, `grade2`, `followup`, `ask`, `ask_retry`, `submit`, `impl_check` (`two_stage`면 뒤에 `:free` / `:to_json`) |
 | `job_id`, `concept_id`, `attempt` | 어느 job·개념의 몇 번째 시도인지 |
-| `model`, `request` | 모델 이름, 요청 본문 전체(메시지 원문 포함) |
+| `model`, `request` | `"공급자:모델"`(예: `local:strata`, `claude:claude-opus-5-5`), 요청 본문 전체(메시지 원문 포함). 키는 들어가지 않음 |
 | `output`, `reasoning` | 출력 원문, 생각 과정 원문 |
-| `prompt_tokens`, `completion_tokens`, `finish_reason`, `latency_ms` | 토큰 수, 종료 사유(`stop`/`length`), 지연 |
+| `prompt_tokens`, `completion_tokens`, `finish_reason`, `latency_ms` | 토큰 수, 종료 사유(`stop`/`length`/`refusal`), 지연 |
 | `error`, `created_at` | 실패 시 오류, 유닉스 초 |
 
 ---
@@ -473,11 +493,17 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 
 | 변수 | 기본값 | 설명 |
 | --- | --- | --- |
-| `OTP_LLM_PROVIDER` | `openai` | `openai`(OpenAI 호환 서버) 또는 `fake` |
-| `OTP_LLM_BASE_URL` | `http://127.0.0.1:8100/v1` | LLM 서버 주소 |
-| `OTP_LLM_API_KEY` | `none` | LLM 서버 키 |
-| `OTP_LLM_MODEL` | `strata` | 요청에 넣을 모델 이름 |
-| `OTP_LLM_TIMEOUT` / `OTP_LLM_RETRIES` | `900` / `3` | 호출 제한 시간(초) / 재시도 횟수 |
+| `OTP_LLM_PROVIDER` | `local` | 기본 공급자 `local` / `gpt` / `claude` / `fake` (예전 값 `openai`는 `local`로 읽음) |
+| `OTP_LLM_BASE_URL` | `http://127.0.0.1:8100/v1` | 로컬 LLM 서버 주소 |
+| `OTP_LLM_API_KEY` | `none` | 로컬 LLM 서버 키 |
+| `OTP_LLM_MODEL` | `strata` | 로컬 요청에 넣을 모델 이름 |
+| `OTP_LLM_CONCURRENCY` | `1` | 로컬 동시 호출 수 (GPU 하나면 1) |
+| `OTP_LLM_TIMEOUT` / `OTP_LLM_RETRIES` | `900` / `3` | 호출 제한 시간(초) / 재시도 횟수 (모든 공급자) |
+| `OTP_GPT_API_KEY` (또는 `OPENAI_API_KEY`) | 없음 | GPT 키. 없으면 `gpt`를 쓸 수 없음 (`provider_configured`) |
+| `OTP_GPT_MODEL` / `OTP_GPT_BASE_URL` / `OTP_GPT_CONCURRENCY` | `gpt-5.1` / `https://api.openai.com/v1` / `4` | GPT 모델 이름(**확정 전 임시값**) / 주소 / 동시 호출 수 |
+| `OTP_CLAUDE_API_KEY` (또는 `ANTHROPIC_API_KEY`) | 없음 | Claude 키. `pip install -e ".[api]"` 필요 |
+| `OTP_CLAUDE_MODEL` / `OTP_CLAUDE_CONCURRENCY` | `claude-opus-5-5` / `4` | Claude 모델 / 동시 호출 수 |
+| `OTP_CLAUDE_FALLBACKS` | `1` | 과부하 때 서버 쪽 대체 모델 사용 (지원 모델만) |
 | `OTP_CONTEXT_TOKENS` | `32768` | 원문을 한 번에 넣을 수 있는 예산(실험 변수: 32k↔128k) |
 | `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
 | `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
@@ -485,6 +511,8 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `OTP_VALIDATION` | `normal` | 검증 강도 `lenient` / `normal` / `strict` |
 | `OTP_MAX_REGEN` | `2` | 번들당 재생성 최대 횟수(첫 생성 제외) |
 | `OTP_MAX_CONCEPTS` | `30` | 개념 최대 개수 |
+| `OTP_RUBRIC_GROUNDING` | `excerpt` | 루브릭 근거 허용 범위 `excerpt`(모델에게 보여 준 원문) / `concept`(예전 규칙) |
+| `OTP_HINT_LEAK_LIMIT` | `2` | 힌트 인라인 코드 반려 기준 (0이면 끔, 파이프라인 7번 참고) |
 | `OTP_REASONING_GEN` / `OTP_REASONING_GRADE` | `low` / `low` | 생성·채점 호출의 생각 수준(none/low/medium/high) |
 | `OTP_MAX_TOKENS_EXTRACT` / `_BUNDLE` / `_GRADE` / `_CHAT` | `12000` / `10000` / `6000` / `4000` | 호출별 최대 출력 토큰 |
 | `OTP_TEMP_GEN` / `OTP_TEMP_GRADE` | `0.6` / `0.1` | 생성·채점 temperature |
@@ -570,10 +598,11 @@ baseline → v2 변경: JSON 복구(문자열 안 큰따옴표, 바깥 객체 �
 - 검증셋·라벨·정답 세트를 모두 같은 쪽에서 만들고 그 결과를 보며 프롬프트를 고쳤습니다 → 과적합 위험. 실제 개발셋(PyTorch+numpy, task 21개)으로 다시 확인해야 합니다. 테스트셋(xv6)은 튜닝에 쓰지 않습니다.
 - 채점 'partial' 예시가 기대 구간 하한에 붙어 있어 부분 설명에 아직 박한 편입니다.
 - 이미 구현된 보조 함수도 개념으로 뽑는 경향(개념 수 / 정답 수 1.35)이 있습니다.
-- 사용자가 기다리는 채점 호출은 진행 중인 생성 호출(최대 ~55s)이 끝나야 시작됩니다(직렬). 병렬화는 이후 항목입니다.
+- 로컬 LLM에서는 사용자가 기다리는 채점 호출이 진행 중인 생성 호출(최대 ~55s)이 끝나야 시작됩니다(직렬). GPT·Claude는 동시 호출 4개라 기다리지 않습니다.
 - 큰 노트북은 전체 처리가 길어서(955s) 점진 전달(번들이 `ok`되는 즉시 공개)에 의존합니다.
 - 파일 전체 모드는 정답 유출 검사·코드만 설명 상한을 넣은 뒤 실제 모델로 다시 돌리지 않았습니다(단위 테스트로만 확인).
-- 힌트 '의사코드' 단계가 거의 코드에 가까운 경우가 있습니다(코드 블록이 아니라 반려 대상은 아님).
+- 힌트 인라인 코드 검사는 규칙 기반이라, 말로 정답 순서를 다 적은 의사코드 힌트(예: "`train(...)` 호출 후 두 번째 값을 `train_loss`에 저장")는 통과할 수 있습니다.
+- GPT·Claude는 실제 키로 평가하지 않았습니다. 기준선은 `공급자:모델`마다 따로 잡아야 합니다.
 - 질문하기의 정답 유출 판정은 규칙 기반이라, 백틱 없이 쓴 코드나 산문으로 정답 순서를 전부 말하는 경우는 잡지 못합니다. 내용 정확성은 표본만 사람이 확인했습니다.
 - 규칙이 TODO를 못 찾는 과제(다른 언어·처음 보는 표시)는 task가 크게 뭉칠 수 있습니다.
 
@@ -595,4 +624,26 @@ baseline → v2 변경: JSON 복구(문자열 안 큰따옴표, 바깥 객체 �
 | (없음) | 규약: `schemas/ai_backend.py` + `tests/test_schema_contract.py` |
 | `eval/run_cas.py`(HTTP API), `eval/replay_extract.py`(목업 SQLite 기록 재생) | 옮기지 않음 (목업 앱·DB 전용). `eval/notodo_probe.py`는 옮김 |
 
-목업에서 가져온 시점: 2026-11-19 12:29 (목업 작업 트리 기준, 목업 마지막 커밋 `0a694c7` 이후의 미커밋 변경 포함).
+목업에서 가져온 시점: v0 2026-11-19 12:29, v1 2026-11-19 20:30 (목업 작업 트리 기준).
+
+| 목업 (v1에서 추가) | 여기 |
+| --- | --- |
+| `.env` 파일을 읽어 키를 넣음 | 읽지 않음. 키·주소는 환경 변수(배포는 시크릿)로만 |
+| job별 공급자를 DB `jobs.provider`에 저장, API 핸들러가 `_provider_var` 설정 | `run_job(provider=)` + `JobResult.provider`·`model`. 저장과 채점 때 `use_provider`는 백엔드 몫 |
+| 공급자 목록·기본값 API (`/api/llm`), 업로드 화면의 모델 선택 | 옮기지 않음 (백엔드·프론트 몫). 쓸 함수: `PROVIDERS`, `PROVIDER_LABEL`, `provider_configured`, `LLM.providers()`, `LLM.health(provider)` |
+| 결정적 스냅샷 테스트(`tests/snapshot_tool.py`, 목업 DB·파이프라인 사용) | 옮기지 않음. 0단계 리팩터링 검증용이었고 목업에서 통과 확인 |
+
+## v1 변경 사항 (ai-0.3.0)
+
+v0(ai-0.2.0) 이후 바뀐 것. 백엔드는 지금 코드 그대로 돌아갑니다(백엔드 테스트 15개 통과 확인). 새 기능을 쓰려면 아래 "백엔드 할 일"을 보세요.
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 공급자 | GPT·Claude API 추가, job마다 선택, 공급자별 동시 호출 수 | `JobResult.provider`·`model` 추가, `run_job(provider=)` 추가, 호출 기록 `model`이 `"공급자:모델"`로 바뀜, `finish_reason`에 `refusal` |
+| 원문 | 문서 리스트(`Document`·`Segment`)로 일반화. 동작은 같음(목업에서 LLM 요청이 바이트 단위로 같음을 확인) | `Source.documents` 추가 (`kind`·`cells`는 그대로) |
+| 품질 | 루브릭 근거 = 모델에게 보여 준 원문, 추상 메서드 TODO 제외, 힌트 인라인 코드 반려, 같은 함수 TODO 묶기·같은 이름 task 구분 | 없음 (출력 모양 같음) |
+
+**백엔드 할 일 (새 기능을 쓸 때만):** ① `jobs`에 `provider`(·`model`) 열을 두고 `run_job` 결과를 저장 ② 채점·질문·구현 점검을 `with use_provider(job.provider):` 안에서 부름 ③ `llm_calls.model`이 `"local:strata"` 꼴이 됨(문자열 길이만 확인) ④ 업로드 요청에 `provider`를 받으려면 `provider_configured(p)`로 키가 있는지 확인. 프론트는 원문 뷰어가 `documents`를 쓰도록 바꿀 수 있지만 지금은 안 바꿔도 됩니다.
+
+**0.5단계 평가** (로컬 LLM, 목업에서 실행): 수업 과제 5개(solve)에서 통과한 힌트 중 정답 코드가 섞인 것 32 → 0, 근거 줄 범위 밖 반려 8 → 1, 추상 메서드 오탐 1 → 0, 최종 실패 0. 검증셋 결과는 [p05_val_solve](eval/results/20261119_163802_p05_val_solve/report.md) · [p05off_val_solve](eval/results/20261119_172345_p05off_val_solve/report.md)(같은 코드에서 두 설정을 끈 비교군) · [p05_val_full](eval/results/20261119_180700_p05_val_full/report.md). 세 실행 모두 최종 실패 0, 비정상 입력 18/18. 정밀도 차이(0.935 / 0.979)는 0.5와 관계없는 개념 추출 단계의 실행 간 흔들림입니다. 이 실행들은 힌트 규칙을 다듬기 전이고, 다듬은 규칙은 수업 과제 1개 재실행에서 힌트 반려 10 → 4, 최종 실패 0이었습니다.
+

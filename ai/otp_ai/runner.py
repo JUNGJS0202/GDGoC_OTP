@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, generate_bundle
 from .ingest.source import IngestError, Source, ingest
-from .llm import LLM, LLMError
+from .llm import LLM, LLMError, active_provider, provider_model, use_provider
 from .validate import Verdict
 
 
@@ -41,6 +41,8 @@ class JobResult:
     error_code: str | None = None
     error_message: str | None = None
     title: str | None = None
+    provider: str | None = None         # 이 job을 처리한 공급자 (local | gpt | claude | fake). 채점·질문도 같은 공급자로
+    model: str | None = None            # 그 공급자의 모델 이름
     source: Source | None = None
     extract: ExtractResult | None = None
     concepts: list[dict] = field(default_factory=list)
@@ -64,16 +66,28 @@ async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = 
                   job_id: str | None = None,
                   source: Source | None = None, concepts: list[dict] | None = None,
                   done: dict[str, BundleState] | None = None,
-                  on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None
-                  ) -> JobResult:
-    """콜백 (모두 async, 선택):
+                  on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None,
+                  provider: str | None = None) -> JobResult:
+    """provider: 이 job에 쓸 LLM 공급자 (local | gpt | claude | fake). None이면 settings.llm_provider.
+    같은 job의 채점·질문도 같은 공급자로 부르려면 job.provider를 저장해 두고 `with use_provider(job.provider):` 안에서 부른다.
+
+    콜백 (모두 async, 선택):
     - on_stage(job: JobResult)                          job.status가 바뀔 때마다
     - on_concepts(job: JobResult)                       개념 목록이 확정됐을 때 (job.extract, job.concepts)
     - on_bundle(job: JobResult, b: BundleState)         번들 상태가 바뀔 때마다 (ok면 바로 화면에 공개 가능)
     - on_attempt(job: JobResult, rec: dict)             번들 생성 시도 하나가 끝날 때마다
     """
-    job = JobResult(job_id=job_id or uuid.uuid4().hex[:12])
+    with use_provider(provider):
+        prov = active_provider()
+        job = JobResult(job_id=job_id or uuid.uuid4().hex[:12], provider=prov, model=provider_model(prov))
+        return await _run(job, llm, raw, filename, pasted, instructions, goal, scope, source, concepts, done,
+                          on_stage, on_concepts, on_bundle, on_attempt)
 
+
+async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, pasted: bool, instructions: str | None,
+               goal: str, scope: str, source: Source | None, concepts: list[dict] | None,
+               done: dict[str, BundleState] | None, on_stage: Cb, on_concepts: Cb, on_bundle: Cb, on_attempt: Cb
+               ) -> JobResult:
     async def stage(s: str) -> None:
         job.status = s
         await _call(on_stage, job)

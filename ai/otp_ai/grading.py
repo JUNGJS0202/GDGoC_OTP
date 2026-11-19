@@ -10,7 +10,7 @@ from .ingest.source import Source
 from .llm import LLM, PRIORITY_INTERACTIVE
 from . import prompts as P
 from .generate import call_json, estimate_tokens
-from .validate import CATEGORY_LABEL, _is_cjk_ideograph, normalize_grade
+from .validate import _INLINE, _STMT, CATEGORY_LABEL, _is_cjk_ideograph, code_leak_lines, normalize_grade  # noqa: F401
 
 SCORE = {"met": 1.0, "partial": 0.5, "missing": 0.0}
 GRADE_SCHEMA = '{"points": [{"id": "p1", "result": "met|partial|missing", "reason": str}], "misconceptions_hit": [str]}'
@@ -212,21 +212,7 @@ async def _chat_text(llm: LLM, system: str, user: str, purpose: str, job_id: str
     return "미안해요, 지금은 답을 만들지 못했어요. 잠시 후 다시 물어봐 주세요."
 
 
-_INLINE = re.compile(r"`([^`\n]+)`")
-# 대입(`a = b`, `x += 1`, 키워드 인자 `p=0.5`는 제외), 제어문(`for i in ...`, `return x`), 인자가 있는 호출(`f(x)`; `f()`·`f(...)`는 제외)
-_STMT = re.compile(r"[\w\])]\s*(?:[-+*/@%]|//)?=\s(?!=)|[\w\])]\s+(?:[-+*/@%]|//)?=(?!=)"
-                   r"|^\s*(?:return\s+\S|for\s+.+\s+in\s|while\s+\S|if\s+.+:)"
-                   r"|\w\((?!\s*(?:\.\.\.)?\s*\))[^)]")
-
-
-def code_leak_lines(text: str) -> int:
-    """답변에 드러난 '코드 줄' 수: 코드 블록의 비어 있지 않은 줄 + 문장처럼 보이는 인라인 코드(대입·호출·제어문)."""
-    n = 0
-    for m in re.finditer(r"```[^\n]*\n?(.*?)```", text, re.S):
-        n += len([ln for ln in m.group(1).splitlines() if ln.strip()])
-    rest = re.sub(r"```.*?```", " ", text, flags=re.S)
-    n += sum(1 for m in _INLINE.finditer(rest) if _STMT.search(m.group(1)))
-    return n
+# 코드 유출 판정(_INLINE, _STMT, code_leak_lines)은 힌트 검증에도 쓰므로 validate.py에 있다.
 
 
 ASK_LEAK_LIMIT = 3   # TODO 개념 답변에서 코드 줄이 이만큼 이상이면 다시 생성

@@ -12,6 +12,32 @@ INJECTION_RULE = (
 
 LANG_RULE = "모든 문장은 한국어로 쓰세요(코드 식별자·기술 용어는 영어 가능). 중국어(한자)나 일본어를 섞지 마세요."
 
+# 1단계: 파이썬 밖의 언어는 시스템 프롬프트 끝에 언어 안내를 붙인다 (파이썬은 그대로 → 0단계 스냅샷 유지)
+_LANG_TODO_EXAMPLES = {
+    "java": "`// TODO` 주석, `throw new UnsupportedOperationException()`, 본문이 `return null;`·`return 0;`뿐인 메서드",
+    "c": "`/* TODO */`·`// YOUR CODE HERE` 주석, 빈 본문 `{}`, `assert(0 && \"not implemented\")`",
+    "cpp": "`// TODO` 주석, 빈 본문 `{}`, `throw std::logic_error(\"not implemented\")`, 기본값만 `return`하는 함수",
+    "javascript": "`// TODO` 주석, `throw new Error(\"Not implemented\")`, 빈 함수 본문",
+    "typescript": "`// TODO` 주석, `throw new Error(\"TODO\")`, 빈 함수 본문, `return [];`뿐인 함수",
+    "tsx": "`// TODO` 주석, `throw new Error(\"TODO\")`, 빈 함수 본문",
+    "go": "`// TODO` 주석 + `return nil`, `panic(\"not implemented\")`·`panic(\"TODO\")`",
+    "rust": "`todo!()`, `unimplemented!()`, `// TODO` 주석 + 기본값 반환",
+}
+
+
+def lang_note(lang: str | None) -> str:
+    from .ingest.langs import label
+    if not lang or lang == "python":
+        return ""
+    ex = _LANG_TODO_EXAMPLES.get(lang, "`TODO` 주석, 빈 함수 본문")
+    return (f"\n\n원문 언어: {label(lang)}. 위 설명의 노트북 셀·`pass`·`raise NotImplementedError` 예시는 파이썬 기준입니다. "
+            f"이 원문에서 미완성 부분은 보통 {ex} 형태로 나타납니다. "
+            f"코드 식별자·문법·표준 라이브러리 설명은 {label(lang)} 기준으로 쓰세요.")
+
+
+def with_lang(system: str, lang: str | None) -> str:
+    return system + lang_note(lang)
+
 JSON_RULE = (
     "출력은 JSON 객체 하나만 쓰세요. 코드 펜스(```), 설명 문장, 주석을 JSON 밖에 쓰지 마세요. "
     "문자열 값 안에서는 큰따옴표(\")를 쓰지 말고 작은따옴표(')나 「」를 쓰세요. "
@@ -441,6 +467,7 @@ IMPL_CHECK_SYSTEM = f"""당신은 학생이 TODO에 대해 쓴 구현 코드를 
 체크리스트(루브릭 포인트)마다 학생 코드가 그 내용을 만족하는지 판정하세요.
 체크리스트는 원래 '풀이 계획 설명'용이라 "~을 설명한다/언급한다"처럼 쓰여 있을 수 있습니다. 이런 표현은 "코드가 그렇게 동작한다"로 바꿔 읽으세요.
 주석이나 설명이 없다는 것은 문제가 아닙니다. 코드의 동작만 보세요. 원본 과제 코드의 오타·문법 오류를 학생이 고친 것도 문제가 아닙니다.
+학생 코드는 원문 파일의 TODO 자리에 들어갑니다. 원문 파일의 import·다른 함수·전역 변수는 이미 있는 것으로 보세요. import가 빠졌다는 지적은 '로컬 이름 검사'가 정의되지 않은 이름을 알려 줄 때만 하세요.
 - status: "ok"(코드가 그 내용대로 동작) / "issue"(실제로 틀리거나 버그가 있음) / "unknown"(코드만으로 판단할 수 없음)
 - comment: 근거 한 문장. issue면 무엇이 문제인지와 고칠 방향(코드 말고 말로).
 issues: 체크리스트 밖의 구체적인 문제(줄 번호는 제출 코드 기준, 모르면 null). 최대 5개.
@@ -454,12 +481,18 @@ next_step: 학생이 다음에 할 일 한 문장.
 {JSON_RULE}"""
 
 
-def impl_check_user(concept: dict, rubric: dict, cited: str, code: str, syntax_note: str) -> str:
+def impl_check_user(concept: dict, rubric: dict, cited: str, code: str, syntax_note: str, *,
+                    file_imports: list[str] | None = None, name_note: str | None = None) -> str:
     pts = "\n".join(f"- {p['id']} [{p.get('category', '-')}]: {p['text']}" for p in rubric.get("points", []))
-    return "\n\n".join([
+    parts = [
         f"TODO: {concept['name']} — {concept['summary']}",
         "체크리스트:\n" + pts,
         "과제 원문 (TODO 위치와 주변):\n" + wrap("source", cited),
-        f"로컬 문법 검사: {syntax_note}",
-        "학생 제출 코드:\n" + wrap("student", code),
-    ])
+    ]
+    if file_imports is not None:
+        parts.append("원문 파일의 import (이미 있음):\n" + ("\n".join(file_imports) if file_imports else "(없음)"))
+    parts.append(f"로컬 문법 검사: {syntax_note}")
+    if name_note:
+        parts.append(f"로컬 이름 검사: {name_note}")
+    parts.append("학생 제출 코드:\n" + wrap("student", code))
+    return "\n\n".join(parts)

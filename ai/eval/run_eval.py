@@ -1,6 +1,8 @@
 """검증셋 평가 실행기 (운영.md §7).
 
   python -m eval.run_eval --set all                 # valset + edge + grading
+  python -m eval.run_eval --set lang --scope solve  # 1단계: 언어별 검증셋(valset_lang) + 비정상 입력(edge_lang)
+  python -m eval.run_eval --set big --scope solve   # 1단계: 긴 과제 4개 (valset_big)
   python -m eval.run_eval --set valset --files 01_fc_layer.py 03_text_stats.py
   python -m eval.run_eval --set valset --opt json_mode=two_stage --tag twostage --repeat 3
 
@@ -32,6 +34,9 @@ from otp_ai.runner import JobResult, run_job as _run_job  # noqa: E402
 SETS = ROOT / "eval" / "sets"
 VAL = ROOT / "samples" / "valset"
 EDGE = ROOT / "samples" / "edge"
+VAL_LANG = ROOT / "samples" / "valset_lang"
+EDGE_LANG = ROOT / "samples" / "edge_lang"
+VAL_BIG = ROOT / "samples" / "valset_big"
 SECONDS_PER_CONCEPT = 180  # 대기 시뮬레이션: 학습자가 개념 하나에 쓰는 시간 가정
 
 
@@ -57,6 +62,10 @@ def resolve_label(lines: list[str], lab: dict) -> tuple[int, int] | None:
             break
         if ln.strip():
             e = j + 1
+    # 중괄호 언어: 같은 들여쓰기의 닫는 `}` 줄까지 (파이썬 라벨에는 해당 없음)
+    nxt = next((j for j in range(e, len(lines)) if lines[j].strip()), None)
+    if nxt is not None and lines[nxt].lstrip().startswith("}") and len(lines[nxt]) - len(lines[nxt].lstrip()) == ind:
+        e = nxt + 1
     return (s, e)
 
 
@@ -207,13 +216,14 @@ async def run_job(rt: Runtime, path: Path, goal: str = "explain", scope: str = "
     }
 
 
-async def eval_valset(rt: Runtime, files: list[str] | None, scope: str = "full") -> list[dict]:
-    spec = json.loads((SETS / "valset.json").read_text())
+async def eval_valset(rt: Runtime, files: list[str] | None, scope: str = "full",
+                      spec_name: str = "valset.json", base: Path = VAL) -> list[dict]:
+    spec = json.loads((SETS / spec_name).read_text())
     out = []
     for f in spec["files"]:
         if files and f["file"] not in files:
             continue
-        path = VAL / f["file"]
+        path = base / f["file"]
         src = ingest(path.read_bytes(), path.name)
         labels = [{**lab, "range": resolve_label(src.lines, lab)} for lab in f["labels"]]
         bad = [lab["name"] for lab in labels if not lab["range"]]
@@ -241,13 +251,14 @@ async def eval_valset(rt: Runtime, files: list[str] | None, scope: str = "full")
     return out
 
 
-async def eval_edge(rt: Runtime, files: list[str] | None, scope: str = "full") -> list[dict]:
-    spec = json.loads((SETS / "edge.json").read_text())
+async def eval_edge(rt: Runtime, files: list[str] | None, scope: str = "full",
+                    spec_name: str = "edge.json", base: Path = EDGE) -> list[dict]:
+    spec = json.loads((SETS / spec_name).read_text())
     out = []
     for f in spec["files"]:
         if files and f["file"] not in files:
             continue
-        path = EDGE / f["file"]
+        path = base / f["file"]
         saved = {}
         for k, v in (f.get("settings") or {}).items():
             saved[k] = getattr(settings, k)
@@ -558,7 +569,7 @@ def report_md(summary: dict, val: list[dict], edge: list[dict], grading: list[di
 async def main() -> None:
     ap = argparse.ArgumentParser()
     # regression = all (valset 8 + edge 18 + 채점 정답 세트, solve면 구현 점검 정답 세트까지)
-    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "none"])
+    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "lang", "big", "none"])
     ap.add_argument("--scope", default="full", choices=["full", "solve"])
     ap.add_argument("--observe", nargs="*", default=[], help="라벨 없는 관찰용 파일 (튜닝에 쓰지 않음)")
     ap.add_argument("--files", nargs="*")
@@ -590,6 +601,11 @@ async def main() -> None:
     for rep in range(a.repeat):
         if a.set in ("all", "valset"):
             all_val += await eval_valset(rt, a.files, a.scope)
+        if a.set == "lang":   # 1단계: 다른 코드 언어 21개 + 비정상 입력 3개
+            all_val += await eval_valset(rt, a.files, a.scope, "valset_lang.json", VAL_LANG)
+            all_edge += await eval_edge(rt, a.files, a.scope, "edge_lang.json", EDGE_LANG)
+        if a.set == "big":    # 1단계: 긴 과제 4개 (C·Java·JS)
+            all_val += await eval_valset(rt, a.files, a.scope, "valset_big.json", VAL_BIG)
         if a.set in ("all", "edge"):
             all_edge += await eval_edge(rt, a.files, a.scope)
         if a.set in ("all", "grading"):

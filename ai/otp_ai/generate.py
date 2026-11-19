@@ -160,7 +160,7 @@ async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
     maxc = settings.max_concepts
     fake_meta = {"chunks": [c.__dict__ for c in src.chunks], "n_lines": src.n_lines, "filename": src.filename,
                  "lines": src.lines, "scope": scope, "sites": sites}
-    system = P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM
+    system = P.with_lang(P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM, src.lang)
     no_todo_votes = 0
 
     async def one(part_idx: int, s: int, e: int, retry_note: str | None) -> tuple[list[dict], str | None, str | None]:
@@ -218,7 +218,7 @@ async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
         candidates = [{"name": c["name"], "summary": c["summary"], "kind": c["kind"],
                        "ranges": [list(r) for r in c["ranges"]],
                        **({"role": c.get("role"), "needs": c.get("needs", [])} if solve else {})} for c in all_cs]
-        res = await call_json(llm, P.SOLVE_MERGE_SYSTEM if solve else P.MERGE_SYSTEM,
+        res = await call_json(llm, P.with_lang(P.SOLVE_MERGE_SYSTEM if solve else P.MERGE_SYSTEM, src.lang),
                               P.merge_user(candidates, outline(src), instructions, maxc),
                               purpose="extract_merge", schema_hint=CONCEPT_SCHEMA,
                               max_tokens=settings.max_tokens_extract, temperature=0.2,
@@ -544,6 +544,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     extra = [r for c in needs for r in c["ranges"]] if mode == "task" else []
     excerpt, note = bundle_excerpt(src, concept, instructions, extra)
     base_system = {"task": P.SOLVE_TASK_SYSTEM, "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
+    lnote = P.lang_note(src.lang)
     # 루브릭 근거로 허용할 추가 범위: 앞의 마크다운 안내 셀 + (선행 개념이면) 그것을 쓰는 TODO 범위
     allowed_extra = context_ranges(src, concept) + [tuple(r) for c in used_by for r in c["ranges"]]
     if settings.rubric_grounding == "excerpt":
@@ -559,7 +560,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     for attempt in range(1, total + 1):
         if attempt > 1 and on_regen:
             await on_regen(attempt)
-        system = base_system
+        system = base_system + lnote
         if mode == "default":
             user = P.bundle_user(concept, others, excerpt, note, goal, instructions, reasons or None)
         else:
@@ -568,11 +569,11 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
         if attempt > 1 and settings.regen_scope == "component" and last_v and last_v.bundle:
             if last_v.failed_parts == {"rubric"}:
                 keep = {"lesson": last_v.bundle["lesson"]}
-                system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):]
+                system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
                 user += "\n\n확정된 레슨:\n" + json.dumps(keep["lesson"], ensure_ascii=False)
             elif last_v.failed_parts == {"lesson"}:
                 keep = {"rubric": last_v.bundle["rubric"], "hints": last_v.bundle["hints"]}
-                system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):]
+                system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
                 user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
         res = await call_json(llm, system, user, purpose="bundle" if attempt == 1 else "bundle_regen",
                               schema_hint=BUNDLE_SCHEMA, max_tokens=settings.max_tokens_bundle,

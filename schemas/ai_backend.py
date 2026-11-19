@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.3.0"
+SCHEMA_VERSION = "ai-0.4.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -114,8 +114,8 @@ class Document(Model):
 
     id: Id                                       # "d1", "d2", …
     name: str                                    # 파일 이름
-    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb) / 글(지시문 · PDF, 아직 없음)
-    lang: str | None = None                      # "python" … (text면 None)
+    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(지시문 · PDF, 아직 없음)
+    lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄
     segments: list[Segment] = Field(default_factory=list)
@@ -124,8 +124,8 @@ class Document(Model):
 class Source(Model):
     """업로드 파일을 정규화한 원문. 탭→공백 4칸, 줄 끝 공백·제어문자 제거, 2000자 넘는 줄 자름."""
 
-    filename: str                                # 파일 이름 (붙여넣기면 pasted.py)
-    kind: Literal["py", "ipynb"]                 # 원문 종류 (호환용)
+    filename: str                                # 파일 이름 (붙여넣기면 pasted.py, 다른 언어로 추측되면 pasted.java 등)
+    kind: Literal["py", "ipynb", "code"]         # 원문 종류 (호환용). "code" = 파이썬 밖의 코드 언어 (ai-0.4.0, 언어는 documents[].lang)
     lines: list[str]                             # 정규화된 줄 목록. 줄 번호 n = lines[n-1]
     cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None, 호환용)
     chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
@@ -426,11 +426,22 @@ class ImplIssue(Model):
     text: str
 
 
+class ImplImports(Model):
+    """구현 점검의 import·이름 검사 (ai-0.4.0). 원문 파일의 import는 AI 점검 프롬프트에도 들어간다."""
+
+    checked: bool                                # 이름 검사를 했는지 (파이썬만. 문법 오류·`import *`·다른 언어면 False)
+    file_imports: list[str] = Field(default_factory=list)   # 원문 파일의 import/#include/use 문
+    used_imports: list[str] = Field(default_factory=list)   # 그중 제출 코드가 실제로 쓰는 것
+    undefined: list[str] = Field(default_factory=list)      # 원문·제출 코드·내장 어디에도 없는 이름 (실행하면 NameError)
+    note: str | None = None                      # checked=False 인 이유
+
+
 class ImplCheck(Model):
     """구현 점검 결과."""
 
-    syntax_ok: bool                              # 로컬 문법 검사 (실행 안 함)
+    syntax_ok: bool | None                       # 로컬 문법 검사 (실행 안 함). None = 이 언어는 문법 검사를 하지 않음 (ai-0.4.0)
     syntax: str                                  # 문법 검사 설명
+    imports: ImplImports | None = None           # ai-0.4.0. undefined가 있으면 issues 맨 앞에 안내가 들어가고 looks_correct는 needs_work로
     items: list[ImplItem]
     issues: list[ImplIssue] = Field(default_factory=list, max_length=5)
     verdict: Literal["looks_correct", "needs_work", "incomplete"]

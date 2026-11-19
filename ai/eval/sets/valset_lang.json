@@ -1,0 +1,431 @@
+{
+ "_doc": "1단계 언어별 검증셋 (samples/valset_lang). 언어마다 TODO형 2개 + 완성형 1개. find는 첫 줄, 끝은 들여쓰기 + 닫는 중괄호",
+ "files": [
+  {
+   "file": "ArrayStack.java",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "push (grow 포함)",
+     "find": "public void push"
+    },
+    {
+     "name": "pop",
+     "find": "public T pop"
+    },
+    {
+     "name": "peek",
+     "find": "public T peek"
+    },
+    {
+     "name": "grow (배열 두 배)",
+     "find": "private void grow",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "GradeBook.java",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "average",
+     "find": "public double average"
+    },
+    {
+     "name": "topStudent (동점 처리)",
+     "find": "public String topStudent"
+    },
+    {
+     "name": "letterGrade",
+     "find": "public static char letterGrade"
+    },
+    {
+     "name": "addScore (검증·computeIfAbsent)",
+     "find": "public void addScore",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "BinarySearch.java",
+   "type": "done",
+   "labels": [
+    {
+     "name": "이진 탐색",
+     "find": "public static int search"
+    },
+    {
+     "name": "lower bound",
+     "find": "public static int lowerBound"
+    },
+    {
+     "name": "삽입 정렬",
+     "find": "public static void insertionSort"
+    }
+   ]
+  },
+  {
+   "file": "matrix.c",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "mat_mul (행렬 곱)",
+     "find": "void mat_mul("
+    },
+    {
+     "name": "transpose (제자리 전치)",
+     "find": "void transpose("
+    },
+    {
+     "name": "trace",
+     "find": "double trace(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "strutil.c",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "str_reverse (두 포인터)",
+     "find": "void str_reverse("
+    },
+    {
+     "name": "count_vowels",
+     "find": "int count_vowels("
+    },
+    {
+     "name": "is_palindrome",
+     "find": "int is_palindrome("
+    },
+    {
+     "name": "my_strlen",
+     "find": "size_t my_strlen(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "queue.c",
+   "type": "done",
+   "labels": [
+    {
+     "name": "원형 큐 push (나머지 연산)",
+     "find": "bool q_push("
+    },
+    {
+     "name": "원형 큐 pop",
+     "find": "bool q_pop("
+    },
+    {
+     "name": "Queue 구조체",
+     "find": "typedef struct",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "vector_stats.cpp",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "median",
+     "find": "double median("
+    },
+    {
+     "name": "mode (동률 처리)",
+     "find": "int mode("
+    },
+    {
+     "name": "variance (표본 분산)",
+     "find": "double variance("
+    },
+    {
+     "name": "mean",
+     "find": "double mean(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "shape.cpp",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "Circle::area",
+     "find": "double area() const override {",
+     "after": "class Circle"
+    },
+    {
+     "name": "Rectangle::perimeter",
+     "find": "double perimeter() const override {",
+     "after": "class Rectangle"
+    },
+    {
+     "name": "total_area (다형성)",
+     "find": "double total_area("
+    },
+    {
+     "name": "Shape 추상 클래스",
+     "find": "class Shape",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "graph_bfs.cpp",
+   "type": "done",
+   "labels": [
+    {
+     "name": "BFS 최단 거리",
+     "find": "std::vector<int> bfs_dist("
+    },
+    {
+     "name": "연결 요소 개수",
+     "find": "int count_components("
+    },
+    {
+     "name": "add_edge (무방향)",
+     "find": "void add_edge(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "todo_list.js",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "add",
+     "find": "  add(title)"
+    },
+    {
+     "name": "complete",
+     "find": "  complete(id)"
+    },
+    {
+     "name": "pending (원본 유지)",
+     "find": "  pending()"
+    }
+   ]
+  },
+  {
+   "file": "array_utils.js",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "chunk",
+     "find": "const chunk ="
+    },
+    {
+     "name": "debounce",
+     "find": "function debounce("
+    },
+    {
+     "name": "intersection (Set)",
+     "find": "function intersection("
+    },
+    {
+     "name": "flattenOnce",
+     "find": "const flattenOnce",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "event_emitter.js",
+   "type": "done",
+   "labels": [
+    {
+     "name": "on/off (구독·해제)",
+     "find": "  on(name, fn)"
+    },
+    {
+     "name": "once (자기 해제 래퍼)",
+     "find": "  once(name, fn)"
+    },
+    {
+     "name": "emit (복사본 순회)",
+     "find": "  emit(name"
+    }
+   ]
+  },
+  {
+   "file": "inventory.ts",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "add (수량 합산)",
+     "find": "  add(item: Item)"
+    },
+    {
+     "name": "remove (재고 확인)",
+     "find": "  remove(sku: string"
+    },
+    {
+     "name": "totalValue",
+     "find": "  totalValue()"
+    },
+    {
+     "name": "Item 인터페이스",
+     "find": "export interface Item",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "calc_parser.ts",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "tokenize",
+     "find": "export function tokenize("
+    },
+    {
+     "name": "toRPN (shunting-yard)",
+     "find": "export function toRPN("
+    },
+    {
+     "name": "evalRPN (스택 계산)",
+     "find": "export function evalRPN(",
+     "optional": true
+    },
+    {
+     "name": "precedence",
+     "find": "export const precedence",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "lru_cache.ts",
+   "type": "done",
+   "labels": [
+    {
+     "name": "get (최근 사용으로 이동)",
+     "find": "  get(key: K)"
+    },
+    {
+     "name": "put (가장 오래된 항목 제거)",
+     "find": "  put(key: K"
+    }
+   ]
+  },
+  {
+   "file": "wordcount.go",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "CountWords",
+     "find": "func CountWords("
+    },
+    {
+     "name": "TopN (정렬 기준)",
+     "find": "func TopN("
+    },
+    {
+     "name": "Normalize",
+     "find": "func Normalize(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "bank.go",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "Deposit",
+     "find": "func (a *Account) Deposit("
+    },
+    {
+     "name": "Withdraw",
+     "find": "func (a *Account) Withdraw("
+    },
+    {
+     "name": "Transfer (실패 시 입금 안 함)",
+     "find": "func Transfer("
+    }
+   ]
+  },
+  {
+   "file": "merge_sort.go",
+   "type": "done",
+   "labels": [
+    {
+     "name": "merge (안정 병합)",
+     "find": "func merge("
+    },
+    {
+     "name": "MergeSort (분할 정복)",
+     "find": "func MergeSort("
+    },
+    {
+     "name": "CountInversions",
+     "find": "func CountInversions("
+    }
+   ]
+  },
+  {
+   "file": "stack.rs",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "push",
+     "find": "pub fn push("
+    },
+    {
+     "name": "pop",
+     "find": "pub fn pop("
+    },
+    {
+     "name": "peek",
+     "find": "pub fn peek("
+    },
+    {
+     "name": "balanced (괄호 검사)",
+     "find": "pub fn balanced("
+    }
+   ]
+  },
+  {
+   "file": "stats.rs",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "median (partial_cmp)",
+     "find": "pub fn median("
+    },
+    {
+     "name": "frequencies (HashMap)",
+     "find": "pub fn frequencies("
+    },
+    {
+     "name": "mean",
+     "find": "pub fn mean(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "fib_memo.rs",
+   "type": "done",
+   "labels": [
+    {
+     "name": "메모이제이션 피보나치",
+     "find": "fn fib_memo("
+    },
+    {
+     "name": "반복 피보나치",
+     "find": "fn fib_iter("
+    },
+    {
+     "name": "Iterator 구현",
+     "find": "impl Iterator for Fib"
+    }
+   ]
+  }
+ ]
+}

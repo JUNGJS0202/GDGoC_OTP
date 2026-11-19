@@ -496,7 +496,8 @@ def _is_cjk_ideograph(ch: str) -> bool:
 _INLINE = re.compile(r"`([^`\n]+)`")
 # 대입(`a = b`, `x += 1`, 키워드 인자 `p=0.5`는 제외), 제어문(`for i in ...`, `return x`), 인자가 있는 호출(`f(x)`; `f()`·`f(...)`는 제외)
 _ASSIGN_CTRL = re.compile(r"[\w\])]\s*(?:[-+*/@%]|//)?=\s(?!=)|[\w\])]\s+(?:[-+*/@%]|//)?=(?!=)"
-                          r"|^\s*(?:return\s+\S|for\s+.+\s+in\s|while\s+\S|if\s+.+:)")
+                          r"|^\s*(?:return\s+\S|for\s+.+\s+in\s|while\s+\S|if\s+.+:)"
+                          r"|^\s*(?:if|for|while|switch)\s*\(|\w(?:\+\+|--)|\)\s*=>")   # 1단계: C 계열·JS
 _CALL = re.compile(r"\w\((?!\s*(?:\.\.\.)?\s*\))[^)]")
 _STMT = re.compile(f"{_ASSIGN_CTRL.pattern}|{_CALL.pattern}")
 

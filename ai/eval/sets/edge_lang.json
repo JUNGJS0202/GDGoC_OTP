@@ -1,0 +1,18 @@
+{
+ "_doc": "1단계 비정상 입력 (samples/edge_lang)",
+ "files": [
+  {
+   "file": "minified.js",
+   "expect": "ready_or_fail:E_NO_CONCEPTS"
+  },
+  {
+   "file": "broken_braces.java",
+   "expect": "ready",
+   "must_have": "mul"
+  },
+  {
+   "file": "header_only.h",
+   "expect": "ready_or_fail:E_NO_CONCEPTS"
+  }
+ ]
+}

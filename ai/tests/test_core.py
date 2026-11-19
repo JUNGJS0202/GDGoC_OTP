@@ -377,6 +377,21 @@ def test_syntax_check():
     assert not ok and "1번째 줄" in note
 
 
+def test_import_check():
+    """구현 점검의 import·이름 검사: 원문 파일의 import는 이미 있는 것으로 보고, 어디에도 없는 이름만 낸다."""
+    from otp_ai.grading import import_check
+    src = ingest((VAL / "03_text_stats.py").read_bytes(), "03_text_stats.py")
+    ok = import_check(src, "def word_freq(words):\n    return dict(Counter(words))\n")
+    assert ok["checked"] and ok["undefined"] == [] and ok["used_imports"] == ["from collections import Counter"]
+    body = import_check(src, "    c = Counter()\n    for w in words:\n        c[w] += 1\n    return dict(c)\n")   # 본문만
+    assert body["checked"] and body["undefined"] == []
+    bad = import_check(src, "def word_freq(words):\n    return dict(defaultdict(int, Counter(words)))\n")
+    assert bad["undefined"] == ["defaultdict"]
+    own = import_check(src, "from collections import defaultdict\ndef f(w):\n    d = defaultdict(int)\n    return d\n")
+    assert own["undefined"] == [] and own["used_imports"] == []
+    assert not import_check(src, "def f(:\n")["checked"]
+
+
 def test_run_job_solve_flow_fake(fake_llm):
     import asyncio
     from otp_ai import grading as G

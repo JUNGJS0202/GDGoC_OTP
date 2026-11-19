@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 import textwrap
 
 from .config import HINT_PENALTY, PASS_THRESHOLD, settings
+from .ingest import langs as LG
 from .ingest.source import Source
 from .llm import LLM, PRIORITY_INTERACTIVE
 from . import prompts as P
@@ -74,7 +76,7 @@ async def grade(llm: LLM, src: Source, concept: dict, rubric: dict, goal: str, e
                         plan=concept.get("role") == "task")
     last = None
     for attempt in (1, 2):
-        res = await call_json(llm, P.GRADE_SYSTEM, user, purpose="grade2" if followup else "grade1",
+        res = await call_json(llm, P.with_lang(P.GRADE_SYSTEM, src.lang), user, purpose="grade2" if followup else "grade1",
                               schema_hint=GRADE_SCHEMA, max_tokens=settings.max_tokens_grade,
                               temperature=settings.temp_grade, reasoning=settings.reasoning_grade,
                               priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"], attempt=attempt,
@@ -220,7 +222,7 @@ ASK_LEAK_LIMIT = 3   # TODO 개념 답변에서 코드 줄이 이만큼 이상�
 
 async def ask(llm: LLM, src: Source, concept: dict, lesson: dict, question: str, *, job_id: str) -> str:
     todo = concept.get("kind") == "todo"
-    system = P.ASK_SYSTEM + ("\n" + P.ASK_TODO_RULE if todo else "")
+    system = P.with_lang(P.ASK_SYSTEM + ("\n" + P.ASK_TODO_RULE if todo else ""), src.lang)
     user = P.ask_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None), question)
     meta = {"question": question}
     ans = await _chat_text(llm, system, user, "ask", job_id, concept["id"], meta)
@@ -247,7 +249,7 @@ async def fix_language(llm: LLM, text: str, src: Source, *, job_id: str, concept
 
 
 async def submit_feedback(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> str:
-    return await _chat_text(llm, P.SUBMIT_SYSTEM, P.submit_user(concept, rubric, cited_text(src, concept, rubric), text),
+    return await _chat_text(llm, P.with_lang(P.SUBMIT_SYSTEM, src.lang), P.submit_user(concept, rubric, cited_text(src, concept, rubric), text),
                             "submit", job_id, concept["id"], {"text": text})
 
 
@@ -296,14 +298,131 @@ def syntax_check(code: str) -> tuple[bool, str]:
     return False, f"{first.lineno}번째 줄 근처 문법 오류: {first.msg}"
 
 
+_IMPORT_LINE = re.compile(r"^\s*(import\s+[\w.]|from\s+[\w.]+\s+import\s)")
+_BUILTINS = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__builtins__", "__spec__", "__class__",
+                                  "get_ipython", "display", "In", "Out", "_"}   # 노트북 전역
+
+
+def _parse_py(text: str) -> ast.AST | None:
+    """파이썬 조각을 파싱. 함수 본문만 있는 경우 함수로 감싸 다시 본다."""
+    text = textwrap.dedent(text.replace("\t", "    "))
+    for t in (text, "def _f():\n" + textwrap.indent(text, "    ")):
+        try:
+            return ast.parse(t)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+    return None
+
+
+def _bound_names(tree: ast.AST) -> tuple[set[str], bool]:
+    """조각 안에서 정의·대입·import된 이름 (범위는 구분하지 않음). 두 번째 값: star import가 있는지."""
+    out: set[str] = set()
+    star = False
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            out.add(n.id)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, ast.arg):
+            out.add(n.arg)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                if a.name == "*":
+                    star = True
+                else:
+                    out.add(a.asname or a.name.split(".")[0])
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            out.add(n.name)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            out.update(n.names)
+        elif isinstance(n, ast.MatchAs) and n.name:
+            out.add(n.name)
+        elif isinstance(n, ast.MatchStar) and n.name:
+            out.add(n.name)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            out.add(n.rest)
+    return out, star
+
+
+def _source_trees(src: Source) -> list[ast.AST]:
+    trees = []
+    for s, e in src.code_blocks():
+        t = _parse_py(src.text(s, e))
+        if t is not None:
+            trees.append(t)
+    return trees
+
+
+def file_imports(src: Source) -> list[str]:
+    """원문 코드 구역의 import 문 (파이썬은 ast로, 파싱 못 한 구역은 줄 패턴으로). 중복 제거, 최대 40개.
+    다른 언어는 import/#include/use 줄 (langs.file_imports)."""
+    out: list[str] = []
+    for s, e in src.code_blocks():
+        lang = src.lang_at(s)
+        if lang != "python":
+            out += [x for x in LG.file_imports(lang, src.lines, s, e) if x not in out]
+            continue
+        t = _parse_py(src.text(s, e))
+        if t is not None:
+            found = [ast.unparse(n) for n in ast.walk(t) if isinstance(n, (ast.Import, ast.ImportFrom))]
+        else:
+            found = [src.lines[i - 1].strip() for i in range(s, e + 1) if _IMPORT_LINE.match(src.lines[i - 1])]
+        out += [x for x in found if x not in out]
+    return out[:40]
+
+
+def import_check(src: Source, code: str) -> dict:
+    """제출 코드가 쓰는 이름이 원문 파일(같은 파일 안에 들어간다고 가정)이나 제출 코드에 정의·import돼 있는지 본다.
+    실행하지 않는 정적 검사라 범위(scope)는 구분하지 않는다. 확실히 없는 이름만 undefined로 낸다."""
+    imports = file_imports(src)
+    if src.lang != "python":   # 다른 언어는 이름 검사를 하지 않고, 원문 import만 AI에게 함께 보낸다
+        return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [],
+                "note": f"{LG.label(src.lang)}는 이름 검사를 하지 않아요 (원문의 import는 AI 점검에 함께 보내요)."}
+    st = _parse_py(code)
+    if st is None:
+        return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [], "note": "문법 오류로 이름 검사를 건너뛰었어요."}
+    mine, star1 = _bound_names(st)
+    known, star2 = set(mine), False
+    for t in _source_trees(src):
+        b, sflag = _bound_names(t)
+        known |= b
+        star2 = star2 or sflag
+    loads = [n.id for n in ast.walk(st) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    used = list(dict.fromkeys(loads))
+    if star1 or star2:
+        return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [],
+                "note": "`import *`가 있어 이름 검사를 건너뛰었어요."}
+    undefined = [n for n in used if n not in known and n not in _BUILTINS]
+    # 원문 import 중 제출 코드가 실제로 쓰는 것 (제출 코드가 스스로 import한 이름은 제외)
+    file_bound = {}
+    for line in imports:
+        t = _parse_py(line)
+        if t is not None:
+            for n in _bound_names(t)[0]:
+                file_bound.setdefault(n, line)
+    used_imports = list(dict.fromkeys(file_bound[n] for n in used if n in file_bound and n not in mine))
+    return {"checked": True, "file_imports": imports, "used_imports": used_imports, "undefined": undefined[:10], "note": None}
+
+
+def import_note(chk: dict) -> str:
+    if not chk["checked"]:
+        return chk["note"] or "이름 검사를 하지 않았어요."
+    if chk["undefined"]:
+        return "정의·import되지 않은 이름: " + ", ".join(chk["undefined"]) + " (원문 파일과 제출 코드 어디에도 없음)"
+    return "제출 코드가 쓰는 이름은 모두 원문 파일이나 제출 코드에 정의·import돼 있음"
+
+
 def _nocode(t: str) -> str:
     return _FENCE.sub("(코드 생략)", t).strip()
 
 
 async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dict, code: str, *, job_id: str) -> dict:
-    ok, note = syntax_check(code)
-    res = await call_json(llm, P.IMPL_CHECK_SYSTEM,
-                          P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note),
+    lang = src.lang
+    ok, note = syntax_check(code) if lang == "python" else LG.syntax_check(lang, code)
+    imp = import_check(src, code)
+    res = await call_json(llm, P.with_lang(P.IMPL_CHECK_SYSTEM, lang),
+                          P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note,
+                                            file_imports=imp["file_imports"], name_note=import_note(imp)),
                           purpose="impl_check", schema_hint='{"items": [...], "issues": [...], "verdict": str, "next_step": str}',
                           max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
                           reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
@@ -340,8 +459,14 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
     if verdict not in VERDICTS:   # 판정이 없거나 이상하면 항목에서 유도
         st = [x["status"] for x in items]
         verdict = "looks_correct" if st and all(x == "ok" for x in st) else "needs_work" if "issue" in st or "ok" in st else "incomplete"
-    if not ok and verdict == "looks_correct":
+    if imp["undefined"]:   # 정적 검사로 확실한 누락은 맨 앞에 (실행하면 NameError)
+        issues.insert(0, {"line": None, "text": "원문 파일과 제출 코드 어디에도 정의·import되지 않은 이름이 있어요: "
+                          + ", ".join(imp["undefined"]) + ". 실행하면 NameError가 나요. import 문이나 정의를 확인해 보세요."})
+        issues = issues[:5]
+        if verdict == "looks_correct":
+            verdict = "needs_work"
+    if ok is False and verdict == "looks_correct":
         verdict = "needs_work"
-    return {"syntax_ok": ok, "syntax": note, "items": items, "issues": issues, "verdict": verdict,
+    return {"syntax_ok": ok, "syntax": note, "imports": imp, "items": items, "issues": issues, "verdict": verdict,
             "next_step": _nocode(str(obj.get("next_step") or ""))[:300] or None,
             "llm_ok": res.obj is not None}

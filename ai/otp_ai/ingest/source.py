@@ -1,4 +1,4 @@
-"""[1] 검증 · [2] 파싱 · [3] 청크 — 입력은 .py / .ipynb (운영.md §2.2, §2.3).
+"""[1] 검증 · [2] 파싱 · [3] 청크 — 입력은 .py / .ipynb와 다른 코드 언어 파일 (운영.md §2.2, §2.3, 1단계: langs.py).
 
 어떤 바이트열이 들어와도 예외 없이 `Source`를 돌려주거나 `IngestError(code)`를 던진다.
 """
@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 
 from ..config import settings
+from . import langs as LG
 
 MAX_LINE_CHARS = 2000
 TRUNC_MARK = " …[줄이 너무 길어 잘림]"
@@ -81,13 +82,15 @@ class Document:
 
 
 def build_documents(filename: str, kind: str, cells: list[dict] | None, n_lines: int) -> list[Document]:
-    """지금 입력(.py · .ipynb 한 파일)을 문서 리스트로. .py는 코드 구역 1개, .ipynb는 셀마다 구역 1개."""
+    """지금 입력(코드 파일 · .ipynb 한 개)을 문서 리스트로. 코드 파일은 코드 구역 1개, .ipynb는 셀마다 구역 1개.
+    kind: py | ipynb | code(파이썬 밖의 언어. 언어는 파일 이름의 확장자로 정함)"""
     if kind == "ipynb" and cells:
         segs = [Segment("code" if c["type"] == "code" else "text", c["start"], c["end"], f"cell {c['index']}",
                         c["index"], True, c["type"]) for c in cells]
     else:
         segs = [Segment("code", 1, n_lines, "", None, False, "code")]
-    return [Document("d1", filename, "code", "python", 1, n_lines, segs)]
+    lang = "python" if kind in ("py", "ipynb") else (LG.lang_of_filename(filename) or "python")
+    return [Document("d1", filename, "code", lang, 1, n_lines, segs)]
 
 
 @dataclass
@@ -122,6 +125,15 @@ class Source:
 
     def document_of(self, ln: int) -> Document | None:
         return next((d for d in self.documents if d.start <= ln <= d.end), None)
+
+    @property
+    def lang(self) -> str:
+        """첫 코드 문서의 언어 (프롬프트·문법 검사용). 코드 문서가 없으면 python."""
+        return next((d.lang for d in self.documents if d.kind == "code" and d.lang), "python")
+
+    def lang_at(self, ln: int) -> str:
+        d = self.document_of(ln)
+        return (d.lang if d and d.lang else None) or self.lang
 
     def code_blocks(self) -> list[tuple[int, int]]:
         """코드 구역의 내용 범위 (머리줄 제외, 빈 구역 제외). ast·TODO 탐지 단위."""
@@ -173,6 +185,9 @@ def _looks_binary(raw: bytes) -> bool:
     return ctrl / len(head) > 0.05
 
 
+SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs 등"
+
+
 def detect_kind(filename: str | None, raw: bytes) -> str:
     if filename:
         ext = PurePath(filename).suffix.lower()
@@ -180,7 +195,9 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
             return "py"
         if ext == ".ipynb":
             return "ipynb"
-        raise IngestError("E_UNSUPPORTED_TYPE", f"지원하지 않는 형식입니다: '{ext or filename}'. 현재는 .py, .ipynb만 받습니다.")
+        if ext in LG.EXT_LANG:
+            return "code"
+        raise IngestError("E_UNSUPPORTED_TYPE", f"지원하지 않는 형식입니다: '{ext or filename}'. 현재는 {SUPPORTED_NOTE}를 받습니다.")
     # 붙여넣기: ipynb JSON이면 ipynb
     s = raw.lstrip()[:1]
     if s == b"{":
@@ -281,6 +298,79 @@ def parse_ipynb(text: str) -> tuple[list[str], list[dict]]:
 
 
 # ---------------------------------------------------------------- [3] 청크
+
+_C_COMMENT = ("//", "/*", "*", "#[", "#![", "@")
+
+
+def _attach_leading_comments_c(lines: list[str], start: int, floor: int) -> int:
+    """중괄호 언어: 정의 바로 위의 주석(`//`, `/** ... */`, Rust `#[...]`, Java 어노테이션)을 붙인다."""
+    s = start
+    while s - 1 > floor and lines[s - 2].lstrip().startswith(_C_COMMENT):
+        s -= 1
+    return s
+
+
+def _ts_chunks(lines: list[str], lang: str, offset: int, last: int) -> list[Chunk] | None:
+    """lines[offset..last]를 tree-sitter로 나눈다. 파서가 없거나 ERROR 줄이 30%를 넘으면 None."""
+    text = "\n".join(lines[offset - 1:last])
+    tree = LG.parse(lang, text)
+    if tree is None or LG.error_ratio(tree, last - offset + 1) > 0.3:
+        return None
+    out: list[Chunk] = []
+    pending: list[tuple[int, int]] = []
+
+    def flush() -> None:
+        if pending:
+            s, e = pending[0][0], pending[-1][1]
+            if not (out and out[-1].start <= s and e <= out[-1].end):
+                out.append(Chunk("module", "module code", s, e))
+            pending.clear()
+
+    floor = offset - 1
+    for it in LG.top_items(lang, tree, offset):
+        if it.kind == "module":
+            if pending and it.start - pending[-1][1] > 3:
+                flush()
+            pending.append((it.start, it.end))
+            floor = max(floor, it.end)
+            continue
+        flush()
+        s = _attach_leading_comments_c(lines, it.start, floor)
+        if out and s <= out[-1].end:   # 한 줄에 정의가 여러 개(압축된 코드): 앞 청크에 합침
+            out[-1] = Chunk("module", "module code", out[-1].start, max(out[-1].end, it.end))
+            floor = max(floor, it.end)
+            continue
+        kind = "class" if it.kind == "class" else "function"
+        if kind == "class" and it.end - s + 1 > MAX_CHUNK_LINES:
+            out.append(Chunk("class", it.name, s, s))
+            fl = s
+            for m in LG.class_members(lang, it, offset):
+                ss = _attach_leading_comments_c(lines, m.start, fl)
+                out.append(Chunk("method", m.name, ss, m.end))
+                fl = m.end
+        else:
+            out.append(Chunk(kind, it.name, s, it.end))
+        floor = max(floor, it.end)
+    flush()
+    return out
+
+
+def _brace_chunks(lines: list[str], offset: int, last: int) -> list[Chunk]:
+    """파서가 없거나 크게 깨진 중괄호 언어: 깊이 0의 중괄호 블록마다 청크, 사이는 모듈 코드."""
+    out: list[Chunk] = []
+    cur = offset
+    for s, e, name, kind, depth in LG.brace_spans(lines, offset, last):
+        if depth != 0 or s < cur:
+            continue
+        s2 = _attach_leading_comments_c(lines, s, cur - 1)
+        if s2 > cur and any(x.strip() for x in lines[cur - 1:s2 - 1]):
+            out.append(Chunk("module", "module code", cur, s2 - 1))
+        out.append(Chunk(kind, name, s2, e))
+        cur = e + 1
+    if cur <= last and any(x.strip() for x in lines[cur - 1:last]):
+        out.append(Chunk("module", "module code", cur, last))
+    return out
+
 
 def _attach_leading_comments(lines: list[str], start: int, floor: int) -> int:
     """def/class 바로 위 주석(# TODO 등)을 청크에 붙인다."""
@@ -401,6 +491,13 @@ def chunk(source: Source) -> list[Chunk]:
             if parts:
                 parts[0] = Chunk(parts[0].kind, parts[0].name, seg.start, parts[0].end)
             raw.extend(parts)
+        elif (lang := source.lang_at(body_s)) != "python":   # 1단계: 다른 코드 언어
+            parts = _ts_chunks(lines, lang, body_s, body_e)
+            if parts is None:
+                source.meta["syntax_error"] = not any(x.endswith(TRUNC_MARK) for x in lines[body_s - 1:body_e]) \
+                    and LG.has_parser(lang)
+                parts = _brace_chunks(lines, body_s, body_e)
+            raw.extend(parts)
         else:          # 코드 파일 하나
             parts = _ast_chunks(lines, body_s, body_e)
             if parts is None:
@@ -419,6 +516,10 @@ def chunk(source: Source) -> list[Chunk]:
 def ingest(raw: bytes, filename: str | None, pasted: bool = False) -> Source:
     kind, text = validate(raw, filename, pasted)
     name = filename or ("pasted.ipynb" if kind == "ipynb" else "pasted.py")
+    if not filename and kind == "py":   # 붙여넣기: 파이썬으로 파싱되지 않으면 언어를 추측
+        g = LG.guess_lang(text)
+        if g != "python":
+            kind, name = "code", "pasted" + LG.LANGS[g].exts[0]
     cells = None
     if kind == "ipynb":
         lines, cells = parse_ipynb(text)

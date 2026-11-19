@@ -42,6 +42,7 @@ ai/
 │   ├── runner.py          run_job: 업로드 한 건을 처음부터 끝까지 (DB 없음, 콜백으로 상태 전달)
 │   ├── ingest/source.py   [1] 검증 [2] 파싱 [3] 청크
 │   ├── ingest/todos.py    [3'] 규칙 기반 TODO 탐지 (과제 해결 모드)
+│   ├── ingest/langs.py    다른 코드 언어: tree-sitter 청크·정의·문법 검사·import 줄 (ai-0.4.0)
 │   ├── generate.py        [4] 개념 추출(분할·병합) [5] solve 후처리 [6] 번들 생성 [7] 검증·재생성
 │   ├── validate.py        개념 정규화 · 번들 검증(반려/흡수) · 채점 출력 정규화
 │   ├── grading.py         [10] 채점·추가 질문 [11] 힌트·질문 [12] 구현 점검, 점수 계산
@@ -50,9 +51,9 @@ ai/
 │   ├── llm.py             [9] LLM 클라이언트 · 우선순위 잠금 · 호출 기록(log_hook)
 │   ├── fake.py            가짜 LLM
 │   └── config.py          설정(환경 변수), 통과 기준, 힌트 감점
-├── tests/                LLM 없이 도는 테스트 92개 (test_core.py, test_providers.py: 공급자 요청 변환·가짜 전송 계층, test_schema_contract.py: 출력이 schemas/ai_backend.py와 맞는지)
+├── tests/                LLM 없이 도는 테스트 135개 (test_core.py, test_providers.py: 공급자 요청 변환·가짜 전송 계층, test_schema_contract.py: 출력이 schemas/ai_backend.py와 맞는지, test_langs.py: 다른 코드 언어)
 ├── eval/                  run_eval.py, one_job.py, check_probe.py, sets/*.json, results/*/report.md
-└── samples/               valset/(검증셋 8개), make_samples.py(비정상 입력 18개를 samples/edge/에 생성)
+└── samples/               valset/(검증셋 8개), make_samples.py(비정상 입력 18개를 samples/edge/에 생성), valset_lang/(다른 언어 21개), edge_lang/(비정상 입력 3개), valset_big/(긴 과제 4개)
 ```
 
 ---
@@ -132,7 +133,8 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 - 번들이 `ok`가 되면 바로 화면에서 열 수 있습니다. 하나라도 `ok`면 job은 `ready`, 전부 실패면 `E_NO_BUNDLES`.
 
 #### 1. 입력 검증·파싱 — [ingest/source.py](otp_ai/ingest/source.py) `validate`, `_decode`, `parse_ipynb`, `ingest`
-- 받는 입력은 `.py`와 `.ipynb`뿐입니다. 크기, 바이너리 여부, 인코딩(UTF-8 → UTF-8-SIG → CP949 → Latin-1 순서), ipynb 구조를 검사합니다.
+- 받는 입력은 `.py`, `.ipynb`와 다른 코드 언어(`.java`, `.c`/`.h`, `.cpp` 등, `.js`, `.ts`/`.tsx`, `.go`, `.rs`, ai-0.4.0)입니다. 크기, 바이너리 여부, 인코딩(UTF-8 → UTF-8-SIG → CP949 → Latin-1 순서), ipynb 구조를 검사합니다.
+- 붙여넣기는 파이썬으로 파싱되지 않으면 언어를 추측합니다(`langs.guess_lang`, 파일 이름은 `pasted.java` 꼴).
 - 줄을 정규화합니다: 탭은 공백 4칸으로 바꾸고, 줄 끝 공백과 제어문자를 지우고, 2000자가 넘는 줄은 자릅니다.
 - ipynb는 셀을 이어 붙이고 셀 경계에 `# %% [cell N: code|markdown]` 줄을 넣습니다. 셀 출력은 버립니다.
 - 문법 오류가 있어도 받습니다. 미완성 과제가 흔하기 때문입니다.
@@ -140,6 +142,7 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 #### 2. 청크 나누기 — [ingest/source.py](otp_ai/ingest/source.py) `_ast_chunks`, `_indent_chunks`, `_split_big`, `chunk`
 - 기본은 `ast`로 최상위 함수·클래스 단위로 나눕니다. 문법 오류가 있으면 들여쓰기 기준으로 나눕니다.
 - ipynb는 셀 단위로 나눈 뒤 코드 셀 안을 다시 `ast`로 나눕니다. 너무 큰 청크는 고정 크기 창으로 자릅니다.
+- 다른 언어는 tree-sitter([ingest/langs.py](otp_ai/ingest/langs.py) `top_items`)로 최상위 함수·클래스 단위로 나눕니다. 한정 이름은 `Class.method`, C++·Rust는 `ns::f`·`Stack::push`, Go 메서드는 `Account.Deposit`. 정의 위 주석·javadoc·`#[derive]`를 붙입니다. 파서가 없거나 ERROR 줄이 30%를 넘으면 중괄호 짝 맞추기로 나눕니다(`brace_spans`).
 - 청크는 긴 파일의 개념 추출을 쪼갤 때와, 번들에 넣을 원문 범위를 정할 때 씁니다.
 
 #### 3. TODO 탐지 (solve, 규칙 기반) — [ingest/todos.py](otp_ai/ingest/todos.py) `find_todos`, `_stub_functions`, `covered`
@@ -148,6 +151,7 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 - 코드 줄만 봅니다(마크다운 안내문 속 "TODO"는 세지 않음). 위치마다 감싸는 함수 이름(`FCLayer.backward`)을 붙입니다.
 - **추상 메서드는 TODO가 아닙니다**: `@abstractmethod`이거나, docstring에 재정의 문구(override, abstract …)가 있고 과제 표시(TODO, 구현하세요 …)가 없는 빈 함수는 건너뜁니다.
 - 문법 오류가 있는 셀(뼈대 코드의 `elif ...:` 아래가 주석뿐인 경우 등)도 들여쓰기로 함수 범위를 찾아, 같은 함수의 TODO 구역들을 한 task로 묶습니다.
+- 다른 언어: 같은 표시 단어를 **주석 안에서만** 찾고, 미구현 표시(`UnsupportedOperationException`, `throw new Error("Not implemented")`, `todo!()`, `unimplemented!()`, `panic("TODO")`, `assert(0 && "not implemented")`, `std::logic_error("not implemented")`)와 빈 본문 함수(생성자·소멸자 제외, C/C++는 주석이 있을 때만)를 찾습니다. 함수 바로 위 주석의 표시는 그 함수로 봅니다. 클래스 위·파일 머리 주석(과제 안내문)의 표시와 `START OF YOUR CODE` 문구는 무시합니다.
 - 이 목록은 개념 추출 프롬프트에 함께 들어가고, 후처리에서 TODO 누락 검사에 씁니다.
 
 #### 4. 개념 추출 — [generate.py](otp_ai/generate.py) `extract_concepts`, `_extract`, `plan_parts`
@@ -215,7 +219,8 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 
 #### 12. 구현 점검 (solve) — [grading.py](otp_ai/grading.py) `check_implementation`, `syntax_check`
 > 프롬프트: `IMPL_CHECK_SYSTEM`, `impl_check_user`
-1. 로컬 문법 검사: 코드를 실행하지 않고 `ast.parse`만 합니다. 함수 본문만 붙여 넣어도 함수로 감싸 다시 검사합니다.
+1. 로컬 문법 검사: 코드를 실행하지 않고 `ast.parse`만 합니다. 함수 본문만 붙여 넣어도 함수로 감싸 다시 검사합니다. 다른 언어는 tree-sitter로 보고 조각은 언어별 틀(Java 클래스·메서드, C 함수, Go `package main`, Rust `impl`)로 감싸 다시 봅니다. 파서가 없는 언어는 검사하지 않습니다(`syntax_ok: null`).
+1-2. import·이름 검사(`import_check`): 원문 파일의 import 문을 프롬프트에 "이미 있음"으로 넣습니다. 파이썬은 제출 코드가 쓰는 이름을 원문 파일·제출 코드·내장 이름과 대조해, 어디에도 없으면 "실행하면 NameError"를 `issues` 맨 앞에 넣고 `looks_correct`를 `needs_work`로 낮춥니다. 학생 코드 조각만 보고 파일 맨 위 import가 없다고 오판하던 문제를 막습니다.
 2. LLM이 루브릭 포인트를 체크리스트로 삼아 항목마다 `ok` / `issue` / `unknown`을 매기고, 문제점과 다음 할 일을 씁니다. "코드의 동작만 본다, 주석 없음은 문제 아님".
 - 응답의 코드 블록은 지웁니다(정답 유출 방지). 문법 오류가 있으면 `looks_correct`라고 해도 `needs_work`로 낮춥니다. 점수는 매기지 않습니다.
 
@@ -269,9 +274,9 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
 
 | 항목 | 규약 |
 | --- | --- |
-| 형식 | `.py`, `.ipynb`만. 다른 확장자·PDF는 `E_UNSUPPORTED_TYPE` |
-| 붙여넣기 (`pasted=True`) | 최대 300,000자. 파일명 없으면 `pasted.py`. 내용이 ipynb JSON이면 ipynb로 처리 |
-| 파일 크기 | `.py` 2 MB, `.ipynb` 20 MB(원본 기준, 셀 출력은 버리고 소스만 사용) |
+| 형식 | `.py`, `.ipynb`, `.java`, `.c`·`.h`, `.cpp`·`.cc`·`.cxx`·`.hpp`·`.hh`·`.hxx`, `.js`·`.mjs`·`.cjs`·`.jsx`, `.ts`·`.mts`·`.cts`·`.tsx`, `.go`, `.rs` (`otp_ai.ingest.langs.CODE_EXTS` + `.ipynb`). 그 밖의 확장자·PDF는 `E_UNSUPPORTED_TYPE` |
+| 붙여넣기 (`pasted=True`) | 최대 300,000자. 파일명 없으면 `pasted.py`. 내용이 ipynb JSON이면 ipynb, 파이썬으로 파싱되지 않으면 언어를 추측해 `pasted.java` 등. 언어를 고르게 하려면 `filename="pasted.java"`처럼 넘김 |
+| 파일 크기 | 코드 파일 2 MB, `.ipynb` 20 MB(원본 기준, 셀 출력은 버리고 소스만 사용) |
 | 안내문 `instructions` | 선택, 최대 20,000자 (백엔드가 요청에서 검사) |
 | 설명 / 질문 / 구현 점검 코드 | 최대 2,000자 / 2,000자 / 20,000자 (백엔드가 요청에서 검사, `settings.max_*`) |
 
@@ -288,6 +293,7 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
 ```
 
 - `documents`(ai-0.3.0): 입력을 문서 리스트로 적은 것. 지금은 항상 문서 1개이고 `cells`와 같은 정보입니다. 다음 단계(지시문 + 코드 여러 문서, PDF 페이지)에서 문서가 여러 개가 되며, 줄 번호는 문서를 이어 붙인 전역 번호입니다. 새 화면 코드는 `documents`를 쓰고, `kind`·`cells`는 호환용으로 남깁니다.
+- `kind: "code"`(ai-0.4.0)는 파이썬 밖의 코드 언어입니다. 언어는 `documents[0].lang`(`java`, `c`, `cpp`, `javascript`, `typescript`, `tsx`, `go`, `rust`)이고, 화면 강조용 highlight.js 이름은 `otp_ai.ingest.langs.LANGS[lang].hljs`, 표시 이름은 `langs.label(lang)`입니다. `Source.lang`이 첫 코드 문서의 언어를 돌려줍니다.
 - 예전에 저장한 `Source`에 `documents`가 없어도 `otp_ai.Source(...)`로 되살리면 `kind`·`cells`에서 다시 계산합니다.
 
 ### ① 개념 목록
@@ -426,6 +432,8 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 ```json
 {
   "syntax_ok": true, "syntax": "문법 오류 없음 (함수 본문으로 해석)",
+  "imports": {"checked": true, "file_imports": ["import heapq", "from collections import Counter"],
+              "used_imports": ["from collections import Counter"], "undefined": [], "note": null},
   "items": [
     {"id": "p1", "category": "requirement", "text": "단어별 등장 횟수를…", "status": "ok", "comment": "단어별 횟수를 세어 딕셔너리로 반환함"},
     {"id": "p2", "category": "io", "text": "입력은 str 리스트…", "status": "issue", "comment": "Counter 대신 리스트를 반환하고 있어 출력 형식이 다름"}
@@ -439,7 +447,8 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 
 | 구성 요소 | 의미 |
 | --- | --- |
-| `syntax_ok`, `syntax` | 로컬 문법 검사(실행 안 함) |
+| `syntax_ok`, `syntax` | 로컬 문법 검사(실행 안 함). `null`이면 그 언어는 검사하지 않음 (ai-0.4.0) |
+| `imports` | import·이름 검사 (ai-0.4.0). `undefined`가 있으면 `issues` 맨 앞에 안내가 들어감. 다른 언어는 `checked: false`, `file_imports`만 |
 | `items[]` | 루브릭 포인트별 점검 `ok` / `issue` / `unknown` |
 | `issues[]` | 체크리스트 밖 문제(제출 코드 기준 줄, 모르면 `null`) |
 | `verdict` | `looks_correct` / `needs_work` / `incomplete` |
@@ -646,4 +655,34 @@ v0(ai-0.2.0) 이후 바뀐 것. 백엔드는 지금 코드 그대로 돌아갑�
 **백엔드 할 일 (새 기능을 쓸 때만):** ① `jobs`에 `provider`(·`model`) 열을 두고 `run_job` 결과를 저장 ② 채점·질문·구현 점검을 `with use_provider(job.provider):` 안에서 부름 ③ `llm_calls.model`이 `"local:strata"` 꼴이 됨(문자열 길이만 확인) ④ 업로드 요청에 `provider`를 받으려면 `provider_configured(p)`로 키가 있는지 확인. 프론트는 원문 뷰어가 `documents`를 쓰도록 바꿀 수 있지만 지금은 안 바꿔도 됩니다.
 
 **0.5단계 평가** (로컬 LLM, 목업에서 실행): 수업 과제 5개(solve)에서 통과한 힌트 중 정답 코드가 섞인 것 32 → 0, 근거 줄 범위 밖 반려 8 → 1, 추상 메서드 오탐 1 → 0, 최종 실패 0. 검증셋 결과는 [p05_val_solve](eval/results/20261119_163802_p05_val_solve/report.md) · [p05off_val_solve](eval/results/20261119_172345_p05off_val_solve/report.md)(같은 코드에서 두 설정을 끈 비교군) · [p05_val_full](eval/results/20261119_180700_p05_val_full/report.md). 세 실행 모두 최종 실패 0, 비정상 입력 18/18. 정밀도 차이(0.935 / 0.979)는 0.5와 관계없는 개념 추출 단계의 실행 간 흔들림입니다. 이 실행들은 힌트 규칙을 다듬기 전이고, 다듬은 규칙은 수업 과제 1개 재실행에서 힌트 반려 10 → 4, 최종 실패 0이었습니다.
+
+## v1 변경 사항 2: 다른 코드 언어 (ai-0.4.0)
+
+다음 단계 계획 1단계와 구현 점검 보강. 백엔드는 지금 코드 그대로 돌아갑니다(백엔드 테스트 15개 통과 확인). 백엔드가 `Source`를 `filename`·`kind`·`lines`로 되살려도 언어는 파일 이름의 확장자에서 다시 계산됩니다.
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 입력 | Java, C, C++, JavaScript, TypeScript, Go, Rust. 붙여넣기는 언어 추측 | `Source.kind`에 `"code"` 추가, `Document.lang`에 언어 이름 |
+| 청크·TODO | tree-sitter(언어별 공식 휠, MIT, 오프라인)로 함수·클래스 범위와 TODO를 찾음. 파이썬은 예전 `ast` 경로 그대로(목업에서 LLM 요청이 바이트 단위로 같음을 확인) | 없음 |
+| 프롬프트 | 파이썬 밖의 언어만 시스템 프롬프트 끝에 "원문 언어: Java …" 안내 | 없음 |
+| 구현 점검 | 언어별 문법 검사, 원문 import를 프롬프트에 넣음, 파이썬 이름 검사 | `ImplCheck.syntax_ok`가 `null` 가능, `ImplCheck.imports` 추가 |
+| 정답 유출 검사 | 인라인 코드 문장 판정에 C 계열 `if (`·`for (`, `x++`, `) =>` 추가 | 없음 |
+| 의존성 | `tree-sitter` + `tree-sitter-java`·`-c`·`-cpp`·`-javascript`·`-typescript`·`-go`·`-rust` (`pip install -e ai`에 포함). 없으면 중괄호 짝 맞추기로 대신하고 문법 검사는 생략 | 없음 |
+
+**백엔드·프론트 할 일 (새 언어를 받으려면):** ① 업로드 화면의 파일 선택 `accept`에 새 확장자 추가(서버는 이미 받음, 거절은 `ingest`가 함) ② `/source` 응답에 `lang`(`src.lang`)과 강조 이름(`langs.LANGS[src.lang].hljs`)을 넣고, 원문 뷰어의 highlight.js 언어를 `python` 고정에서 그것으로 바꿈 ③ 구현 점검 화면에서 `syntax_ok`가 `null`이면 "이 언어는 문법 검사를 하지 않아요", `imports.undefined`가 있으면 그 이름을 보여 줌 ④ 붙여넣기에서 언어를 고르게 하려면 `filename="pasted.java"`처럼 보냄.
+
+**평가** (로컬 LLM, 목업에서 실행):
+
+| 실행 | 결과 |
+| --- | --- |
+| [lang1_solve](eval/results/20261119_223143_lang1_solve/report.md) | 언어별 검증셋 21개: 21/21 ready, TODO 재현율 1.00/1.00, task 정밀도 1.00, 규칙 TODO 39/39 덮음, 최종 실패 0, 번들 반려율 0.09. 비정상 입력(압축 JS, 깨진 중괄호, 헤더만 있는 C) 3/3 |
+| [lang1_full](eval/results/20261119_234448_lang1_full/report.md) | 21/21 ready, 개념 재현율 1.00/0.98, 정밀도 0.94, JSON 오류 0, 최종 실패 0. 비정상 입력 3/3 |
+| [big1_solve](eval/results/20261120_002808_big1_solve/report.md) | 긴 과제 4개(`samples/valset_big`: 교육용 커널 주제 C, 폭탄 해체 실습을 소스 구현으로 바꾼 C, 인터프리터 Java, DOM 칸반 JS — 주제만 빌려 새로 작성): TODO 43/43, 재현율 1.00/1.00, 최종 실패 0, 반려 6건 모두 힌트 인라인 코드(재생성 통과) |
+
+실제 API(GPT-6.1 Terra·GPT-6 Luna·Claude Sonnet 5.5·Claude Haiku 5.5)로 Java·Go 과제의 전체 흐름을 한 번씩 돌려 4/4 통과(약 $0.20). 같은 방식으로 파이썬 과제에서 import 오판을 찾아 고친 뒤 다시 확인했습니다(맞는 코드 → 둘 다 `looks_correct`, import 없이 `defaultdict` → 둘 다 `needs_work`).
+
+```bash
+python -m eval.run_eval --set lang --scope solve   # 언어별 검증셋 + 비정상 입력
+python -m eval.run_eval --set big --scope solve    # 긴 과제 4개
+```
 

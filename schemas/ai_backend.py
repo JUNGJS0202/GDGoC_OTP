@@ -1,0 +1,486 @@
+"""OTP 펫 학습 서비스 — AI ↔ 백엔드 데이터 규약 (otp_ai 패키지의 실제 입출력)
+
+팀 합의(2026-11-17): 백엔드·프론트가 AI 모듈의 출력 모양에 맞춘다.
+이 파일은 ai/otp_ai 가 백엔드에 돌려주는 dict 의 모양을 pydantic 모델로 적은 것이다.
+같은 폴더의 models.py 는 그 전의 초안이고, AI 경계는 이 파일이 기준이다.
+
+  - 설명 문서: ai/README.md "데이터 규약" (예시 JSON 포함)
+  - 검증: ai/tests/test_schema_contract.py 가 가짜 LLM 으로 만든 실제 출력을 이 모델로 검증한다.
+  - 백엔드는 AI 출력을 그대로 DB(JSON 열)에 저장하고, 필요하면 Model.model_validate(dict) 로 검사한다.
+
+모델은 흐름에 따라 일곱 구역으로 나뉜다.
+  0. 공통              : 상태 값, 원인 코드, 줄 범위
+  1. 원문 (ingest)     : 업로드 파일을 정규화한 원문                       Source
+  2. 개념 목록         : extract_concepts / run_job 의 개념                  ExtractResult, Concept
+  3. 번들              : 개념 하나의 레슨·루브릭·힌트와 생성 상태             Bundle, BundleState, JobResult
+  4. 채점              : grade / make_followup / make_feedback              PointGrade, GradeOutput
+  5. 구현 점검         : check_implementation                              ImplCheck
+  6. LLM 호출 기록     : LLM(log_hook=...) 이 넘기는 기록                    LLMCallRecord
+  7. AI 모듈 인터페이스 : 백엔드가 부르는 함수 모양                          AIModule
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal, Protocol, Union
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+SCHEMA_VERSION = "ai-0.2.0"
+
+
+# ──────────────────────────────────────────────────────────────
+# 0. 공통 — 상태 값, 원인 코드, 줄 범위
+# ──────────────────────────────────────────────────────────────
+
+
+class Model(BaseModel):
+    """모든 모델의 기본. 정의되지 않은 필드를 거부한다(AI 출력이 바뀌면 바로 드러나게).
+
+    AI 출력은 Python dict 이라 줄 범위가 tuple 일 때가 있어 타입 자동 변환은 허용한다(strict 아님).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+Id = Annotated[str, Field(min_length=1, max_length=64)]   # 각종 id (job 12자리 16진수, 개념 c1.., 포인트 p1..)
+Line = Annotated[int, Field(ge=1)]                           # 줄 번호, 1부터. 정규화된 원문(Source.lines) 기준
+Range = Annotated[list[Line], Field(min_length=2, max_length=2)]   # [시작, 끝] 양 끝 포함
+
+JobStatus = Literal["queued", "validating", "parsing", "chunking", "extracting", "generating", "ready", "failed"]
+BundleStatus = Literal["pending", "generating", "regenerating", "ok", "failed"]
+Goal = Literal["flow", "explain", "exam"]               # 학습 목표: 흐름만 이해(50점) / 설명할 수 있게(70점) / 시험 대비(85점)
+Scope = Literal["solve", "full"]                        # 학습 범위: 과제 해결에 필요한 것만 / 파일 전체
+ConceptKind = Literal["todo", "done", "theory"]         # 구현 필요 / 구현됨 / 이론(마크다운 등)
+Role = Literal["task", "prereq"]                        # solve 모드만: 풀어야 할 TODO / 선행 개념
+Category = Literal["requirement", "io", "steps", "caution"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
+ErrorCode = Literal[
+    "E_EMPTY", "E_UNSUPPORTED_TYPE", "E_TOO_LARGE", "E_BINARY", "E_DECODE", "E_IPYNB_INVALID",   # 검증
+    "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
+    "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
+    "E_INTERNAL",                                                                                 # 예상 못 한 오류
+]
+
+
+def _check_range(r: list[int]) -> None:
+    if r[0] > r[1]:
+        raise ValueError(f"줄 범위가 뒤집혔다: {r}")
+
+
+# ──────────────────────────────────────────────────────────────
+# 1. 원문 — ingest(raw, filename) 결과. 원문 뷰어와 모든 줄 번호의 기준
+#
+#   Source
+#   ├── cells: Cell[] | None     ipynb 셀 → 줄 범위
+#   └── chunks: Chunk[]          함수·클래스·셀 단위 조각
+# ──────────────────────────────────────────────────────────────
+
+
+class Cell(Model):
+    """ipynb 셀 하나의 줄 범위. 셀 머리줄(`# %% [cell N: code|markdown]`)부터 셀 끝까지."""
+
+    index: int = Field(ge=1)                     # 셀 번호, 1부터
+    type: Literal["code", "markdown"]            # 셀 종류
+    start: Line                                  # 머리줄 줄 번호
+    end: Line                                    # 셀 마지막 줄
+
+
+class Chunk(Model):
+    """원문을 나눈 조각 하나. 긴 파일의 개념 추출 분할과 번들 원문 범위 계산에 쓴다."""
+
+    kind: Literal["function", "class", "method", "module", "markdown", "window"]   # 조각 종류 (window: 큰 조각을 고정 크기로 자른 것)
+    name: str                                    # 함수·클래스 이름 등
+    start: Line                                  # 시작 줄
+    end: Line                                    # 끝 줄
+
+
+class Source(Model):
+    """업로드 파일을 정규화한 원문. 탭→공백 4칸, 줄 끝 공백·제어문자 제거, 2000자 넘는 줄 자름."""
+
+    filename: str                                # 파일 이름 (붙여넣기면 pasted.py)
+    kind: Literal["py", "ipynb"]                 # 원문 종류
+    lines: list[str]                             # 정규화된 줄 목록. 줄 번호 n = lines[n-1]
+    cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None)
+    chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
+    meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …)
+
+
+# ──────────────────────────────────────────────────────────────
+# 2. 개념 목록 — extract_concepts(...) 결과 (run_job 에서는 job.extract, job.concepts)
+#
+#   ExtractResult
+#   ├── concepts: Concept[]       학습 순서대로
+#   └── todo_sites: TodoSite[]    규칙으로 찾은 TODO 위치
+# ──────────────────────────────────────────────────────────────
+
+
+class TodoSite(Model):
+    """규칙으로 찾은 TODO 위치 하나 (solve 모드의 누락 검사 기준)."""
+
+    start: Line                                  # 시작 줄
+    end: Line                                    # 끝 줄
+    kind: Literal["region", "marker", "stub"]    # START/END 구역 / TODO 주석 / 빈 함수
+    where: str                                   # 감싸는 함수 이름 (예: "FCLayer.backward"), 없으면 "module code"
+
+
+class Concept(Model):
+    """학습 단위 하나. 목록 순서 = 학습 순서 = order."""
+
+    id: Id                                       # "c1", "c2", …
+    order: int = Field(ge=1)                     # 학습 순서, 1부터
+    name: str = Field(min_length=1, max_length=120)   # 개념 이름 (프론트 표시 이름)
+    summary: str = Field(max_length=200)         # 한 줄 요약
+    kind: ConceptKind                            # todo / done / theory
+    ranges: list[Range] = Field(min_length=1, max_length=4)   # 원문 줄 범위 (최대 4개)
+    role: Role | None = None                     # solve 모드만. full 이면 None
+    needs: list[Id] = Field(default_factory=list)     # (task) 필요한 선행 개념 id
+    used_by: list[Id] = Field(default_factory=list)   # (prereq) 이 개념을 쓰는 task id
+    origin: Literal["rule", "split"] | None = None    # 규칙으로 추가된 TODO 개념 / 함수별로 나뉜 개념
+
+    @model_validator(mode="after")
+    def _check(self) -> Concept:
+        for r in self.ranges:
+            _check_range(r)
+        if self.role == "task" and self.kind != "todo":
+            raise ValueError("task 개념의 kind는 todo여야 한다")
+        return self
+
+
+class ExtractResult(Model):
+    """개념 추출 결과 전체."""
+
+    concepts: list[Concept] = Field(min_length=1)     # 개념 목록, 학습 순서대로
+    title: str | None = None                     # 과제 제목 (LLM이 지은 것). 없으면 파일명을 쓴다
+    scope: Scope                                 # 실제로 적용된 범위 (solve 요청이어도 TODO가 없으면 full)
+    note: str | None = None                      # 범위가 바뀐 이유 등 화면 안내 문구
+    todo_sites: list[TodoSite] = Field(default_factory=list)   # 규칙으로 찾은 TODO 위치
+    rule_added: int = Field(default=0, ge=0)     # LLM이 놓쳐 규칙으로 추가한 TODO 개념 수
+
+    @model_validator(mode="after")
+    def _check(self) -> ExtractResult:
+        ids = [c.id for c in self.concepts]
+        if len(ids) != len(set(ids)):
+            raise ValueError("개념 id가 중복된다")
+        if [c.order for c in self.concepts] != list(range(1, len(ids) + 1)):
+            raise ValueError("order가 목록 순서(1부터)와 다르다")
+        known = set(ids)
+        bad = [x for c in self.concepts for x in c.needs + c.used_by if x not in known]
+        if bad:
+            raise ValueError(f"needs/used_by가 없는 개념을 가리킨다: {bad}")
+        return self
+
+
+# ──────────────────────────────────────────────────────────────
+# 3. 번들 — generate_bundle(...) 결과와 개념별 생성 상태 (run_job 에서는 job.bundles[cid])
+#
+#   Bundle
+#   ├── lesson: Lesson
+#   │   └── blocks: Block[]          블록 타입별 모양은 아래 10종
+#   ├── rubric: Rubric
+#   │   └── points: RubricPoint[]    채점 기준 (채점 전까지 화면에 숨김)
+#   └── hints: str[]
+# ──────────────────────────────────────────────────────────────
+
+
+class TextBlock(Model):
+    """글 하나로 된 블록. LLM이 만든 글이므로 화면에는 textContent(마크다운은 정화 후)로 넣는다."""
+
+    type: Literal["explain", "pitfall", "check", "requirement", "link"]
+    # explain: 설명 문단(마크다운, 수식 $…$) / pitfall: 주의할 점 / check: 스스로 확인할 질문
+    # requirement: (task) TODO가 요구하는 것 / link: (prereq) 어느 TODO에서 어떻게 쓰이는지
+    text: str
+
+
+class CodeRefBlock(Model):
+    """원문 줄을 강조해 보여 주는 블록. 코드 텍스트는 LLM이 쓰지 않고 화면이 원문에서 가져온다."""
+
+    type: Literal["code_ref"]
+    file: str | None = None                      # 파일 이름 (단일 파일이면 None)
+    lines: Range                                 # 강조할 줄 범위
+    note: str = ""                               # 설명 한 줄
+
+
+class MathBlock(Model):
+    """수식 블록."""
+
+    type: Literal["math"]
+    latex: str                                   # LaTeX (앞뒤 $ 없음)
+
+
+class IoRow(Model):
+    """입출력 표의 한 행. 값이 없으면 빈 문자열."""
+
+    name: str = ""
+    type: str = ""
+    shape: str = ""
+    desc: str = ""
+
+
+class IoBlock(Model):
+    """(task) 입출력 표."""
+
+    type: Literal["io"]
+    inputs: list[IoRow] = Field(default_factory=list, max_length=8)
+    outputs: list[IoRow] = Field(default_factory=list, max_length=8)
+    note: str = ""                               # 경계 조건 등
+
+
+class ToolItem(Model):
+    """쓸 수 있는 함수·선행 개념 하나."""
+
+    name: str
+    why: str = ""
+
+
+class ToolsBlock(Model):
+    """(task) 쓸 수 있는 도구 목록."""
+
+    type: Literal["tools"]
+    items: list[ToolItem] = Field(default_factory=list, max_length=8)
+    text: str = ""
+
+
+class ApproachBlock(Model):
+    """(task) 풀이 방향 단계 (자연어, 코드 없음)."""
+
+    type: Literal["approach"]
+    steps: list[str] = Field(min_length=1, max_length=8)
+
+
+Block = Annotated[Union[TextBlock, CodeRefBlock, MathBlock, IoBlock, ToolsBlock, ApproachBlock],
+                  Field(discriminator="type")]
+
+
+class Lesson(Model):
+    """개념 하나의 레슨."""
+
+    concept_id: Id                               # 개념 id
+    title: str                                   # 레슨 제목
+    blocks: list[Block] = Field(min_length=1)    # 레슨 본문, 순서대로
+
+
+class RubricPoint(Model):
+    """채점 기준 하나."""
+
+    id: Id                                       # "p1", "p2", … (개념 안에서)
+    text: str                                    # 학생 설명에 들어 있어야 할 내용 한 문장
+    lines: Range                                 # 근거 원문 줄 (누락 시 원문 위치를 보여 주는 데 씀)
+    category: Category | None = None             # task 루브릭만
+
+
+class Rubric(Model):
+    """개념 하나의 설명 과제와 채점 기준."""
+
+    concept_id: Id                               # 개념 id
+    task: str                                    # 설명하기 화면에 보여 줄 과제 문구 (프론트의 explain_task.prompt)
+    points: list[RubricPoint] = Field(min_length=2, max_length=7)   # full 2~6개, task 3~7개, prereq 2~6개 (검증 강도 normal)
+    misconceptions: list[str] = Field(default_factory=list, max_length=3)   # 흔한 오해
+
+    @model_validator(mode="after")
+    def _check(self) -> Rubric:
+        ids = [p.id for p in self.points]
+        if len(ids) != len(set(ids)):
+            raise ValueError("루브릭 포인트 id가 중복된다")
+        for p in self.points:
+            _check_range(p.lines)
+        return self
+
+
+class Bundle(Model):
+    """generate_bundle 이 돌려주는 번들 (성공 시)."""
+
+    lesson: Lesson
+    rubric: Rubric
+    hints: list[str] = Field(default_factory=list, max_length=3)   # todo 개념의 단계별 힌트 (task는 방향/도구/의사코드 3개)
+
+
+class BundleState(Model):
+    """개념 하나의 번들 생성 상태 (run_job 의 job.bundles[cid], on_bundle 콜백)."""
+
+    concept_id: Id
+    status: BundleStatus                         # pending → generating → ok / regenerating → ok / failed
+    lesson: Lesson | None = None                 # ok일 때만
+    rubric: Rubric | None = None                 # ok일 때만
+    hints: list[str] = Field(default_factory=list)
+    attempts: int = Field(default=0, ge=0)       # 생성 시도 횟수 (첫 생성 포함, 최대 1 + OTP_MAX_REGEN)
+    fail_reason: list[str] | None = None         # failed일 때 마지막 반려 사유
+    ready_at: float | None = None                # ok가 된 시각 (유닉스 초)
+
+    @model_validator(mode="after")
+    def _check(self) -> BundleState:
+        if self.status == "ok" and (self.lesson is None or self.rubric is None):
+            raise ValueError("ok 번들에는 lesson과 rubric이 있어야 한다")
+        return self
+
+
+class AttemptRecord(Model):
+    """번들 생성 시도 하나 (on_attempt 콜백, job.attempt_log). 디버깅·평가용."""
+
+    concept_id: Id
+    attempt: int = Field(ge=1)                   # 몇 번째 시도인지
+    verdict: Literal["ok", "reject"]             # 통과 / 반려
+    reasons: list[str]                           # 반려 사유
+    absorbed: list[str]                          # 흡수(자동 보정) 내역
+    raw: str                                     # LLM 출력 원문
+
+
+class JobResult(Model):
+    """run_job 결과 전체. dataclasses.asdict(job) 를 검증한다."""
+
+    job_id: Id
+    status: JobStatus
+    error_code: ErrorCode | None = None
+    error_message: str | None = None
+    title: str | None = None                     # 과제 제목 (프론트 표시). 없으면 filename
+    source: Source | None = None
+    extract: ExtractResult | None = None
+    concepts: list[Concept] = Field(default_factory=list)
+    bundles: dict[str, BundleState] = Field(default_factory=dict)
+    attempt_log: list[AttemptRecord] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)   # 개념 추출 중 안내
+    started_at: float
+    finished_at: float | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> JobResult:
+        if self.status == "failed" and not self.error_code:
+            raise ValueError("failed job에는 error_code가 있어야 한다")
+        if self.status == "ready" and not any(b.status == "ok" for b in self.bundles.values()):
+            raise ValueError("ready job에는 ok 번들이 하나 이상 있어야 한다")
+        return self
+
+
+# ──────────────────────────────────────────────────────────────
+# 4. 채점 — grade(...) → (points, absorbed, misconceptions)
+#    점수 compute_score(points, hints_used): 0~100, 포인트 평균 × 100 − 힌트당 10점
+#    통과 passed(score, goal) · 추가 질문 make_followup(...) → str · 피드백 make_feedback(...) → str
+# ──────────────────────────────────────────────────────────────
+
+
+class PointGrade(Model):
+    """루브릭 포인트 하나의 판정. 루브릭 포인트와 1:1 (빠진 포인트는 missing으로 채움)."""
+
+    id: Id                                       # 루브릭 포인트 id
+    result: PointResult                          # met / partial / missing
+    reason: str = Field(max_length=400)          # 판정 근거 한 문장 (merge_rounds·코드만 상한이 꼬리말을 붙일 수 있음)
+
+
+class GradeOutput(Model):
+    """grade() 의 세 반환값을 묶은 모양 (백엔드 저장용)."""
+
+    points: list[PointGrade] = Field(min_length=1)
+    absorbed: list[str] = Field(default_factory=list)       # 채점 출력 보정 내역 (id_by_position, code_only_cap 등)
+    misconceptions: list[str] = Field(default_factory=list, max_length=3)   # 학생이 말한 흔한 오해
+
+
+# ──────────────────────────────────────────────────────────────
+# 5. 구현 점검 — check_implementation(...) 결과 (solve 모드, 점수 없음)
+# ──────────────────────────────────────────────────────────────
+
+
+class ImplItem(Model):
+    """루브릭 포인트를 체크리스트로 본 항목 하나."""
+
+    id: Id
+    category: Category | None = None
+    text: str                                    # 루브릭 포인트 문장
+    status: Literal["ok", "issue", "unknown"]
+    comment: str = ""
+
+
+class ImplIssue(Model):
+    """체크리스트 밖 문제 하나."""
+
+    line: int | None = None                      # 제출 코드 기준 줄 (모르면 None)
+    text: str
+
+
+class ImplCheck(Model):
+    """구현 점검 결과."""
+
+    syntax_ok: bool                              # 로컬 문법 검사 (실행 안 함)
+    syntax: str                                  # 문법 검사 설명
+    items: list[ImplItem]
+    issues: list[ImplIssue] = Field(default_factory=list, max_length=5)
+    verdict: Literal["looks_correct", "needs_work", "incomplete"]
+    next_step: str = ""                          # 다음에 할 일 (코드 없음)
+    llm_ok: bool                                 # False면 LLM 점검 실패, 문법 검사만 유효
+
+
+# ──────────────────────────────────────────────────────────────
+# 6. LLM 호출 기록 — LLM(log_hook=f) 이면 호출마다 f(record). 저장은 백엔드가 맡는다
+# ──────────────────────────────────────────────────────────────
+
+
+class LLMCallRecord(Model):
+    """LLM 호출 하나의 기록."""
+
+    purpose: str                                 # extract, extract_merge, bundle, bundle_regen, lang_fix, grade1, grade2,
+                                                 # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json)
+    job_id: str | None = None
+    concept_id: str | None = None
+    attempt: int | None = None
+    model: str                                   # 요청한 모델 이름
+    request: dict[str, Any]                      # 요청 본문 전체 (메시지 원문 포함)
+    output: str | None = None                    # 출력 원문
+    reasoning: str | None = None                 # 생각 과정 원문 (모델이 주는 경우)
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None             # stop / length …
+    latency_ms: int = Field(ge=0)
+    error: str | None = None                     # 실패 시 "코드: 메시지"
+    created_at: float                            # 유닉스 초
+
+
+# ──────────────────────────────────────────────────────────────
+# 7. AI 모듈 인터페이스 — 백엔드가 부르는 otp_ai 함수의 모양 (구현은 ai/otp_ai)
+#    LLM 을 부르는 함수는 모두 async. LLM 객체 하나를 앱 전체가 같이 쓴다.
+# ──────────────────────────────────────────────────────────────
+
+
+class AIModule(Protocol):
+    """from otp_ai import ... 로 쓰는 함수들. 인자 이름은 실제 함수와 같다."""
+
+    # 업로드 시점 (백그라운드): 원문 처리 → 개념 → 번들. 콜백으로 상태를 알리고 예외를 던지지 않는다.
+    async def run_job(self, llm: Any, raw: bytes, filename: str | None, *, pasted: bool = False,
+                      instructions: str | None = None, goal: Goal = "explain", scope: Scope = "full",
+                      job_id: str | None = None, source: Any = None, concepts: list[dict] | None = None,
+                      done: dict | None = None, on_stage: Any = None, on_concepts: Any = None,
+                      on_bundle: Any = None, on_attempt: Any = None) -> Any: ...      # → JobResult
+
+    # 설명 제출 시점 (사용자가 기다림)
+    async def grade(self, llm: Any, src: Any, concept: dict, rubric: dict, goal: Goal, explanation: str, *,
+                    job_id: str, followup: dict | None = None,
+                    answer: str | None = None) -> tuple[list[dict], list[str], list[str]]: ...   # → GradeOutput 세 값
+    def compute_score(self, points: list[dict], hints_used: int) -> float: ...              # 0~100
+    def passed(self, score: float, goal: Goal) -> bool: ...
+    def make_feedback(self, points: list[dict], rubric: dict, passed: bool, notes: list[str] | None = None) -> str: ...
+    def pick_followup_point(self, points: list[dict]) -> dict | None: ...
+    async def make_followup(self, llm: Any, concept: dict, rubric: dict, point: dict, explanation: str, *,
+                            job_id: str) -> str: ...
+    def merge_rounds(self, r1: list[dict], r2: list[dict]) -> list[dict]: ...
+
+    # 학습 화면
+    def next_hint(self, concept: dict, bundle: dict, used: int) -> str | None: ...          # LLM 호출 없음
+    async def ask(self, llm: Any, src: Any, concept: dict, lesson: dict, question: str, *, job_id: str) -> str: ...
+    async def check_implementation(self, llm: Any, src: Any, concept: dict, rubric: dict, code: str, *,
+                                   job_id: str) -> dict: ...                                # → ImplCheck
+
+
+# ──────────────────────────────────────────────────────────────
+# JSON Schema 내보내기:  python schemas/ai_backend.py  →  schemas/jsonschema/ai_backend/*.json
+# (다른 언어 쪽에서 참고하거나 프론트 타입을 만들 때 사용. 생성물은 .gitignore)
+# ──────────────────────────────────────────────────────────────
+
+EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, LLMCallRecord)
+
+if __name__ == "__main__":
+    import json
+    from pathlib import Path
+
+    out = Path(__file__).parent / "jsonschema" / "ai_backend"
+    out.mkdir(parents=True, exist_ok=True)
+    for model in EXPORTS:
+        path = out / f"{model.__name__}.json"
+        path.write_text(json.dumps(model.model_json_schema(), ensure_ascii=False, indent=2), encoding="utf-8")
+        print("wrote", path)

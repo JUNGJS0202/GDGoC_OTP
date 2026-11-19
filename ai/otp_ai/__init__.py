@@ -1,0 +1,30 @@
+"""OTP AI 모듈 — 백엔드가 import하는 공개 함수.
+
+    from otp_ai import LLM, run_job, grade, compute_score, ...
+
+입출력 데이터 모양은 ai/README.md "데이터 규약"에 있다.
+LLM 없이 개발하려면 환경 변수 OTP_LLM_PROVIDER=fake.
+"""
+from .config import GOAL_LABEL, HINT_PENALTY, PASS_THRESHOLD, SCOPE_LABEL, settings
+from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, finalize_solve, generate_bundle
+from .grading import (GradeError, ask, check_implementation, compute_score, grade, make_feedback, make_followup, merge_rounds, next_hint,
+                    passed, pick_followup_point, submit_feedback, syntax_check)
+from .ingest.source import Chunk, IngestError, Source, ingest
+from .ingest.todos import TodoSite, find_todos
+from .llm import PRIORITY_GENERATE, PRIORITY_INTERACTIVE, LLM, LLMError, LLMResult
+from .runner import BundleState, JobResult, run_job
+
+__all__ = [
+    # 설정·상수
+    "settings", "PASS_THRESHOLD", "GOAL_LABEL", "SCOPE_LABEL", "HINT_PENALTY",
+    # LLM 클라이언트
+    "LLM", "LLMError", "LLMResult", "PRIORITY_INTERACTIVE", "PRIORITY_GENERATE",
+    # [1]~[3] 입력 처리
+    "ingest", "IngestError", "Source", "Chunk", "find_todos", "TodoSite",
+    # [4]~[7] 생성
+    "extract_concepts", "finalize_solve", "generate_bundle", "ExtractResult", "ExtractError", "AttemptRecord",
+    "run_job", "JobResult", "BundleState",
+    # 학습 화면: 채점·추가 질문·힌트·질문·구현 점검
+    "grade", "GradeError", "compute_score", "passed", "make_feedback", "pick_followup_point", "make_followup", "merge_rounds",
+    "next_hint", "ask", "submit_feedback", "syntax_check", "check_implementation",
+]

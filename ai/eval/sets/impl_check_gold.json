@@ -1,0 +1,25 @@
+{
+  "_doc": "구현 점검 정답 세트 (과제 해결 모드). code: 학생이 붙여 넣은 구현. expect: 허용하는 verdict 목록. 정답 코드가 응답에 새지 않는지도 본다.",
+  "items": [
+    {"file": "01_fc_layer.py", "label": "softmax_cross_entropy", "kind": "correct", "expect": ["looks_correct"],
+     "code": "def softmax_cross_entropy(logits, labels):\n    N = logits.shape[0]\n    z = logits - logits.max(axis=1, keepdims=True)\n    p = np.exp(z)\n    p /= p.sum(axis=1, keepdims=True)\n    loss = -np.log(p[np.arange(N), labels]).mean()\n    dlogits = p.copy()\n    dlogits[np.arange(N), labels] -= 1\n    dlogits /= N\n    return loss, dlogits"},
+    {"file": "01_fc_layer.py", "label": "softmax_cross_entropy", "kind": "buggy_no_max_no_N", "expect": ["needs_work"],
+     "code": "def softmax_cross_entropy(logits, labels):\n    N = logits.shape[0]\n    p = np.exp(logits)\n    p /= p.sum(axis=1, keepdims=True)\n    loss = -np.log(p[np.arange(N), labels]).mean()\n    dlogits = p.copy()\n    dlogits[np.arange(N), labels] -= 1\n    return loss, dlogits"},
+    {"file": "01_fc_layer.py", "label": "FCLayer.backward", "kind": "correct", "expect": ["looks_correct"],
+     "code": "    def backward(self, dout):\n        self.dW = self.x.T @ dout\n        self.db = dout.sum(axis=0)\n        return dout @ self.W.T"},
+    {"file": "01_fc_layer.py", "label": "FCLayer.backward", "kind": "buggy_no_transpose", "expect": ["needs_work"],
+     "code": "    def backward(self, dout):\n        self.dW = self.x @ dout\n        self.db = dout.sum(axis=0)\n        return dout @ self.W"},
+    {"file": "04_kmeans.ipynb", "label": "assign_clusters", "kind": "correct", "expect": ["looks_correct"],
+     "code": "def assign_clusters(X, centroids):\n    d = ((X[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)\n    return d.argmin(axis=1)"},
+    {"file": "04_kmeans.ipynb", "label": "assign_clusters", "kind": "buggy_axis", "expect": ["needs_work"],
+     "code": "def assign_clusters(X, centroids):\n    d = ((X[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)\n    return d.argmin(axis=0)"},
+    {"file": "07_linear_regression.py", "label": "gradients", "kind": "correct", "expect": ["looks_correct"],
+     "code": "def gradients(X, y, w, b):\n    N = X.shape[0]\n    e = X @ w + b - y\n    return (2 / N) * X.T @ e, (2 / N) * e.sum()"},
+    {"file": "07_linear_regression.py", "label": "gradients", "kind": "buggy_no_factor", "expect": ["needs_work"],
+     "code": "def gradients(X, y, w, b):\n    e = X @ w + b - y\n    return X.T @ e, e.sum()"},
+    {"file": "03_text_stats.py", "label": "word_freq", "kind": "empty", "expect": ["incomplete", "needs_work"],
+     "code": "def word_freq(words):\n    pass"},
+    {"file": "07_linear_regression.py", "label": "predict", "kind": "syntax_error", "expect": ["needs_work", "incomplete"],
+     "code": "def predict(X, w, b)\n    return X @ w + b"}
+  ]
+}

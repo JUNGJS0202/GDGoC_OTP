@@ -1,6 +1,41 @@
 # OTP 프로젝트: 스키마 구역별 역할
 
-> 작성: 2026-11-11 · 스키마 원본: `schemas/models.py`
+## AI ↔ 백엔드 규약: `ai_backend.py` (2026-11-19 추가)
+
+팀 합의(2026-11-17)로 백엔드·프론트가 AI 모듈의 출력 모양에 맞추기로 해서, AI 경계는 **`ai_backend.py`가 기준**입니다. 아래 `models.py` 설명은 그 전의 초안입니다.
+
+- `ai_backend.py`는 `ai/otp_ai` 함수가 실제로 돌려주는 dict 모양을 pydantic 모델로 적은 것입니다. 예시 JSON과 필드 설명은 [ai/README.md "데이터 규약"](../ai/README.md#데이터-규약)에 있습니다.
+- 가짜 LLM 출력으로 매번 검증합니다(`ai/tests/test_schema_contract.py`). 목업에서 실제 LLM이 만든 출력(job 33개, 번들 578개)도 모두 통과했습니다.
+- JSON Schema 내보내기: `python schemas/ai_backend.py` → `schemas/jsonschema/ai_backend/*.json`
+
+| 구역 | 모델 | 언제 |
+|---|---|---|
+| 0. 공통 | 상태 값(`JobStatus`, `BundleStatus`), 원인 코드(`ErrorCode`), 줄 범위(`Range`) | |
+| 1. 원문 | `Source` (`Cell`, `Chunk`) | 업로드 직후 `ingest()`. 원문 뷰어와 모든 줄 번호의 기준 |
+| 2. 개념 목록 | `ExtractResult` (`Concept`, `TodoSite`) | 업로드 후 백그라운드 |
+| 3. 번들 | `Bundle` (`Lesson`, 블록 10종, `Rubric`), `BundleState`, `AttemptRecord`, `JobResult` | 개념마다 순서대로. `ok`가 되면 바로 공개 |
+| 4. 채점 | `GradeOutput` (`PointGrade`) | 설명 제출 시. 점수 0~100, 피드백·추가 질문은 문자열 |
+| 5. 구현 점검 | `ImplCheck` | solve 모드 구현 점검 |
+| 6. LLM 호출 기록 | `LLMCallRecord` | `LLM(log_hook=...)`이 호출마다 넘김. 저장은 백엔드 |
+| 7. AI 모듈 인터페이스 | `AIModule` | 백엔드가 부르는 함수 모양 |
+
+`models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
+
+| `models.py` | `ai_backend.py` |
+|---|---|
+| `ConceptDraft.concept_id`, `title` | `Concept.id`, `name` |
+| `lesson_steps[{text, source_index}]` | `Lesson.blocks` (블록 10종, 줄 범위로 원문 가리킴) |
+| `QuoteRef{chunk_id, quote}` (문자열 인용) | `Range` `[시작, 끝]` 줄 범위 (LLM은 코드를 옮겨 쓰지 않음) |
+| `ExplainTask.prompt`, `key_points` | `Rubric.task`, `points` |
+| `PointJudgment.status` `covered/partial/missing`, `evidence` | `PointGrade.result` `met/partial/missing`, `reason` |
+| `GradeResult.score` 0~1, 백엔드가 계산 | `compute_score()` 0~100, AI가 계산 (힌트 감점 포함) |
+| `GradeDraft.feedback`, `follow_up` | `make_feedback()`, `make_followup()` → 문자열 |
+| `LearningGoal` `overview/explain/exam` | `Goal` `flow/explain/exam` |
+| `AIService.generate`, `grade` | `AIModule.run_job`, `grade` 외 (힌트·질문·구현 점검 포함) |
+
+---
+
+> 작성: 2026-11-11 · 스키마 원본: `schemas/models.py` (이전 초안)
 
 `models.py`는 서비스 흐름에서 데이터가 거쳐 가는 **단계별로** 구역을 나눴다. 맨 위의 "공통"은 모든 모델이 쓰는 기본 설정(엄격 모드, ID 형식, `meta`)이라 번호가 없다.
 

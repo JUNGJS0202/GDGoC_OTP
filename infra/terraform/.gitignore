@@ -1,0 +1,7 @@
+# Terraform 작업 폴더와 로컬 상태 (상태는 GCS에 둔다)
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfplan
+# .terraform.lock.hcl 은 커밋한다 (provider 버전 고정)

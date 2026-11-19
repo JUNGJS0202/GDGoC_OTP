@@ -1,0 +1,39 @@
+# CI: PR과 main push마다 자동 실행. LLM 서버 없이 가짜 LLM(OTP_LLM_PROVIDER=fake)으로 돈다.
+# 지금 검사하는 것: AI-백엔드 규약(schemas/ai_backend.py) import, ai/ 테스트(규약 검증 포함)
+# 백엔드 앱이 생기면 backend 테스트 잡과 Docker 빌드 잡을 여기에 추가한다.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 같은 브랜치에 새 push가 오면 이전 실행은 취소
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ai:
+    name: AI 테스트 (가짜 LLM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      OTP_LLM_PROVIDER: fake
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: ai/pyproject.toml
+      - run: pip install -e "ai[test]"
+      - name: 규약 import 및 JSON Schema 생성 확인
+        run: python schemas/ai_backend.py
+      - name: pytest
+        working-directory: ai
+        run: python -m pytest -q

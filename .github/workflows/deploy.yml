@@ -1,9 +1,8 @@
-# 배포: 테스트 → Docker 이미지 빌드·push(Artifact Registry) → Cloud Run 배포 → 동작 확인
+# 배포: CI(테스트·이미지 확인) → Docker 이미지 빌드·push(Artifact Registry) → Cloud Run 배포 → 동작 확인
 # 수동 실행만 (Actions 탭 > Deploy > Run workflow).
-# ⚠ 아직 실행하지 말 것: 백엔드 앱과 루트 Dockerfile이 생긴 뒤에 쓴다. 없으면 "사전 확인" 단계에서 멈춘다.
-# 필요한 GitHub Variables: GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOYER_SA, GCP_RUNTIME_SA
+# 필요한 GitHub Variables: GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOYER_SA, GCP_RUNTIME_SA, GCP_CLOUDSQL_INSTANCE
 #   (외부 LLM을 쓸 때만) LLM_BASE_URL, LLM_MODEL
-# 비밀값은 GitHub에 두지 않는다. Cloud Run이 Secret Manager에서 직접 읽는다.
+# 비밀값은 GitHub에 두지 않는다. Cloud Run이 Secret Manager에서 직접 읽는다 (basic-auth, database-url, llm-api-key).
 name: Deploy
 
 on:
@@ -32,23 +31,8 @@ env:
 
 jobs:
   test:
-    name: 테스트 (가짜 LLM)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      OTP_LLM_PROVIDER: fake
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: ai/pyproject.toml
-      - run: pip install -e "ai[test]"
-      - name: AI 테스트
-        working-directory: ai
-        run: python -m pytest -q
-      # TODO(백엔드): backend 테스트 추가
+    name: CI (테스트 · 이미지 확인)
+    uses: ./.github/workflows/ci.yml
 
   deploy:
     name: Cloud Run 배포
@@ -60,8 +44,8 @@ jobs:
 
       - name: 사전 확인
         run: |
-          if [ ! -f Dockerfile ]; then
-            echo "::error::루트에 Dockerfile이 없습니다. 백엔드 앱과 Dockerfile을 추가한 뒤 배포하세요."
+          if [ -z "${{ vars.GCP_CLOUDSQL_INSTANCE }}" ]; then
+            echo "::error::GitHub Variable GCP_CLOUDSQL_INSTANCE가 없습니다. infra/README.md '데이터베이스' 단계를 확인하세요."
             exit 1
           fi
 
@@ -82,7 +66,7 @@ jobs:
       - name: Cloud Run 배포
         run: |
           ENV_VARS="OTP_LLM_PROVIDER=$LLM_PROVIDER,OTP_DEBUG_API=0"
-          SECRETS="OTP_BASIC_AUTH=basic-auth:latest"
+          SECRETS="OTP_BASIC_AUTH=basic-auth:latest,OTP_DATABASE_URL=database-url:latest"
           if [ "$LLM_PROVIDER" = "openai" ]; then
             ENV_VARS="$ENV_VARS,OTP_LLM_BASE_URL=${{ vars.LLM_BASE_URL }},OTP_LLM_MODEL=${{ vars.LLM_MODEL }}"
             SECRETS="$SECRETS,OTP_LLM_API_KEY=llm-api-key:latest"
@@ -90,9 +74,11 @@ jobs:
           # --max-instances 1: 작업 큐와 LLM 잠금이 프로세스 안에 있어서 인스턴스는 반드시 1개
           # --no-cpu-throttling: 응답을 보낸 뒤에도 백그라운드 생성 작업에 CPU를 준다
           # --allow-unauthenticated: GCP 로그인 없이 접속 가능. 실제 접근 제한은 앱의 Basic Auth
+          # --add-cloudsql-instances: /cloudsql/<연결 이름> 에 Unix 소켓으로 Cloud SQL 연결 (IP 허용 목록 없이 IAM으로 인증)
           gcloud run deploy "$SERVICE" \
             --image "$IMAGE" --region "$REGION" \
             --service-account "${{ vars.GCP_RUNTIME_SA }}" \
+            --add-cloudsql-instances "${{ vars.GCP_CLOUDSQL_INSTANCE }}" \
             --max-instances 1 --min-instances 0 --no-cpu-throttling \
             --cpu 1 --memory 1Gi \
             --set-env-vars "$ENV_VARS" \

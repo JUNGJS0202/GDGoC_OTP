@@ -1,0 +1,36 @@
+# 이미지에는 ai/(패키지), backend/app, frontend/만 들어간다 (Dockerfile 참고)
+
+# 실행에 필요 없는 것
+.git
+.github
+infra
+docs
+schemas
+ai/tests
+ai/eval
+ai/samples
+backend/tests
+**/*.md
+**/pytest.ini
+**/requirements-dev.txt
+docker-compose.yml
+
+# 로컬 상태와 비밀값: 이미지에 들어가면 안 된다
+**/.env
+**/.env.*
+**/.venv
+**/venv
+**/data
+**/run
+**/*.egg-info
+**/build
+**/*.log
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+
+# 에디터, OS
+.vscode
+.idea
+**/.DS_Store
+**/Thumbs.db

@@ -1,0 +1,4 @@
+# 테스트용 (CI와 로컬)
+-r requirements.txt
+pytest>=8
+httpx>=0.27

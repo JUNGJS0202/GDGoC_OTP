@@ -1,0 +1,35 @@
+# 로컬 개발용: PostgreSQL + 앱 (가짜 LLM)
+#   docker compose up --build        → http://localhost:8080
+#   docker compose up -d db          → DB만 띄우고 앱은 직접 실행 (backend/README.md "로컬 실행")
+# 비밀번호는 로컬 전용 값이다. 배포 환경과 공유하지 않는다.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: otp
+      POSTGRES_PASSWORD: otp
+      POSTGRES_DB: otp
+    ports:
+      - "5432:5432"
+    volumes:
+      - otp-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U otp"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      OTP_DATABASE_URL: postgresql://otp:otp@db:5432/otp
+      OTP_LLM_PROVIDER: fake        # 실제 LLM: openai + OTP_LLM_BASE_URL, OTP_LLM_MODEL, OTP_LLM_API_KEY (키는 커밋 금지)
+      OTP_DEBUG_API: "1"
+    ports:
+      - "8080:8080"
+
+volumes:
+  otp-pg:

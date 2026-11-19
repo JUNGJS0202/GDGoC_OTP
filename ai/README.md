@@ -1,0 +1,598 @@
+# AI 모듈 (`otp_ai`)
+
+과제 파일(`.py`, `.ipynb`)을 받아 **개념 → 레슨·루브릭·힌트(번들)** 를 만들고, 학생의 설명을 **채점 → 추가 질문 → 재채점** 하는 파이썬 패키지입니다.
+백엔드는 이 패키지의 함수를 직접 import해서 부릅니다. HTTP API, DB, 화면은 이 디렉터리에 없습니다.
+
+- 개인 목업에서 AI 부분만 옮겼습니다(2026-11-19 검증 반영까지). 목업과 같은 동작이며, 바뀐 점은 [목업에서 바뀐 점](#목업에서-바뀐-점)에 있습니다.
+- 데이터 모양은 [`schemas/ai_backend.py`](../schemas/ai_backend.py)(pydantic 모델)와 이 문서의 [데이터 규약](#데이터-규약)(예시 JSON)이 기준입니다. 팀 합의로 백엔드·프론트가 이 규약에 맞추기로 했습니다. `schemas/models.py`는 그 전의 초안입니다.
+- LLM: Qwen3.8-Flash-Next UD-Q4_K_XL (120B, 활성 12B MoE, 4bit). OpenAI 호환 `/v1/chat/completions` 서버면 어떤 것이든 씁니다.
+
+---
+
+## 빠른 시작
+
+```bash
+cd ai
+pip install -e .            # 백엔드에서 쓸 때: pip install -e ai  (의존성은 httpx 하나)
+pip install pytest
+
+# 테스트 (LLM 불필요, 1초 이내). 규약 테스트는 pydantic이 있을 때만 돈다
+pip install pydantic
+python -m pytest
+
+# 가짜 LLM으로 파일 하나 처리
+OTP_LLM_PROVIDER=fake python -m eval.one_job samples/valset/03_text_stats.py explain solve
+
+# 실제 LLM으로 처리 (주소·키는 환경 변수로만)
+OTP_LLM_BASE_URL=http://127.0.0.1:8100/v1 OTP_LLM_API_KEY=... python -m eval.one_job samples/valset/03_text_stats.py
+
+# 평가 (LLM 필요)
+python -m eval.run_eval --set all
+```
+
+**LLM 없이 개발하기**: `OTP_LLM_PROVIDER=fake`로 두면 [가짜 LLM](otp_ai/fake.py)이 원문 청크를 보고 그럴듯한 JSON을 즉시 돌려줍니다. 백엔드·프론트 연동은 이걸로 하면 됩니다. 일부러 두 번째 개념의 첫 시도를 반려해서 재생성 흐름도 확인할 수 있습니다.
+
+## Directory
+
+```
+ai/
+├── otp_ai/
+│   ├── __init__.py        백엔드가 import할 공개 함수
+│   ├── runner.py          run_job: 업로드 한 건을 처음부터 끝까지 (DB 없음, 콜백으로 상태 전달)
+│   ├── ingest/source.py   [1] 검증 [2] 파싱 [3] 청크
+│   ├── ingest/todos.py    [3'] 규칙 기반 TODO 탐지 (과제 해결 모드)
+│   ├── generate.py        [4] 개념 추출(분할·병합) [5] solve 후처리 [6] 번들 생성 [7] 검증·재생성
+│   ├── validate.py        개념 정규화 · 번들 검증(반려/흡수) · 채점 출력 정규화
+│   ├── grading.py         [10] 채점·추가 질문 [11] 힌트·질문 [12] 구현 점검, 점수 계산
+│   ├── prompts.py         프롬프트 전부
+│   ├── jsonfix.py         [8] LLM 출력 JSON 복구
+│   ├── llm.py             [9] LLM 클라이언트 · 우선순위 잠금 · 호출 기록(log_hook)
+│   ├── fake.py            가짜 LLM
+│   └── config.py          설정(환경 변수), 통과 기준, 힌트 감점
+├── tests/                LLM 없이 도는 테스트 75개 (test_core.py 62 + test_schema_contract.py 13: 출력이 schemas/ai_backend.py와 맞는지)
+├── eval/                  run_eval.py, one_job.py, check_probe.py, sets/*.json, results/*/report.md
+└── samples/               valset/(검증셋 8개), make_samples.py(비정상 입력 18개를 samples/edge/에 생성)
+```
+
+---
+
+## 백엔드에서 부르는 법
+
+모든 LLM 호출 함수는 `async`입니다. `LLM` 객체 하나를 앱 전체에서 같이 씁니다(호출을 한 번에 하나씩 처리하고 우선순위를 매기기 때문).
+
+```python
+from otp_ai import LLM, run_job, grade, compute_score, passed, pick_followup_point, make_followup, merge_rounds
+
+llm = LLM(log_hook=save_llm_call)          # save_llm_call(rec: dict) -> int | None, 동기·비동기 둘 다 됨
+
+# 업로드 시점 (백그라운드)
+job = await run_job(llm, raw_bytes, filename, instructions=None, goal="explain", scope="solve",
+                    on_stage=..., on_concepts=..., on_bundle=...)   # 콜백에서 DB 저장
+# job.status, job.source, job.extract, job.concepts, job.bundles[cid].lesson/rubric/hints
+
+# 설명 제출 시점 (사용자가 기다림)
+points, absorbed, misconceptions = await grade(llm, job.source, concept, bundle.rubric, goal, text, job_id=job_id)
+score = compute_score(points, hints_used); ok = passed(score, goal)
+feedback = make_feedback(points, bundle.rubric, ok, absorbed)   # 펫 말투 한두 문장 (LLM 호출 없음)
+fp = pick_followup_point(points)            # None이면 전부 met
+question = await make_followup(llm, concept, bundle.rubric, fp, text, job_id=job_id)
+points2, _, _ = await grade(..., followup={"question": question}, answer=answer)
+final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다 낮아지지 않음
+```
+
+| 함수 | 언제 | 반환 |
+| --- | --- | --- |
+| `ingest(raw, filename, pasted=False)` | 업로드 직후 (run_job 안에서도 부름) | `Source` 또는 `IngestError(code, message)` |
+| `run_job(llm, raw, filename, *, instructions, goal, scope, job_id, source, concepts, done, on_*)` | 업로드 후 백그라운드 | `JobResult` ([runner.py](otp_ai/runner.py)) |
+| `extract_concepts(llm, src, instructions, job_id, scope=)` | run_job 안 [4] | `ExtractResult` → [① 개념 목록](#-개념-목록) |
+| `generate_bundle(llm, src, concept, concepts, goal, instructions, ok_bundles, job_id, on_attempt, on_regen)` | run_job 안 [6][7] | `(bundle \| None, 반려 사유, 시도 횟수)` → [② 번들](#-번들) |
+| `grade(llm, src, concept, rubric, goal, explanation, *, job_id, followup=None, answer=None)` | 설명 제출 | `(points, 흡수 내역, 오해)` → [③ 채점](#-채점-결과) / 실패 시 `GradeError` |
+| `pick_followup_point(points)` · `make_followup(llm, concept, rubric, point, explanation, *, job_id)` | 1차 채점 직후 | 포인트 dict / 질문 `str` |
+| `merge_rounds(r1, r2)` · `compute_score(points, hints_used)` · `passed(score, goal)` | 채점 후 | 합친 points / 점수 `float`(0~100) / `bool` |
+| `make_feedback(points, rubric, passed, notes=None)` | 채점 후 (LLM 호출 없음) | 펫 말투 피드백 `str` → [③ 채점](#-채점-결과) |
+| `next_hint(concept, bundle, used)` | 힌트 버튼 (LLM 호출 없음) | 다음 힌트 `str` 또는 `None` |
+| `ask(llm, src, concept, lesson, question, *, job_id)` | 질문하기 | 답변 마크다운 `str` (채점에 안 들어감) |
+| `check_implementation(llm, src, concept, rubric, code, *, job_id)` | 구현 점검 (solve) | [⑤ 구현 점검](#-구현-점검) dict |
+
+`run_job` 콜백과 재시작 복구:
+- `on_stage(job)`: job 상태가 바뀔 때마다. `on_concepts(job)`: 개념 목록이 확정됐을 때. `on_bundle(job, b)`: 번들 상태가 바뀔 때마다(`ok`면 바로 화면에 공개 가능). `on_attempt(job, rec)`: 번들 생성 시도 하나가 끝날 때마다.
+- 서버 재시작 뒤 이어서 처리하려면 `source`, `concepts`(저장해 둔 개념 목록), `done`(이미 `ok`/`failed`인 번들)을 넘기면 남은 번들만 만듭니다.
+- 예외를 밖으로 던지지 않습니다. 실패는 `job.status == "failed"`와 `job.error_code`로 알립니다.
+
+---
+
+## 파이프라인
+
+```
+업로드 ─▶ [1] 검증·파싱 ─▶ [2] 청크 ─▶ (solve) [3] TODO 탐지
+                                              │
+            ┌─────────────────────────────────┘
+            ▼
+      [4] 개념 추출 ─▶ (solve) [5] 후처리 ─▶ 개념마다: [6] 번들 생성 ─▶ [7] 검증 ─(반려)─▶ 재생성
+                                                                         └─(통과)─▶ 화면에 바로 공개
+학습 화면:  [10] 설명 채점 → 추가 질문 → 2차 채점   [11] 힌트·질문   [12] 구현 점검
+공통:       [8] LLM 출력 JSON 복구   [9] LLM 호출 관리(직렬, 우선순위, 기록)
+```
+
+- **개념**: 과제 파일에서 학습할 단위. `c1`, `c2`, … 순서가 곧 학습 순서입니다.
+- **번들**: 개념 하나에 대한 `{lesson, rubric, hints}` 묶음입니다.
+- **학습 범위**: `solve`(과제 해결에 필요한 것만, 화면 기본값)는 TODO와 그걸 푸는 데 필요한 선행 개념만, `full`(파일 전체)은 파일 전체를 다룹니다.
+- 모든 단계에서 LLM은 **코드를 옮겨 쓰지 않고 줄 번호 범위만** 냅니다. 원문은 화면이 줄 번호로 직접 가져옵니다.
+
+#### 0. 전체 흐름 — [runner.py](otp_ai/runner.py) `run_job`
+- 상태는 `queued → validating → parsing → chunking → extracting → generating → ready`(실패하면 `failed`) 순서로 바뀝니다.
+- 번들은 개념 순서대로 만듭니다. 앞 개념이 반려되면 그 재생성을 끝낸 뒤 다음 개념으로 넘어갑니다.
+- 번들이 `ok`가 되면 바로 화면에서 열 수 있습니다. 하나라도 `ok`면 job은 `ready`, 전부 실패면 `E_NO_BUNDLES`.
+
+#### 1. 입력 검증·파싱 — [ingest/source.py](otp_ai/ingest/source.py) `validate`, `_decode`, `parse_ipynb`, `ingest`
+- 받는 입력은 `.py`와 `.ipynb`뿐입니다. 크기, 바이너리 여부, 인코딩(UTF-8 → UTF-8-SIG → CP949 → Latin-1 순서), ipynb 구조를 검사합니다.
+- 줄을 정규화합니다: 탭은 공백 4칸으로 바꾸고, 줄 끝 공백과 제어문자를 지우고, 2000자가 넘는 줄은 자릅니다.
+- ipynb는 셀을 이어 붙이고 셀 경계에 `# %% [cell N: code|markdown]` 줄을 넣습니다. 셀 출력은 버립니다.
+- 문법 오류가 있어도 받습니다. 미완성 과제가 흔하기 때문입니다.
+
+#### 2. 청크 나누기 — [ingest/source.py](otp_ai/ingest/source.py) `_ast_chunks`, `_indent_chunks`, `_split_big`, `chunk`
+- 기본은 `ast`로 최상위 함수·클래스 단위로 나눕니다. 문법 오류가 있으면 들여쓰기 기준으로 나눕니다.
+- ipynb는 셀 단위로 나눈 뒤 코드 셀 안을 다시 `ast`로 나눕니다. 너무 큰 청크는 고정 크기 창으로 자릅니다.
+- 청크는 긴 파일의 개념 추출을 쪼갤 때와, 번들에 넣을 원문 범위를 정할 때 씁니다.
+
+#### 3. TODO 탐지 (solve, 규칙 기반) — [ingest/todos.py](otp_ai/ingest/todos.py) `find_todos`, `_stub_functions`, `covered`
+- LLM 없이 규칙으로 TODO 위치를 찾습니다: `START/END OF YOUR CODE` 구역, `# TODO`·`YOUR CODE HERE`·`Your implementation here`·`Complete the code`·`구현하세요` 같은 주석, `raise NotImplementedError`, 본문이 `pass`/`...`/docstring뿐인 함수.
+- 함수 본문 뒤에 붙은 표시 주석(`#### Complete the code ####`)도 그 함수로 봅니다(`_trailing_end`: `ast`의 끝 줄은 마지막 문장까지라 뒤 주석이 빠지던 문제).
+- 코드 줄만 봅니다(마크다운 안내문 속 "TODO"는 세지 않음). 위치마다 감싸는 함수 이름(`FCLayer.backward`)을 붙입니다.
+- 이 목록은 개념 추출 프롬프트에 함께 들어가고, 후처리에서 TODO 누락 검사에 씁니다.
+
+#### 4. 개념 추출 — [generate.py](otp_ai/generate.py) `extract_concepts`, `_extract`, `plan_parts`
+> 프롬프트: `EXTRACT_SYSTEM`, `MERGE_SYSTEM`, `SOLVE_EXTRACT_SYSTEM`, `SOLVE_MERGE_SYSTEM` · 정규화: [validate.py](otp_ai/validate.py) `normalize_concepts`, `dedupe_concepts`
+- 원문이 컨텍스트 예산(32k 토큰)에 들어가면 한 번에 추출합니다. 넘으면 청크를 예산 단위로 묶어 부분별로 추출한 뒤 **병합 호출**로 중복을 합칩니다.
+- 개념마다 `name`, `summary`, `kind`(todo/done/theory), `ranges`(줄 범위)를 받습니다. solve에서는 `role`(task/prereq)과 `needs`도 받습니다.
+- 범위 밖 줄은 원문 범위로 자르고, 범위 없는 개념은 버립니다. 최대 30개.
+- 0개면 지시를 완화해 한 번 더 시도하고, 그래도 없으면 `E_NO_CONCEPTS`.
+- solve에서 TODO가 하나도 없으면 자동으로 `full`로 바꾸고 `note`로 안내합니다.
+
+#### 5. 과제 해결 후처리 (solve) — [generate.py](otp_ai/generate.py) `finalize_solve`, `_match_name`
+1. 규칙으로 찾은 TODO 중 task가 덮지 않은 것이 있으면, 그 위치를 덮는 prereq를 task로 올리거나 감싸는 함수 전체를 task로 새로 추가합니다(`origin="rule"`). → TODO 누락 0.
+2. task 하나가 서로 다른 함수 여러 개를 덮으면 함수별로 나눕니다(`origin="split"`). 예: forward와 backward가 한 개념으로 합쳐진 경우.
+3. `needs` 이름을 실제 선행 개념과 연결합니다(정확·포함·유사도). 아무 task도 안 쓰는 선행 개념은 버리고, 개수는 `task 수 / 2 + 1` 이하.
+4. 순서: task는 원문 순서, 선행 개념은 그것을 처음 필요로 하는 task 바로 앞.
+5. 함수 밖(셀 수준) 코드의 TODO는 같은 셀끼리 하나로 묶고, LLM이 붙인 task 이름을 씁니다(줄마다 `TODO (L157)` 같은 task로 쪼개지지 않음). 데코레이터가 붙은 함수(`@torch.no_grad()`)도 같은 함수로 인식합니다.
+6. 개념 수 상한(30개)을 넘으면 **선행 개념부터 줄이고 task는 자르지 않습니다**(TODO 누락 0 유지). 개념 범위가 4개를 넘으면 자르지 않고 하나로 합칩니다.
+
+#### 6. 번들 생성 — [generate.py](otp_ai/generate.py) `generate_bundle`, `bundle_excerpt`, `context_ranges`
+> 프롬프트: `BUNDLE_SYSTEM`(full), `SOLVE_TASK_SYSTEM`(TODO), `PREREQ_SYSTEM`(선행 개념), `solve_bundle_user`
+- 개념마다 LLM을 한 번 호출해 `{lesson, rubric, hints}`를 만듭니다.
+- 원문은 파일 전체 대신 개념 범위 ±40줄과 관련 청크만 넣습니다(`OTP_BUNDLE_SOURCE=range`).
+
+| 개념 | 레슨 블록 | 설명 과제 | 루브릭 | 힌트 |
+| --- | --- | --- | --- | --- |
+| full 모드 | `explain`, `code_ref`, `math`, `pitfall`, `check` | "○○을 설명해 보세요" | 2~6개 | todo만 단계별 |
+| solve: task(TODO) | `requirement` → `io` → `tools` → `approach` → `pitfall` | "이 TODO를 어떻게 풀 건지 설명해 보세요" | 4~6개, 범주 4종(요구사항/입출력/핵심 단계/주의점) 각 1개 이상 | 3단계 [방향/도구/의사코드] |
+| solve: prereq | `explain` + `link`(어느 TODO에서 어떻게 쓰이는지) | "○○이 TODO를 푸는 데 어떻게 쓰이는지 설명해 보세요" | 2~4개 | 없음 |
+
+#### 7. 번들 검증·재생성 — [validate.py](otp_ai/validate.py) `normalize_lesson`, `normalize_rubric`, `validate_bundle` · [generate.py](otp_ai/generate.py) `repair_language`
+- **반려**(다시 생성): JSON을 읽을 수 없음 / 필수 블록 없음 / 줄 범위 해석 불가 / 루브릭 포인트 개수가 범위 밖 / 루브릭 근거 줄이 레슨·개념 범위와 겹치지 않음 / 이미 통과한 다른 개념과 루브릭이 거의 같음 / task에서 범주 누락 / **정답 유출**(TODO 레슨·힌트에 3줄 이상 코드 블록).
+- **흡수**(고쳐서 통과): 모르는 블록 타입 → `explain` / 원문 밖 줄 번호 → 원문 끝으로 자름 / 뒤집힌 범위 정렬 / 숫자 하나면 `[n, n]` / 포인트 7개 이상이면 앞 6개 / 블록 타입 별칭(`code`→`code_ref`, `latex`→`math`, `warning`→`pitfall`, `quiz`→`check`) / 포인트 id 재부여.
+- 원문에 없는 한자·가나가 섞이면 그 문장만 한국어로 고치는 짧은 호출을 한 번 합니다. 그래도 남으면 반려(Qwen 계열이 가끔 중국어를 섞음).
+- 근거로 허용하는 추가 범위: 개념 바로 앞의 마크다운 안내 셀, (선행 개념이면) 그것을 쓰는 TODO 줄.
+- 반려되면 반려 사유를 프롬프트에 넣어 최대 2회(`OTP_MAX_REGEN`) 다시 만듭니다. 최종 실패한 개념은 화면에서 원문 위치만 보여 주고 건너뜁니다.
+- 검증 강도 `OTP_VALIDATION`: `lenient`(중복·언어 검사 없음) / `normal` / `strict`(범위 밖 줄 반려, code_ref 필수, 포인트 3~5개).
+
+#### 8. LLM 출력 JSON 복구 — [jsonfix.py](otp_ai/jsonfix.py) `extract_json` · 호출 래퍼 [generate.py](otp_ai/generate.py) `call_json`
+1. `<think>` 태그 제거 → 2. LaTeX 역슬래시 보정(`\frac`이 JSON에서 `\f`로 읽히는 문제) → 3. 코드 펜스 제거 → 4. 바깥 `{`부터 짝이 맞는 `}`까지 추출 → 5. 후행 쉼표 제거 → 6. 문자열 안 큰따옴표 이스케이프 → 7. 잘린 JSON 닫기.
+- 잘린 JSON 닫기로만 읽혔는데 모델이 정상 종료(`stop`)했다면 중간이 깨진 것으로 보고 정확한 사유("JSON 문법 오류")로 반려합니다. 생각만 하다 끝나 본문이 빈 출력도 반려합니다.
+
+#### 9. LLM 호출 관리 — [llm.py](otp_ai/llm.py) `PriorityLock`, `LLM.chat`, `_openai`, `_log`
+- OpenAI 호환 `/v1/chat/completions`를 씁니다(strata, llama.cpp 둘 다 됨). 연결 실패·5xx·429는 최대 3회 재시도.
+- LLM 호출은 한 번에 하나만 합니다. 사용자가 기다리는 호출(채점·추가 질문·질문·구현 점검, `PRIORITY_INTERACTIVE`)이 생성 호출보다 먼저 차례를 받습니다(진행 중인 생성 호출 하나가 끝난 뒤).
+- 모든 호출 기록을 `log_hook`에 넘깁니다. 키는 [데이터 규약 ⑦](#-llm-호출-기록)에 있습니다.
+
+#### 10. 설명 채점 (1차 → 추가 질문 → 2차) — [grading.py](otp_ai/grading.py) `grade`, `make_followup`, `merge_rounds`, `compute_score`, `is_code_only`
+> 프롬프트: `GRADE_SYSTEM`, `grade_user`, `PLAN_GRADE_NOTE`, `FOLLOWUP_SYSTEM` · 정규화: [validate.py](otp_ai/validate.py) `normalize_grade`
+- 루브릭 포인트마다 `met`(1) / `partial`(0.5) / `missing`(0)으로 판정합니다. 채점 temperature는 0.1.
+- 누락이나 부분인 포인트가 있으면 그중 하나로 추가 질문을 만듭니다(루브릭 문장을 그대로 노출하면 기본 질문으로 바꿈). 답을 받으면 2차 채점을 하고, 포인트별로 1차보다 낮아지지 않게 합칩니다.
+- task는 "구현 계획 설명"으로 채점합니다. 코드가 없어도 계획이 맞으면 `met`입니다. 말로 된 설명 없이 코드만 붙여 넣으면 최대 `partial`입니다(`is_code_only`).
+- 학생 입력은 `<student>` 태그로 격리합니다. 그 안의 "다 met으로 해줘" 같은 지시는 무시합니다. 레슨 대화(질문하기)는 채점기에 넣지 않습니다.
+- 출력 해석에 실패하면 1회 재시도, 그래도 실패하면 `GradeError`(백엔드는 `E_GRADE_FAILED`로 응답, 점수 기록 안 함).
+
+#### 11. 힌트·질문 — [grading.py](otp_ai/grading.py) `next_hint`, `ask`
+- 힌트는 LLM을 새로 부르지 않고 번들에 미리 만든 것을 하나씩 엽니다. TODO는 `[방향]` → `[도구]` → `[의사코드]` 순서. 힌트가 다 떨어졌거나 TODO가 아닌 개념이면 루브릭 포인트를 하나씩 공개합니다.
+- 질문하기는 레슨 내용을 근거로 답하는 튜터입니다. 이 대화는 채점에 들어가지 않습니다. solve 레슨 블록(`io`/`tools`/`approach`)도 평문으로 펼쳐 넣습니다(`lesson_plaintext`).
+- **정답 유출 방지**: TODO 개념이면 정답 줄을 인라인 코드로도 나열하지 말라는 규칙(`ASK_TODO_RULE`)을 붙입니다. 답에 코드 줄(코드 블록 줄 + 대입·호출·제어문 인라인 코드, `code_leak_lines`)이 3개 이상이면 한 번 다시 만들고(`ask_retry`), 그래도 많으면 코드 블록을 지웁니다. 정답 코드를 달라고 하면 거절하고 막힌 곳을 묻습니다.
+- 원문에 없는 한자·가나가 섞이면 짧은 교정 호출로 한국어로 고칩니다(`fix_language`).
+
+#### 12. 구현 점검 (solve) — [grading.py](otp_ai/grading.py) `check_implementation`, `syntax_check`
+> 프롬프트: `IMPL_CHECK_SYSTEM`, `impl_check_user`
+1. 로컬 문법 검사: 코드를 실행하지 않고 `ast.parse`만 합니다. 함수 본문만 붙여 넣어도 함수로 감싸 다시 검사합니다.
+2. LLM이 루브릭 포인트를 체크리스트로 삼아 항목마다 `ok` / `issue` / `unknown`을 매기고, 문제점과 다음 할 일을 씁니다. "코드의 동작만 본다, 주석 없음은 문제 아님".
+- 응답의 코드 블록은 지웁니다(정답 유출 방지). 문법 오류가 있으면 `looks_correct`라고 해도 `needs_work`로 낮춥니다. 점수는 매기지 않습니다.
+
+---
+
+## 데이터 규약
+
+AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·타입·검사 규칙)는 [`schemas/ai_backend.py`](../schemas/ai_backend.py)에 있고, `ai/tests/test_schema_contract.py`가 실제 출력을 그 모델로 검증합니다. 아래 예시 ①②는 검증셋 [03_text_stats.py](samples/valset/03_text_stats.py)를 solve 모드로 돌린 실제 출력입니다(긴 문장은 줄임). ③부터의 학생 답과 채점 내용은 모양을 보여 주려고 만든 예시입니다.
+
+### 공통 값
+
+| 대상 | 형식 / 값 |
+| --- | --- |
+| job id | 12자리 16진수 (`run_job`이 만들거나 `job_id=`로 넘김) |
+| 개념 id | `c1`, `c2`, … (순서 = 학습 순서) |
+| 루브릭 포인트 id | `p1`, `p2`, … (개념 안에서) |
+| 줄 범위 | `[start, end]`, 1부터, 양 끝 포함. 정규화된 원문(`Source.lines`) 기준 |
+| job 상태 | `queued → validating → parsing → chunking → extracting → generating → ready` / `failed` |
+| 번들 상태 | `pending → generating → ok` / `→ regenerating → ok` / `failed` |
+| 학습 목표 `goal` | `flow`(흐름만 이해, 50점) / `explain`(설명할 수 있게, 70점, 기본) / `exam`(시험 대비, 85점) |
+| 학습 범위 `scope` | `solve`(과제 해결에 필요한 것만) / `full`(파일 전체, 함수 기본값) |
+| 개념 종류 `kind` | `todo`(구현 필요) / `done`(구현됨) / `theory`(마크다운 셀 등 이론) |
+| 개념 역할 `role` | solve만: `task`(풀 TODO, kind는 항상 `todo`) / `prereq`(선행 개념). full이면 `null` |
+| 루브릭 범주 `category` | task만: `requirement`(요구사항) / `io`(입출력) / `steps`(핵심 단계) / `caution`(주의점) |
+| 채점 결과 | `met`(1) / `partial`(0.5) / `missing`(0). 값은 영어, 화면은 한국어 |
+| 구현 점검 | 판정 `looks_correct` / `needs_work` / `incomplete`, 항목별 `ok` / `issue` / `unknown` |
+
+### 실패 원인 코드
+
+| 코드 | 단계 | 의미 |
+| --- | --- | --- |
+| `E_EMPTY` | 검증 | 내용이 비었거나 공백뿐 |
+| `E_UNSUPPORTED_TYPE` | 검증 | 지원하지 않는 확장자/형식 |
+| `E_TOO_LARGE` | 검증 | 크기 초과 |
+| `E_BINARY` | 검증 | 텍스트가 아닌 파일 |
+| `E_DECODE` | 검증 | 인코딩 해석 불가 |
+| `E_IPYNB_INVALID` | 검증 | ipynb JSON 구조가 아님 |
+| `E_LLM_UNAVAILABLE` | 개념/번들 | LLM 서버 연결 실패(재시도 후) |
+| `E_NO_CONCEPTS` | 개념 | 학습할 개념을 하나도 찾지 못함 |
+| `E_NO_BUNDLES` | 번들 | 모든 개념의 번들이 최종 실패(하나라도 `ok`면 `ready`) |
+| `E_GRADE_FAILED` | 채점 | `GradeError`: 채점 출력을 2회 모두 해석하지 못함(점수 기록 안 함) |
+| `E_INTERNAL` | 전체 | 예상 못 한 오류 (`error_message`에 traceback) |
+
+### 점수와 통과 기준
+- 개념 점수 = 포인트 평균 × 100 − 힌트 1회당 10점(최저 0). `compute_score(points, hints_used)`
+- 최종 점수 = 추가 질문 후 2차 채점이 있으면 그것(`merge_rounds`로 합친 것), 없으면 1차.
+- 통과 = 학습 목표별 기준 이상 (`passed(score, goal)`). 채점 프롬프트의 엄격도도 목표에 따라 바뀝니다.
+- 약점 개념 = 통과 기준 미달 또는 `missing` 포인트가 있는 개념.
+
+### 입력 규약 (`ingest`)
+
+| 항목 | 규약 |
+| --- | --- |
+| 형식 | `.py`, `.ipynb`만. 다른 확장자·PDF는 `E_UNSUPPORTED_TYPE` |
+| 붙여넣기 (`pasted=True`) | 최대 300,000자. 파일명 없으면 `pasted.py`. 내용이 ipynb JSON이면 ipynb로 처리 |
+| 파일 크기 | `.py` 2 MB, `.ipynb` 20 MB(원본 기준, 셀 출력은 버리고 소스만 사용) |
+| 안내문 `instructions` | 선택, 최대 20,000자 (백엔드가 요청에서 검사) |
+| 설명 / 질문 / 구현 점검 코드 | 최대 2,000자 / 2,000자 / 20,000자 (백엔드가 요청에서 검사, `settings.max_*`) |
+
+`Source` (원문, 화면의 원문 뷰어도 이걸 씀):
+
+```json
+{"filename": "04_kmeans.ipynb", "kind": "ipynb",
+ "lines": ["# %% [cell 1: markdown]", "# 과제 4: K-평균 군집화", "..."],
+ "cells": [{"index": 1, "type": "markdown", "start": 1, "end": 9}, {"index": 2, "type": "code", "start": 10, "end": 16}],
+ "chunks": [{"kind": "function", "name": "init_centroids", "start": 18, "end": 27}]}
+```
+
+### ① 개념 목록
+`extract_concepts(...)` → `ExtractResult` (run_job에서는 `job.extract`, `job.concepts`)
+
+```json
+{
+  "scope": "solve",
+  "note": null,
+  "todo_sites": [{"start": 16, "end": 18, "kind": "stub", "where": "word_freq"}],
+  "concepts": [
+    {"id": "c1", "name": "tokenize", "summary": "소문자화 후 영문/숫자 단어를 추출하는 이미 구현된 함수",
+     "kind": "done", "role": "prereq", "ranges": [[11, 13]], "needs": [], "used_by": ["c2"], "origin": null, "order": 1},
+    {"id": "c2", "name": "word_freq", "summary": "단어 리스트를 받아 단어별 등장 횟수 딕셔너리를 반환하는 함수 구현",
+     "kind": "todo", "role": "task", "ranges": [[16, 18]], "needs": ["c1"], "used_by": [], "origin": null, "order": 2}
+  ]
+}
+```
+
+| 구성 요소 | 예시 | 의미 |
+| --- | --- | --- |
+| `scope` | `"solve"` | 실제로 적용된 범위. solve로 요청해도 TODO가 없으면 `"full"` |
+| `note` | `null` / `"TODO를 찾지 못해 파일 전체로…"` | 범위가 바뀐 이유(화면 안내용) |
+| `title` | `"텍스트 통계 함수 구현"` | 과제 제목(없으면 파일명) |
+| `todo_sites[]` | `{"start":16,"end":18,"kind":"stub","where":"word_freq"}` | 규칙으로 찾은 TODO 위치. `kind`는 `region` / `marker` / `stub` |
+| `concepts[].order` | `2` | 학습 순서, 1부터. 목록 순서와 같음 |
+| `concepts[].ranges` | `[[16, 18]]` | 원문 줄 범위 |
+| `concepts[].needs` / `used_by` | `["c1"]` / `["c2"]` | task가 필요로 하는 선행 개념 / 선행 개념을 쓰는 task |
+| `concepts[].origin` | `null` / `"rule"` / `"split"` | 규칙으로 추가됐거나 함수별로 나뉜 개념 |
+
+### ② 번들
+`generate_bundle(...)` → `(bundle | None, 반려 사유, 시도 횟수)` (run_job에서는 `job.bundles[cid]`의 `lesson`, `rubric`, `hints`)
+
+```json
+{
+  "lesson": {
+    "concept_id": "c2",
+    "title": "word_freq: 단어 빈도 딕셔너리 만들기",
+    "blocks": [
+      {"type": "requirement", "text": "`word_freq`는 이미 `tokenize`를 거친 단어 리스트를 받아, 각 단어가 몇 번 나왔는지를 나타내는 딕셔너리를 반환해야 합니다."},
+      {"type": "io",
+       "inputs":  [{"name": "words", "type": "list[str]", "shape": "(N,)", "desc": "tokenize로 얻은 단어 리스트. 중복이 있을 수 있음"}],
+       "outputs": [{"name": "반환값", "type": "dict[str, int]", "shape": "(V,)", "desc": "키: 단어, 값: 등장 횟수"}],
+       "note": "입력 리스트에 단어가 하나도 없으면 빈 딕셔너리를 반환해야 합니다."},
+      {"type": "tools", "items": [{"name": "collections.Counter", "why": "L0008에서 이미 import되어 있음"}]},
+      {"type": "code_ref", "file": null, "lines": [16, 18], "note": "pass를 지우고 구현할 위치입니다."},
+      {"type": "approach", "steps": ["Counter를 쓰는 방법: …", "수동으로 쓰는 방법: 빈 딕셔너리를 만들고 words를 순회하며 1씩 올립니다.", "…"]},
+      {"type": "pitfall", "text": "Counter는 없는 키를 조회하면 KeyError가 아니라 0을 반환합니다."},
+      {"type": "check", "text": "word_freq(['a','b','a','c','b','a'])의 결과가 {'a': 3, 'b': 2, 'c': 1}인지 확인하세요."}
+    ]
+  },
+  "rubric": {
+    "concept_id": "c2",
+    "task": "`word_freq`를 어떻게 구현할지 설명해 보세요 — 무엇을 계산하고, 입출력은 어떻고, 어떤 단계로 풀며, 무엇을 조심할지.",
+    "points": [
+      {"id": "p1", "category": "requirement", "lines": [16, 18], "text": "단어별 등장 횟수를 담은 딕셔너리를 반환해야 한다는 요구사항을 파악한다."},
+      {"id": "p2", "category": "io",          "lines": [16, 18], "text": "입력은 str 리스트, 출력은 dict[str, int]이며 빈 입력 시 빈 딕셔너리를 반환한다."},
+      {"id": "p3", "category": "steps",       "lines": [16, 18], "text": "Counter(words) 또는 dict.get 패턴으로 순회하며 센다."},
+      {"id": "p4", "category": "caution",     "lines": [16, 18], "text": "없는 키 접근 시 KeyError를 피하는 방법을 언급한다."}
+    ],
+    "misconceptions": ["반환값을 [(word, count), ...] 리스트로 만드는 경우"]
+  },
+  "hints": [
+    "방향: 이 함수가 '세는' 작업이라는 점을 먼저 생각하세요.",
+    "도구: L0008에서 이미 Counter를 import했습니다. 직접 구현한다면 dict.get(key, 0) + 1 패턴을 쓰세요.",
+    "의사코드: (1) 빈 딕셔너리 준비 (2) words 순회 (3) 있으면 +1, 없으면 1 (4) 반환"
+  ]
+}
+```
+
+| 구성 요소 | 의미 |
+| --- | --- |
+| `lesson.blocks[]` | 레슨 본문. 블록 타입은 아래 표 |
+| `rubric.task` | 설명하기 화면에 보여 줄 과제 문구 |
+| `rubric.points[]` | 채점 기준. **채점 전까지 화면에 숨김**(힌트로 공개되는 경우 제외) |
+| `rubric.misconceptions` | 흔한 오해. 학생이 이걸 말하면 채점 결과의 오해 목록에 들어감 |
+| `hints[]` | todo 개념의 단계별 힌트(task는 3개). 다른 개념은 `[]` |
+| 실패 시 | `(None, ["루브릭 포인트가 레슨 범위와 겹치지 않음", …], 3)` → 번들 `failed`, `fail_reason` |
+
+**레슨 블록 타입** (검증: [validate.py](otp_ai/validate.py) `normalize_lesson`)
+
+| `type` | 필드 | 의미 |
+| --- | --- | --- |
+| `explain` | `text`: 마크다운(수식 `$…$` 가능) | 설명 문단 |
+| `code_ref` | `lines: [16, 18]`, `note`, `file` | 원문 해당 줄을 강조해 보여 줌(코드는 원문에서 가져옴) |
+| `math` | `latex` | 수식 |
+| `pitfall` | `text` | 주의할 점 / 흔한 실수 |
+| `check` | `text` | 스스로 확인해 볼 질문 |
+| `requirement` | `text` | (task) 이 TODO가 무엇을 요구하는지 |
+| `io` | `inputs`/`outputs`: `[{name, type, shape, desc}]`, `note` | (task) 입출력 표 |
+| `tools` | `items: [{name, why}]` | (task) 쓸 수 있는 함수·선행 개념 |
+| `approach` | `steps: [str]` | (task) 풀이 방향 3~6단계(코드 없음) |
+| `link` | `text` | (prereq) 어느 TODO에서 어떻게 쓰이는지 |
+
+LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니다. 마크다운은 정화(DOMPurify 등) 후 표시합니다.
+
+### ③ 채점 결과
+`grade(...)` → `(points, 흡수 내역, 오해)`
+
+```json
+[
+  {"id": "p1", "result": "met",     "reason": "'단어마다 몇 번 나왔는지 세서 딕셔너리로 돌려준다'고 정확히 설명함"},
+  {"id": "p2", "result": "partial", "reason": "출력이 딕셔너리라고만 했고 빈 입력 처리는 언급하지 않음"},
+  {"id": "p3", "result": "met",     "reason": "Counter로 한 번에 센다고 설명함"},
+  {"id": "p4", "result": "missing", "reason": "주의할 점을 언급하지 않음"}
+]
+```
+
+| 구성 요소 | 의미 |
+| --- | --- |
+| `id` | 루브릭 포인트 id. 루브릭 포인트와 1:1(빠진 포인트는 `missing`으로 채움) |
+| `result` | `met` / `partial` / `missing` |
+| `reason` | 판정 근거 한 문장(학생 표현 인용) |
+| 흡수 내역 | 채점 출력 보정 내역(`id_by_position`, `code_only_cap` 등, 디버깅용) |
+| 오해 | 학생이 말한 흔한 오해 목록 |
+
+**피드백 문장** — `make_feedback(points, rubric, passed, notes)` → 펫 말투 한두 문장 (규칙 기반, LLM 호출 없음)
+
+| 경우 | 예시 |
+| --- | --- |
+| 전부 met | `"완벽해! 4개 포인트를 전부 설명했어."` |
+| 통과했지만 빠진 것 있음 | `"잘 설명했어! 다만 '주의점' 부분이 빠졌어."` |
+| 통과 못 함, 맞은 것 있음 | `"3개는 잘 짚었어. 그런데 '입출력' 부분이 조금 부족했어."` |
+| 맞은 것 없음 | `"아직 핵심이 잘 안 보여. 레슨을 다시 보고 설명해 줄래?"` |
+| 코드만 붙여 넣음 (`notes`에 `code_only_cap`) | `"코드는 봤어! 그런데 코드만 말고, 어떻게 동작하는지 말로도 설명해 줄래?"` |
+
+포인트 이름은 task면 범주(요구사항/입출력/핵심 단계/주의점), 아니면 포인트 문장 앞부분(30자 이내)입니다. 채점 후에는 포인트가 공개되므로 문장 일부가 보여도 됩니다.
+
+### ④ 추가 질문
+`pick_followup_point(points)` → 첫 `missing`, 없으면 첫 `partial`, 없으면 `None`
+`make_followup(...)` → `"빈 리스트가 들어오면 word_freq는 뭘 돌려줘야 할까?"` (펫 말투, 최대 300자)
+
+### ⑤ 구현 점검
+`check_implementation(...)` →
+
+```json
+{
+  "syntax_ok": true, "syntax": "문법 오류 없음 (함수 본문으로 해석)",
+  "items": [
+    {"id": "p1", "category": "requirement", "text": "단어별 등장 횟수를…", "status": "ok", "comment": "단어별 횟수를 세어 딕셔너리로 반환함"},
+    {"id": "p2", "category": "io", "text": "입력은 str 리스트…", "status": "issue", "comment": "Counter 대신 리스트를 반환하고 있어 출력 형식이 다름"}
+  ],
+  "issues": [{"line": 3, "text": "return 위치가 for문 안에 있어 첫 단어만 처리됨"}],
+  "verdict": "needs_work",
+  "next_step": "return을 반복문 밖으로 옮긴 뒤 다시 점검해 보세요.",
+  "llm_ok": true
+}
+```
+
+| 구성 요소 | 의미 |
+| --- | --- |
+| `syntax_ok`, `syntax` | 로컬 문법 검사(실행 안 함) |
+| `items[]` | 루브릭 포인트별 점검 `ok` / `issue` / `unknown` |
+| `issues[]` | 체크리스트 밖 문제(제출 코드 기준 줄, 모르면 `null`) |
+| `verdict` | `looks_correct` / `needs_work` / `incomplete` |
+| `next_step` | 다음에 할 일 한 문장(코드 없음) |
+| `llm_ok` | `false`면 LLM 점검 실패, 문법 검사만 유효 |
+
+### ⑥ 힌트·질문
+
+| 함수 | 반환 예시 | 의미 |
+| --- | --- | --- |
+| `next_hint(concept, {"hints", "rubric"}, used)` | `"[도구] L0008에서 이미 Counter를…"` / `None` | 다음 힌트(LLM 호출 없음). 사용 1회당 −10점 |
+| `ask(...)` | `"Counter는 dict를 상속해서…"` | 레슨 근거 튜터 답변(마크다운) |
+
+### ⑦ LLM 호출 기록
+`LLM(log_hook=f)`이면 호출마다 `f(rec)`를 부릅니다. 저장 위치(DB 테이블, 파일)는 부르는 쪽이 정합니다.
+
+| 키 | 의미 |
+| --- | --- |
+| `purpose` | `extract`, `extract_merge`, `bundle`, `bundle_regen`, `lang_fix`, `grade1`, `grade2`, `followup`, `ask`, `ask_retry`, `submit`, `impl_check` (`two_stage`면 뒤에 `:free` / `:to_json`) |
+| `job_id`, `concept_id`, `attempt` | 어느 job·개념의 몇 번째 시도인지 |
+| `model`, `request` | 모델 이름, 요청 본문 전체(메시지 원문 포함) |
+| `output`, `reasoning` | 출력 원문, 생각 과정 원문 |
+| `prompt_tokens`, `completion_tokens`, `finish_reason`, `latency_ms` | 토큰 수, 종료 사유(`stop`/`length`), 지연 |
+| `error`, `created_at` | 실패 시 오류, 유닉스 초 |
+
+---
+
+### 프론트 화면 ↔ AI 출력 대응
+
+프론트 홈 화면(`frontend_v1`)은 이전 스키마 초안(`schemas/models.py` ③④)의 이름으로 만들어져 있습니다. 백엔드가 아래처럼 바꿔 넘기거나, 프론트가 이 이름을 그대로 쓰면 됩니다.
+
+| 프론트 (`mock.js`) | AI 출력 | 비고 |
+| --- | --- | --- |
+| `generation.artifact_id` (과제 제목으로 표시) | `job.title` | 과제 제목(LLM이 만든 것, 없으면 파일명). id는 `job.job_id` |
+| `concepts[].concept_id` | `concepts[].id` | `c1`, `c2`, … |
+| `concepts[].order` | `concepts[].order` | 같음 |
+| `concepts[].title` | `concepts[].name` | |
+| `concepts[].summary` | `concepts[].summary` | 같음 |
+| `concepts[].explain_task.prompt` | `bundles[cid].rubric.task` | **번들이 `ok`일 때만 있음**. 생성 중·실패 개념은 없음 |
+| `grades[].score` (0~1, 화면에서 ×100) | `compute_score(...)` (0~100, 힌트 감점 포함) | 화면에서 ×100 하지 않음 |
+| `grades[].passed` | `passed(score, goal)` | 기준은 학습 목표별 50/70/85 |
+| `grades[].follow_up` | `make_followup(...)` | 전부 met이면 없음(`null`) |
+| `grades[].feedback` | `make_feedback(...)` | |
+| `grades[].attempt`, `generation.schema_version` | 없음 | `attempt`는 백엔드가 셈. `schema_version`은 쓰지 않음 |
+
+화면에 넣을 때 주의: 개념 이름, 요약, 설명 과제, 피드백, 추가 질문은 모두 **사용자가 올린 파일을 읽은 LLM이 만든 글**입니다(프롬프트 주입 가능). `innerHTML`이나 HTML 속성 문자열에 그대로 넣지 말고 `textContent`로 넣습니다.
+
+## 설정
+
+모두 환경 변수로 덮어씁니다([config.py](otp_ai/config.py)). **LLM 주소와 키는 저장소에 쓰지 않습니다.**
+
+| 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `OTP_LLM_PROVIDER` | `openai` | `openai`(OpenAI 호환 서버) 또는 `fake` |
+| `OTP_LLM_BASE_URL` | `http://127.0.0.1:8100/v1` | LLM 서버 주소 |
+| `OTP_LLM_API_KEY` | `none` | LLM 서버 키 |
+| `OTP_LLM_MODEL` | `strata` | 요청에 넣을 모델 이름 |
+| `OTP_LLM_TIMEOUT` / `OTP_LLM_RETRIES` | `900` / `3` | 호출 제한 시간(초) / 재시도 횟수 |
+| `OTP_CONTEXT_TOKENS` | `32768` | 원문을 한 번에 넣을 수 있는 예산(실험 변수: 32k↔128k) |
+| `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
+| `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
+| `OTP_REGEN_SCOPE` | `bundle` | 재생성 시 `bundle`(전체) / `component`(실패한 lesson 또는 rubric만) |
+| `OTP_VALIDATION` | `normal` | 검증 강도 `lenient` / `normal` / `strict` |
+| `OTP_MAX_REGEN` | `2` | 번들당 재생성 최대 횟수(첫 생성 제외) |
+| `OTP_MAX_CONCEPTS` | `30` | 개념 최대 개수 |
+| `OTP_REASONING_GEN` / `OTP_REASONING_GRADE` | `low` / `low` | 생성·채점 호출의 생각 수준(none/low/medium/high) |
+| `OTP_MAX_TOKENS_EXTRACT` / `_BUNDLE` / `_GRADE` / `_CHAT` | `12000` / `10000` / `6000` / `4000` | 호출별 최대 출력 토큰 |
+| `OTP_TEMP_GEN` / `OTP_TEMP_GRADE` | `0.6` / `0.1` | 생성·채점 temperature |
+
+---
+
+## 평가
+
+```bash
+python -m eval.run_eval --set all                                   # 검증셋 + 비정상 입력 + 채점 정답 세트
+python -m eval.run_eval --set valset --scope solve                  # 과제 해결 모드 (+ 구현 점검 정답 세트)
+python -m eval.run_eval --set valset --files 01_fc_layer.py --opt json_mode=two_stage --tag twostage --repeat 3
+python -m eval.one_job <파일> [goal] [scope]                         # 파일 하나 처리 후 요약 출력
+python -m eval.check_probe <파일> <코드파일>...                      # 첫 TODO에 구현 점검 여러 개
+python -m eval.notodo_probe --reps 2 --files <과제>...               # 규칙 TODO 탐지를 끄고 LLM 단독으로 TODO를 찾는지
+```
+
+- 평가는 네 가지를 봅니다: 검증셋 과제 8개(개념·TODO를 제대로 찾는지), 비정상 입력 18개(빈 파일, 바이너리, CP949, 문법 오류, 프롬프트 주입 등), 채점 정답 세트(좋은 설명과 나쁜 설명 구분), 구현 점검 정답 세트(맞는 코드와 버그 코드 구분).
+- 데이터: [eval/sets/](eval/sets/)(정답 라벨), [samples/valset/](samples/valset/), 비정상 입력은 `python samples/make_samples.py`로 `samples/edge/`에 만듭니다(저장소에는 안 올림).
+- 결과는 `eval/results/<시각>_<tag>/`에 `report.md`(저장소에 올림), `results.json`, `calls.jsonl`(LLM 호출 원문, 로컬에만)로 남습니다.
+- 가짜 LLM(`OTP_LLM_PROVIDER=fake`)으로도 끝까지 돌지만 수치는 의미가 없습니다. 비정상 입력 중 `long_file.py`는 진짜 LLM이 특정 개념을 뽑는지 보는 항목이라 가짜 LLM에서는 FAIL이 정상입니다.
+
+### 결과 요약 (Qwen3.8-Flash-Next UD-Q4_K_XL, strata, 생성/채점 reasoning=low, 각 1회 실행)
+
+**파일 전체 모드** ([baseline](eval/results/20261114_000951_baseline/report.md) → [v2](eval/results/20261114_005016_v2/report.md))
+
+| 지표 | baseline | v2 |
+| --- | --- | --- |
+| 개념 재현율 (겹침 / 1:1) | 0.975 / 0.957 | **1.0 / 1.0** |
+| 개념 정밀도 | 0.958 | **1.0** |
+| 번들 반려율 (시도 기준) | 0.207 | **0.059** |
+| 첫 시도 통과율 | 0.796 | **0.953** |
+| 최종 실패 번들 | 0 | 0 |
+| 파일당 평균 처리 / 첫 레슨까지 | 198s / 46s | 186s / 46s |
+| 비정상 입력 | 17/18 | **18/18** |
+| 채점 정답 세트 기대 구간 안 | 13/17 | **17/17** |
+
+baseline → v2 변경: JSON 복구(문자열 안 큰따옴표, 바깥 객체 우선, 정확한 반려 사유) / 노트북의 앞 마크다운 셀을 루브릭 근거로 허용 / 한자 섞인 문장만 짧은 호출로 수정 / 루브릭 포인트 하나에 아이디어 하나. 평가 라벨도 일부 고쳐서 **수치 개선의 일부는 라벨 덕**입니다.
+
+**과제 해결 모드** ([solve_v1](eval/results/20261114_132217_solve_v1/report.md) → [solve_v2](eval/results/20261114_142209_solve_v2/report.md) → [solve_v3](eval/results/20261114_150818_solve_v3_gold/report.md))
+
+| 지표 | solve_v1 | solve_v2 |
+| --- | --- | --- |
+| 범위 판정 (TODO 파일→solve, 완성 파일→full) | 8/8 | 4/4 |
+| TODO 재현율 (겹침 / 1:1) | 1.0 / 0.929 | **1.0 / 1.0** |
+| task 개념 정밀도 | 1.0 | 1.0 |
+| 규칙 탐지 TODO 위치 덮음 | 21/21 | 21/21 |
+| 정답 코드 유출로 반려 | 0 | 0 |
+| TODO 파일 평균 처리 / 첫 레슨까지 | 230s / 55s | 226s / 50s |
+| 풀이 계획 채점 정답 세트 | 11/12 | **12/12** |
+| 구현 점검 정답 세트 | 9/10 | **10/10** |
+
+- solve_v1 → v2: 코드만 붙인 설명이 100점 → 상한 추가(`is_code_only`) / forward·backward를 한 TODO로 합치면 함수별로 분리 / 선행 개념 루브릭이 그 개념을 쓰는 TODO 줄을 인용하는 것 허용.
+- solve_v3: 구현 점검 프롬프트를 "코드의 동작만 본다"로 수정 → 구현 점검 10/10, 풀이 계획 11/12. 같은 '좋은 계획' 설명 5종 × 4회 중 19회가 70점 이상, 나쁜 설명(모호·틀림·주입·무관) 16회는 모두 20점 이하.
+- 관찰(라벨 없음): 1,475줄 수업 과제 노트북(START/END 구역 22곳) → task 18 · prereq 5, TODO 위치 22/22 덮음, 반려 3/26, 전체 955s, 첫 레슨 182s.
+
+**실제 수업 과제 반복 검증** (2026-11-19, 같은 모델·설정, 수업 과제 노트북 5개(809~1,917줄) × solve/full × 3회 = job 30개 + 질문하기 178회)
+
+수업 과제 원본은 저장소에 없습니다(저작권 확인 전). 목업의 HTTP API로 돌렸고(`eval/run_cas.py`, 목업 전용), 결과 요약만 옮깁니다.
+
+| 지표 | 결과 |
+| --- | --- |
+| job 완료 | 30/30 `ready`, 앱 오류 0 |
+| 번들 ok / 첫 시도 통과 | 523/524 / 455/524 (86.8%) |
+| solve TODO 위치 덮음 | 256/258 (놓친 2곳은 개념 상한 30개에 잘린 것 → 후처리 6번으로 수정) |
+| 파일당 처리 / 첫 레슨 | 468~1,248s / 80~226s (질문 호출이 끼어 있어 길게 잡힘) |
+| 질문하기: TODO 개념 답의 정답 줄 유출 | **23 → 0** (정답 코드 요구 29회 중 15 → 0) |
+| 질문하기: 한자 섞임 | 4 → 0 |
+| 질문하기: 빈 답·요청 실패 | 0 |
+
+- 반려 사유(시도 75회): 루브릭 근거 줄이 레슨·개념 범위 밖 63, JSON 오류 27, 포인트 개수 7, 필수 블록 없음 3, 한자 섞임 2. 최종 실패 1개는 옆 함수 본문을 정당하게 인용했는데 범위 밖으로 반려된 경우.
+- 이번 검증 중 고친 것: TODO 표시 형식 누락(두 과제가 TODO 0개로 잡혀 full로 바뀌던 것 → 26곳·13곳), **solve 레슨에서 질문하기가 항상 실패하던 오류**(`lesson_plaintext` KeyError), 질문하기 정답 유출·한자 섞임, solve 후처리(위 5·6번).
+- solve 후처리 수정은 기록된 추출 출력을 다시 재생해(LLM 없음) 확인했습니다. solve job 15개 모두 TODO 덮음 100%. **실제 LLM으로 번들까지 다시 생성해 보지는 않았습니다.**
+
+**규칙 TODO 탐지를 끈 solve 추출** (`eval/notodo_probe.py`, 같은 과제 5개 × 2회, 번들 생성 없음)
+
+- 10회 모두 solve 유지, 실제 TODO 누락 0(못 덮은 1곳은 추상 메서드라 규칙 쪽 오탐).
+- 약점은 task 크기: 규칙 위치가 없으면 함수별 분할이 동작하지 않아 노트북의 절 단위로 뭉침(task 하나에 TODO 4~7곳, 최대 136줄). 실행마다 나뉘는 단위가 다름.
+- 결론: 규칙 TODO 탐지를 기본으로 두고 LLM이 보조로 찾는 지금 구조를 유지합니다.
+
+### 한계와 다음 할 일
+- 각 설정 1회 실행. 3~5회 반복과 변수별 비교(`json_mode=two_stage`, `context_tokens`, `bundle_source=full`, `regen_scope=component`, `validation=strict`)가 남았습니다.
+- 검증셋·라벨·정답 세트를 모두 같은 쪽에서 만들고 그 결과를 보며 프롬프트를 고쳤습니다 → 과적합 위험. 실제 개발셋(PyTorch+numpy, task 21개)으로 다시 확인해야 합니다. 테스트셋(xv6)은 튜닝에 쓰지 않습니다.
+- 채점 'partial' 예시가 기대 구간 하한에 붙어 있어 부분 설명에 아직 박한 편입니다.
+- 이미 구현된 보조 함수도 개념으로 뽑는 경향(개념 수 / 정답 수 1.35)이 있습니다.
+- 사용자가 기다리는 채점 호출은 진행 중인 생성 호출(최대 ~55s)이 끝나야 시작됩니다(직렬). 병렬화는 이후 항목입니다.
+- 큰 노트북은 전체 처리가 길어서(955s) 점진 전달(번들이 `ok`되는 즉시 공개)에 의존합니다.
+- 파일 전체 모드는 정답 유출 검사·코드만 설명 상한을 넣은 뒤 실제 모델로 다시 돌리지 않았습니다(단위 테스트로만 확인).
+- 힌트 '의사코드' 단계가 거의 코드에 가까운 경우가 있습니다(코드 블록이 아니라 반려 대상은 아님).
+- 질문하기의 정답 유출 판정은 규칙 기반이라, 백틱 없이 쓴 코드나 산문으로 정답 순서를 전부 말하는 경우는 잡지 못합니다. 내용 정확성은 표본만 사람이 확인했습니다.
+- 규칙이 TODO를 못 찾는 과제(다른 언어·처음 보는 표시)는 task가 크게 뭉칠 수 있습니다.
+
+---
+
+## 목업에서 바뀐 점
+
+동작은 같고, 공용 저장소에 맞게 아래만 바꿨습니다.
+
+| 목업 | 여기 |
+| --- | --- |
+| `backend/app/ai/*`, `backend/app/ingest/*`, `backend/app/llm.py` | `otp_ai/` 한 패키지 (`grade.py`는 같은 이름 함수와 겹쳐서 `grading.py`로 바꿈) |
+| `llm.py`가 `llm_calls` DB 테이블에 직접 기록 | `LLM(log_hook=...)` 콜백. 저장은 백엔드 몫 |
+| `config.py`에 백엔드 설정·strata 설정 파일 경로·키 읽기 포함 | AI 설정만. 키는 `OTP_LLM_API_KEY` 환경 변수로만 |
+| `pipeline.py`(job 워커, DB 저장) | `runner.py` `run_job` (DB 없음, 콜백). 워커·재시작 복구 저장은 백엔드 몫 |
+| 평가가 `pipeline.Runtime` + SQLite 사용 | 평가가 `run_job` + 메모리 + `calls.jsonl` 사용 |
+| API·DB 테스트(`TestClient`) | 같은 흐름을 `run_job`·채점 함수로 직접 확인하는 테스트 |
+| (없음) | 프론트 경계용으로 추가: 개념 `order` 필드, `make_feedback` (펫 말투 피드백, 규칙 기반) |
+| (없음) | 규약: `schemas/ai_backend.py` + `tests/test_schema_contract.py` |
+| `eval/run_cas.py`(HTTP API), `eval/replay_extract.py`(목업 SQLite 기록 재생) | 옮기지 않음 (목업 앱·DB 전용). `eval/notodo_probe.py`는 옮김 |
+
+목업에서 가져온 시점: 2026-11-19 12:29 (목업 작업 트리 기준, 목업 마지막 커밋 `0a694c7` 이후의 미커밋 변경 포함).

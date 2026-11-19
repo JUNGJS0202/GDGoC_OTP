@@ -1,0 +1,167 @@
+"""업로드 한 건을 처음부터 끝까지 처리하는 실행기 (DB 없음).
+
+[1]~[3] ingest → [4] 개념 추출(+solve 후처리) → [5]~[7] 개념 순서대로 번들 생성·검증·재생성.
+
+- 평가(eval/)와 CLI가 이 함수로 파이프라인을 돌린다.
+- 백엔드 job 워커의 참고 구현이기도 하다. 콜백(on_stage, on_concepts, on_bundle, on_attempt)에서
+  DB에 저장하면 목업의 job 워커와 같은 동작이 된다. 상태 값은 ai/README.md "상태 값" 참고.
+- 재시작 복구(이미 ok인 번들 건너뛰기)는 저장소를 가진 쪽(백엔드)이 맡는다.
+  이어서 처리하려면 concepts와 done(이미 끝난 번들)을 넘긴다.
+"""
+from __future__ import annotations
+
+import time
+import traceback
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable
+
+from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, generate_bundle
+from .ingest.source import IngestError, Source, ingest
+from .llm import LLM, LLMError
+from .validate import Verdict
+
+
+@dataclass
+class BundleState:
+    concept_id: str
+    status: str = "pending"            # pending | generating | regenerating | ok | failed
+    lesson: dict | None = None
+    rubric: dict | None = None
+    hints: list[str] = field(default_factory=list)
+    attempts: int = 0
+    fail_reason: list[str] | None = None
+    ready_at: float | None = None       # ok가 된 시각 (유닉스 초)
+
+
+@dataclass
+class JobResult:
+    job_id: str
+    status: str = "queued"              # queued → validating → parsing → chunking → extracting → generating → ready | failed
+    error_code: str | None = None
+    error_message: str | None = None
+    title: str | None = None
+    source: Source | None = None
+    extract: ExtractResult | None = None
+    concepts: list[dict] = field(default_factory=list)
+    bundles: dict[str, BundleState] = field(default_factory=dict)
+    attempt_log: list[dict] = field(default_factory=list)   # 번들 시도별 {concept_id, attempt, verdict, reasons, absorbed, raw}
+    notes: list[str] = field(default_factory=list)          # 개념 추출 중 안내 (분할 추출, 재시도 등)
+    started_at: float = field(default_factory=time.time)
+    finished_at: float | None = None
+
+
+Cb = Callable[..., Awaitable[None]] | None
+
+
+async def _call(cb: Cb, *args: Any) -> None:
+    if cb:
+        await cb(*args)
+
+
+async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = False,
+                  instructions: str | None = None, goal: str = "explain", scope: str = "full",
+                  job_id: str | None = None,
+                  source: Source | None = None, concepts: list[dict] | None = None,
+                  done: dict[str, BundleState] | None = None,
+                  on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None
+                  ) -> JobResult:
+    """콜백 (모두 async, 선택):
+    - on_stage(job: JobResult)                          job.status가 바뀔 때마다
+    - on_concepts(job: JobResult)                       개념 목록이 확정됐을 때 (job.extract, job.concepts)
+    - on_bundle(job: JobResult, b: BundleState)         번들 상태가 바뀔 때마다 (ok면 바로 화면에 공개 가능)
+    - on_attempt(job: JobResult, rec: dict)             번들 생성 시도 하나가 끝날 때마다
+    """
+    job = JobResult(job_id=job_id or uuid.uuid4().hex[:12])
+
+    async def stage(s: str) -> None:
+        job.status = s
+        await _call(on_stage, job)
+
+    async def fail(code: str, msg: str) -> JobResult:
+        job.error_code, job.error_message = code, msg
+        job.finished_at = time.time()
+        await stage("failed")
+        return job
+
+    try:
+        # [1]~[3] 검증 · 파싱 · 청크
+        if source is None:
+            await stage("validating")
+            try:
+                source = ingest(raw, filename, pasted)
+            except IngestError as e:
+                return await fail(e.code, e.message)
+            await stage("parsing")
+            await stage("chunking")
+        job.source = source
+        job.title = source.filename
+
+        # [4] 개념 추출 (넘겨받은 목록이 있으면 그대로 → 재시작/재시도 시 목록 고정)
+        if concepts:
+            job.concepts = concepts
+        else:
+            await stage("extracting")
+
+            async def on_note(t: str) -> None:
+                job.notes.append(t)
+            try:
+                ex = await extract_concepts(llm, source, instructions, job.job_id, on_note=on_note, scope=scope)
+            except ExtractError as e:
+                return await fail(e.code, str(e))
+            except LLMError as e:
+                return await fail("E_LLM_UNAVAILABLE", str(e)[:500])
+            job.extract, job.concepts = ex, ex.concepts
+            if ex.title:
+                job.title = ex.title
+            await _call(on_concepts, job)
+
+        job.bundles = {c["id"]: BundleState(c["id"]) for c in job.concepts}
+        for cid, b in (done or {}).items():
+            if cid in job.bundles:
+                job.bundles[cid] = b
+
+        # [5]~[7] 번들: 개념 순서대로, 각 개념의 재생성을 끝낸 뒤 다음 개념
+        await stage("generating")
+        for c in job.concepts:
+            b = job.bundles[c["id"]]
+            if b.status in ("ok", "failed"):
+                continue
+            ok_bundles = [{"rubric": x.rubric} for x in job.bundles.values() if x.status == "ok"]
+            b.status, b.attempts = "generating", 0
+            await _call(on_bundle, job, b)
+
+            async def _on_attempt(rec: AttemptRecord, v: Verdict | None, b: BundleState = b) -> None:
+                row = {"concept_id": b.concept_id, "attempt": rec.attempt, "verdict": rec.verdict,
+                       "reasons": rec.reasons, "absorbed": rec.absorbed, "raw": rec.raw}
+                job.attempt_log.append(row)
+                b.attempts = rec.attempt
+                await _call(on_attempt, job, row)
+
+            async def _on_regen(attempt: int, b: BundleState = b) -> None:
+                b.status = "regenerating"
+                await _call(on_bundle, job, b)
+
+            try:
+                bundle, reasons, attempts = await generate_bundle(
+                    llm, source, c, job.concepts, goal, instructions, ok_bundles, job.job_id,
+                    on_attempt=_on_attempt, on_regen=_on_regen)
+            except LLMError as e:
+                b.status = "pending"
+                await _call(on_bundle, job, b)
+                return await fail("E_LLM_UNAVAILABLE", str(e)[:500])
+            b.attempts = attempts
+            if bundle:
+                b.status, b.lesson, b.rubric, b.hints = "ok", bundle["lesson"], bundle["rubric"], bundle["hints"]
+                b.fail_reason, b.ready_at = None, time.time()
+            else:
+                b.status, b.fail_reason = "failed", reasons
+            await _call(on_bundle, job, b)
+
+        if not any(b.status == "ok" for b in job.bundles.values()):
+            return await fail("E_NO_BUNDLES", "모든 개념의 레슨 생성에 실패했습니다.")
+        job.finished_at = time.time()
+        await stage("ready")
+        return job
+    except Exception as e:  # 예상 못 한 오류도 job을 멈춘 채로 두지 않는다
+        return await fail("E_INTERNAL", f"{type(e).__name__}: {e}\n{traceback.format_exc()[-1500:]}")

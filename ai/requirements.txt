@@ -1,0 +1,3 @@
+httpx>=0.27
+pytest>=8
+pydantic>=2.7,<3   # 테스트(schemas/ai_backend.py 규약 검증)에만 필요

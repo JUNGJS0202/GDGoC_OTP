@@ -1,0 +1,582 @@
+"""[4] 개념 추출 · [5][6] 번들 생성 · [7] 검증 · 부분 재생성."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable
+
+from .config import settings
+from .ingest.source import Source
+from .ingest.todos import TodoSite, _def_spans, covered, find_todos
+from .llm import LLM, PRIORITY_GENERATE, LLMError
+from . import prompts as P
+from .jsonfix import JSONExtractError, extract_json
+from .validate import (LANG_REASON_PREFIX, Verdict, _is_cjk_ideograph, _merge_ranges, normalize_concepts, similarity,
+                       text_slots, validate_bundle)
+
+SYSTEM_OVERHEAD = 2500
+JSON_SYNTAX_REASON = ("JSON 문법 오류: 괄호 짝이 맞지 않거나 문자열 안에 이스케이프하지 않은 큰따옴표가 있습니다. "
+                      "문자열 안에서는 큰따옴표 대신 작은따옴표(')를 쓰고, 모든 괄호를 닫으세요")   # 시스템 프롬프트 + 지시문 여유
+
+
+def estimate_tokens(text: str) -> int:
+    ascii_n = sum(1 for ch in text if ord(ch) < 128)
+    return int(ascii_n / 3.2 + (len(text) - ascii_n) * 1.0) + 1
+
+
+# ------------------------------------------------------------------ JSON 호출 (직접 / 2단계)
+
+@dataclass
+class JSONCall:
+    obj: dict | None
+    raw: str
+    error: str | None = None
+    fixes: list[str] = field(default_factory=list)
+    finish_reason: str = ""
+
+
+async def call_json(llm: LLM, system: str, user: str, *, purpose: str, schema_hint: str, max_tokens: int,
+                    temperature: float, reasoning: str, priority: int = PRIORITY_GENERATE,
+                    job_id: str | None = None, concept_id: str | None = None, attempt: int | None = None,
+                    fake_meta: dict | None = None) -> JSONCall:
+    common = dict(max_tokens=max_tokens, temperature=temperature, reasoning=reasoning, priority=priority,
+                  job_id=job_id, concept_id=concept_id, attempt=attempt, fake_meta=fake_meta)
+    if settings.json_mode == "two_stage" and settings.llm_provider != "fake":
+        free = await llm.chat([{"role": "system", "content": system + P.FREE_TEXT_NOTE},
+                               {"role": "user", "content": user}], purpose=purpose + ":free", **common)
+        if not free.content.strip():
+            return JSONCall(None, "", f"빈 출력 (finish={free.finish_reason})", finish_reason=free.finish_reason)
+        res = await llm.chat([{"role": "system", "content": P.TO_JSON_SYSTEM},
+                              {"role": "user", "content": P.to_json_user(schema_hint, free.content)}],
+                             purpose=purpose + ":to_json", **{**common, "reasoning": "none", "temperature": 0.0})
+    else:
+        res = await llm.chat([{"role": "system", "content": system}, {"role": "user", "content": user}],
+                             purpose=purpose, **common)
+    if not res.content.strip():
+        return JSONCall(None, "", f"빈 출력 (생각만 하다 끝남, finish={res.finish_reason})",
+                        finish_reason=res.finish_reason)
+    try:
+        obj, fixes = extract_json(res.content)
+        return JSONCall(obj, res.content, None, fixes, res.finish_reason)
+    except JSONExtractError as e:
+        trunc = " — 출력이 길이 한도에서 잘렸습니다. 더 짧게 쓰세요" if res.finish_reason == "length" else ""
+        return JSONCall(None, res.content, f"JSON 파싱 불가: {e}{trunc}", finish_reason=res.finish_reason)
+
+
+# ------------------------------------------------------------------ [4] 개념 추출
+
+class ExtractError(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+CONCEPT_SCHEMA = ('{"title": str, "concepts": [{"name": str, "summary": str, "kind": "todo|done|theory", '
+                  '"role": "task|prereq (과제 해결 모드)", "ranges": [[int, int]], "needs": [str]}]}')
+
+
+def _source_budget(instructions: str | None) -> int:
+    return settings.context_tokens - settings.max_tokens_extract - SYSTEM_OVERHEAD - estimate_tokens(instructions or "")
+
+
+def plan_parts(src: Source, budget: int) -> list[tuple[int, int]]:
+    """청크를 예산 단위로 묶어 [(start, end)] 부분 목록을 만든다."""
+    if estimate_tokens(src.numbered()) <= budget:
+        return [(1, src.n_lines)]
+    parts: list[tuple[int, int]] = []
+    cur_s, cur_e, cur_tok = None, None, 0
+    pieces: list[tuple[int, int]] = []
+    for c in src.chunks:  # 아주 큰 청크(긴 줄)는 줄 단위로 다시 쪼갬
+        tok = estimate_tokens(src.numbered(c.start, c.end))
+        if tok <= budget:
+            pieces.append((c.start, c.end))
+            continue
+        s = c.start
+        while s <= c.end:
+            e, acc = s, 0
+            while e <= c.end:
+                t = estimate_tokens(src.numbered(e, e))
+                if acc + t > budget and e > s:
+                    break
+                acc += t
+                e += 1
+            pieces.append((s, e - 1))
+            s = e
+    for s, e in pieces:
+        tok = estimate_tokens(src.numbered(s, e))
+        if cur_s is not None and cur_tok + tok > budget:
+            parts.append((cur_s, cur_e))
+            cur_s, cur_tok = None, 0
+        if cur_s is None:
+            cur_s = s
+        cur_e, cur_tok = e, cur_tok + tok
+    if cur_s is not None:
+        parts.append((cur_s, cur_e))
+    return parts
+
+
+def outline(src: Source) -> str:
+    return "\n".join(f"- L{c.start}-L{c.end} {c.kind} {c.name}" for c in src.chunks[:400])
+
+
+@dataclass
+class ExtractResult:
+    concepts: list[dict]
+    title: str | None
+    scope: str                      # 실제로 적용된 범위 (solve | full)
+    note: str | None = None         # 사용자에게 보여줄 안내 (예: TODO가 없어 전체로 전환)
+    todo_sites: list[dict] = field(default_factory=list)
+    rule_added: int = 0             # LLM이 놓쳐 규칙으로 추가한 TODO 개념 수
+
+
+async def extract_concepts(llm: LLM, src: Source, instructions: str | None, job_id: str,
+                           on_note: Callable[[str], Awaitable[None]] | None = None,
+                           scope: str = "full") -> ExtractResult:
+    sites = [t.as_dict() for t in find_todos(src)]
+    if scope == "solve":
+        res = await _extract(llm, src, instructions, job_id, on_note, "solve", sites)
+        if res.concepts:
+            return _number(res)
+        res = await _extract(llm, src, instructions, job_id, on_note, "full", sites)
+        res.note = "이 파일에서 풀어야 할 TODO를 찾지 못해 파일 전체를 학습 범위로 바꿨어요."
+        return _number(res)
+    return _number(await _extract(llm, src, instructions, job_id, on_note, "full", sites))
+
+
+def _number(res: ExtractResult) -> ExtractResult:
+    """학습 순서를 order(1부터)로도 적는다. 목록 순서와 같다 (프론트가 정렬·진행 표시에 씀)."""
+    for i, c in enumerate(res.concepts, 1):
+        c["order"] = i
+    return res
+
+
+async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
+                   on_note: Callable[[str], Awaitable[None]] | None, scope: str, sites: list[dict]) -> ExtractResult:
+    solve = scope == "solve"
+    budget = max(2000, _source_budget(instructions) - (estimate_tokens(P.todo_sites_text(sites)) if solve else 0))
+    parts = plan_parts(src, budget)
+    maxc = settings.max_concepts
+    fake_meta = {"chunks": [c.__dict__ for c in src.chunks], "n_lines": src.n_lines, "filename": src.filename,
+                 "lines": src.lines, "scope": scope, "sites": sites}
+    system = P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM
+    no_todo_votes = 0
+
+    async def one(part_idx: int, s: int, e: int, retry_note: str | None) -> tuple[list[dict], str | None, str | None]:
+        nonlocal no_todo_votes
+        part = (part_idx + 1, len(parts), s, e) if len(parts) > 1 else None
+        if solve:
+            psites = [x for x in sites if x["start"] <= e and x["end"] >= s]
+            user = P.solve_extract_user(src.numbered(s, e), instructions, psites, maxc, part, retry_note)
+        else:
+            user = P.extract_user(src.numbered(s, e), instructions, maxc, part, retry_note)
+        last_err = None
+        for attempt in range(1, 4):
+            res = await call_json(llm, system, user, purpose="extract", schema_hint=CONCEPT_SCHEMA,
+                                  max_tokens=settings.max_tokens_extract, temperature=0.3,
+                                  reasoning=settings.reasoning_gen, job_id=job_id, attempt=attempt,
+                                  fake_meta={**fake_meta, "part": [s, e]})
+            if res.obj is None:
+                last_err = res.error
+                if on_note:
+                    await on_note(f"extract part {part_idx + 1} attempt {attempt}: {res.error}")
+                continue
+            if solve and res.obj.get("no_todo") is True:
+                no_todo_votes += 1
+            cs, title, notes = normalize_concepts(res.obj, src.n_lines, maxc)
+            # 부분 추출이면 그 부분 밖 범위는 버림
+            for c in cs:
+                c["ranges"] = [r for r in c["ranges"] if r[1] >= s and r[0] <= e] or c["ranges"]
+            if on_note and notes:
+                await on_note(f"extract absorbed: {notes[:10]}")
+            return cs, title, None
+        return [], None, last_err
+
+    all_cs: list[dict] = []
+    title = None
+    errors = []
+    for i, (s, e) in enumerate(parts):
+        cs, t, err = await one(i, s, e, None)
+        if err:
+            errors.append(err)
+        all_cs.extend(cs)
+        title = title or t
+
+    if not all_cs and not errors and not (solve and not sites):
+        # 0개 → 지시 완화 후 1회 재시도. (과제 해결 모드인데 TODO가 규칙으로도 안 보이면 재시도 없이 전체 모드로 넘어감)
+        note = ("앞선 시도에서 개념을 하나도 찾지 못했습니다. 코드가 짧거나 단순해도, 학생이 이해해야 할 "
+                "가장 중요한 동작 1~3개를 개념으로 뽑으세요.") if not solve else \
+               "앞선 시도에서 task 개념을 하나도 찾지 못했습니다. 규칙으로 찾은 TODO 위치마다 task 개념을 만드세요."
+        s, e = parts[0]
+        cs, t, err = await one(0, s, e if len(parts) == 1 else parts[-1][1], note)
+        all_cs, title = cs, title or t
+        if err:
+            errors.append(err)
+
+    if len(parts) > 1 and all_cs:
+        candidates = [{"name": c["name"], "summary": c["summary"], "kind": c["kind"],
+                       "ranges": [list(r) for r in c["ranges"]],
+                       **({"role": c.get("role"), "needs": c.get("needs", [])} if solve else {})} for c in all_cs]
+        res = await call_json(llm, P.SOLVE_MERGE_SYSTEM if solve else P.MERGE_SYSTEM,
+                              P.merge_user(candidates, outline(src), instructions, maxc),
+                              purpose="extract_merge", schema_hint=CONCEPT_SCHEMA,
+                              max_tokens=settings.max_tokens_extract, temperature=0.2,
+                              reasoning=settings.reasoning_gen, job_id=job_id,
+                              fake_meta={**fake_meta, "candidates": candidates})
+        if res.obj is not None:
+            merged, t2, _ = normalize_concepts(res.obj, src.n_lines, maxc)
+            if merged:
+                all_cs, title = merged, t2 or title
+        else:
+            # 병합 실패 → 규칙 기반 중복 제거만 적용한 후보를 그대로 사용
+            all_cs, _, _ = normalize_concepts({"concepts": candidates}, src.n_lines, maxc)
+            if on_note:
+                await on_note(f"merge failed, rule-based fallback: {res.error}")
+
+    rule_added = 0
+    if solve:
+        all_cs, rule_added = finalize_solve(all_cs, sites, src, maxc)
+        if on_note and rule_added:
+            await on_note(f"solve: LLM이 놓친 TODO {rule_added}곳을 규칙으로 추가")
+        if not any(c["role"] == "task" for c in all_cs):
+            return ExtractResult([], title, "solve", todo_sites=sites)
+    else:
+        for c in all_cs:
+            c["role"], c["needs"] = None, []
+
+    if not all_cs:  # LLM 연결 실패는 LLMError로 위에서 이미 올라감
+        raise ExtractError("E_NO_CONCEPTS", "학습할 개념을 찾지 못했습니다." + (f" ({errors[-1]})" if errors else ""))
+    if not solve:
+        for i, c in enumerate(all_cs, 1):
+            c["id"] = f"c{i}"
+    for c in all_cs:
+        c["ranges"] = [list(r) for r in c["ranges"]]
+    return ExtractResult(all_cs, title, scope, todo_sites=sites, rule_added=rule_added)
+
+
+def _match_name(name: str, cands: list[dict]) -> dict | None:
+    n = name.strip().lower()
+    for c in cands:
+        if c["name"].strip().lower() == n:
+            return c
+    for c in cands:
+        cn = c["name"].strip().lower()
+        if n and (n in cn or cn in n):
+            return c
+    best = max(cands, key=lambda c: similarity(c["name"], name), default=None)
+    return best if best is not None and similarity(best["name"], name) > 0.5 else None
+
+
+_MARK_WORDS = re.compile(r"your\s+implementation\s+here|your\s+code\s+here|complete\s+the\s+code|implement\s+here|todo:?|fixme:?", re.I)
+
+
+def _block_key(src: Source, ln: int) -> str:
+    """함수 밖(module code) TODO를 묶는 단위: ipynb면 셀, 아니면 감싸는 청크."""
+    for c in src.cells or []:
+        if c["start"] <= ln <= c["end"]:
+            return f"cell{c['index']}"
+    ch = next((c for c in src.chunks if c.start <= ln <= c.end), None)
+    return f"chunk{ch.start}" if ch else f"L{ln}"
+
+
+def _site_span(spans: list[tuple[int, int, str]], site: dict) -> tuple[int, int, str] | None:
+    """TODO 위치를 감싸는 함수. 데코레이터 줄부터 잡힌 위치도 있으므로 이름이 같고 범위가 겹치면 같은 함수."""
+    return next((sp for sp in spans if sp[2] == site["where"] and sp[0] <= site["end"] and sp[1] >= site["start"]), None)
+
+
+def _site_key(src: Source, site: dict, span: tuple[int, int, str] | None) -> str:
+    if site["where"] != "module code":
+        return f"{site['where']}@{span[0] if span else site['start']}"
+    return f"module@{_block_key(src, site['start'])}"
+
+
+def _marker_title(src: Source, ln: int) -> str | None:
+    """`#### Your implementation here. Call train() and get loss ####` → `Call train() and get loss`."""
+    t = src.lines[ln - 1] if 1 <= ln <= src.n_lines else ""
+    if "#" not in t:
+        return None
+    t = _MARK_WORDS.sub(" ", t[t.index("#"):].strip("# \t"))
+    t = re.sub(r"\s+", " ", t.strip("#.:- \t"))
+    return t[:48] if len(t) >= 8 else None
+
+
+def _task_name(src: Source, where: str, start: int, base: str | None = None) -> str:
+    if where != "module code":
+        return f"{where} 구현"
+    title = _marker_title(src, start)
+    if base:
+        return f"{base} — {title}" if title else f"{base} (L{start})"
+    return title or f"TODO (L{start})"
+
+
+def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) -> tuple[list[dict], int]:
+    """과제 해결 모드 후처리: 역할 정리 → TODO 누락 보충 → 선행 개념 연결·제한 → 순서·id."""
+    for c in cs:
+        if c.get("role") not in ("task", "prereq"):
+            c["role"] = "task" if c["kind"] == "todo" else "prereq"
+        if c["role"] == "task":
+            c["kind"] = "todo"
+        elif c["kind"] == "todo":
+            c["kind"] = "done"
+    tasks = [c for c in cs if c["role"] == "task"]
+    prereqs = [c for c in cs if c["role"] == "prereq"]
+
+    # 1) 규칙으로 찾은 TODO 위치가 task에 덮이지 않으면: prereq가 덮고 있으면 task로 승격, 아니면 규칙 개념 추가
+    added = 0
+    spans = _def_spans(src) if sites else []
+    pending: dict[str, dict] = {}
+    for site in sites:
+        st = TodoSite(site["start"], site["end"], site["kind"], site["where"])
+        if any(covered(st, c["ranges"]) for c in tasks):
+            continue
+        promo = next((c for c in prereqs if covered(st, c["ranges"])), None)
+        if promo:
+            promo["role"], promo["kind"] = "task", "todo"
+            prereqs.remove(promo)
+            tasks.append(promo)
+            continue
+        span = _site_span(spans, site)
+        key = _site_key(src, site, span)   # 같은 함수 안의 여러 구역, 또는 같은 셀의 함수 밖 코드는 하나로 묶음
+        if key in pending:
+            pending[key]["ranges"].append((site["start"], site["end"]))
+            continue
+        name = _task_name(src, site["where"], site["start"])
+        rng = (site["start"], site["end"])
+        if span and span[1] - span[0] < 150:   # 감싸는 함수 전체(시그니처 포함)를 범위로
+            rng = (span[0], span[1])
+        c = {"name": name, "summary": f"원문 L{site['start']}-L{site['end']}의 미완성 부분을 구현하는 과제",
+             "kind": "todo", "role": "task", "ranges": [rng], "needs": [], "origin": "rule"}
+        pending[key] = c
+        tasks.append(c)
+        added += 1
+    # 1-b) 서로 다른 함수의 TODO를 한 task로 묶었으면 함수별로 나눈다 (TODO 하나 = 함수 하나, 결과를 일정하게)
+    split_tasks: list[dict] = []
+    for t in tasks:
+        groups: dict[str, list[dict]] = {}
+        for site in sites:
+            st = TodoSite(site["start"], site["end"], site["kind"], site["where"])
+            if covered(st, t["ranges"]):
+                sp = _site_span(spans, site)
+                groups.setdefault(_site_key(src, site, sp), []).append({**site, "span": sp})
+        if len(groups) <= 1:
+            split_tasks.append(t)
+            continue
+        n_module = sum(g[0]["where"] == "module code" for g in groups.values())
+        for g in groups.values():
+            sp = g[0]["span"]
+            if sp and sp[1] - sp[0] < 150:
+                rngs = [(sp[0], sp[1])]
+            else:   # 함수 밖 코드: 이 묶음의 TODO 줄들 (원문 주변은 번들 생성 때 ±40줄로 들어감)
+                rngs = [(x["start"], x["end"]) for x in g]
+            if g[0]["where"] == "module code" and n_module == 1:
+                name = t["name"]   # 원래 task에서 함수 밖 코드 묶음이 하나뿐이면 LLM이 붙인 이름 그대로
+            else:
+                name = _task_name(src, g[0]["where"], g[0]["start"], base=t["name"])
+            split_tasks.append({"name": name,
+                                "summary": t["summary"], "kind": "todo", "role": "task", "ranges": rngs,
+                                "needs": list(t.get("needs") or []), "origin": "split"})
+    tasks = split_tasks
+    tasks.sort(key=lambda c: min(r[0] for r in c["ranges"]))
+
+    # 2) needs(이름) → 선행 개념. 아무 task도 필요로 하지 않는 선행 개념은 버림. 개수 제한
+    used: dict[int, dict] = {}
+    for t in tasks:
+        refs = []
+        for nm in t.get("needs") or []:
+            m = _match_name(nm, prereqs)
+            if m is not None and m not in refs:
+                refs.append(m)
+        t["_needs"] = refs[:2]
+        for m in t["_needs"]:
+            used.setdefault(id(m), m)
+    # 선행 개념 수: task 수/2+1 이하, 그리고 전체가 maxc를 넘지 않게. task(TODO)는 개수 제한으로 자르지 않는다(누락 0 보장)
+    cap = max(0, min(max(2, len(tasks) // 2 + 1), maxc - len(tasks)))
+    kept = []
+    for t in tasks:
+        for m in t["_needs"]:
+            if m in kept:
+                continue
+            if len(kept) < cap:
+                kept.append(m)
+    for t in tasks:
+        t["_needs"] = [m for m in t["_needs"] if m in kept]
+
+    # 3) 순서: task는 원문 순서, 선행 개념은 처음 필요로 하는 task 바로 앞
+    ordered: list[dict] = []
+    for t in tasks:
+        for m in t["_needs"]:
+            if m not in ordered:
+                ordered.append(m)
+        ordered.append(t)
+    for i, c in enumerate(ordered, 1):
+        c["id"] = f"c{i}"
+        rs = _merge_ranges([tuple(r) for r in c["ranges"]])
+        # 범위는 최대 4개. 넘으면 자르지 않고 하나로 합친다(잘리면 TODO가 덮이지 않음)
+        c["ranges"] = [tuple(r) for r in rs] if len(rs) <= 4 else [(rs[0][0], rs[-1][1])]
+    for c in ordered:
+        c["needs"] = [m["id"] for m in c.pop("_needs", []) if "id" in m and m in ordered]
+    for c in ordered:
+        if c["role"] == "prereq":
+            c["used_by"] = [t["id"] for t in ordered if c["id"] in (t.get("needs") or [])]
+    return ordered, added
+
+
+# ------------------------------------------------------------------ [5][6] 번들 원문 범위
+
+def bundle_excerpt(src: Source, concept: dict, instructions: str | None,
+                   extra: list[list[int]] | None = None) -> tuple[str, str]:
+    budget = settings.context_tokens - settings.max_tokens_bundle - SYSTEM_OVERHEAD - estimate_tokens(instructions or "") - 1500
+    if settings.bundle_source == "full":
+        full = src.numbered()
+        if estimate_tokens(full) <= budget:
+            return full, "전체"
+    for pad in (40, 15, 0):
+        ranges = [(max(1, s), min(src.n_lines, e)) for s, e in (extra or [])]   # 선행 개념 범위는 여유 없이
+        for s, e in concept["ranges"]:
+            ranges.append((max(1, s - pad), min(src.n_lines, e + pad)))
+            for c in src.chunks:  # 개념 범위와 겹치는 청크 전체 포함
+                if c.start <= e and s <= c.end and c.end - c.start < 300:
+                    ranges.append((c.start, c.end))
+        ranges.sort()
+        merged: list[list[int]] = []
+        for s, e in ranges:
+            if merged and s <= merged[-1][1] + 3:
+                merged[-1][1] = max(merged[-1][1], e)
+            else:
+                merged.append([s, e])
+        text = "\n...\n".join(src.numbered(s, e) for s, e in merged)
+        if estimate_tokens(text) <= budget or pad == 0:
+            if estimate_tokens(text) > budget:  # 그래도 크면 앞에서부터 예산만큼
+                lines, acc = [], 0
+                for ln in text.split("\n"):
+                    acc += estimate_tokens(ln) + 1
+                    if acc > budget:
+                        lines.append("... (예산 초과로 생략)")
+                        break
+                    lines.append(ln)
+                text = "\n".join(lines)
+            note = "개념 범위와 주변, 전체 파일 기준 줄 번호" if len(merged) or pad else "개념 범위"
+            return text, note
+    return src.numbered(*concept["ranges"][0]), "개념 범위"
+
+
+async def repair_language(llm: LLM, bundle: dict, allowed: set[str], *, job_id: str, concept_id: str,
+                          attempt: int) -> dict | None:
+    """한자 섞인 문장만 골라 한국어로 고친다(생각 없음, 짧은 호출). 실패하면 None."""
+    bad = lambda t: any(_is_cjk_ideograph(ch) and ch not in allowed for ch in t)  # noqa: E731
+    targets = [(h, k) for h, k in text_slots(bundle) if bad(h[k])]
+    texts = [h[k] for h, k in targets]
+    if not texts:
+        return bundle
+    res = await call_json(llm, P.LANG_FIX_SYSTEM, P.lang_fix_user(texts), purpose="lang_fix",
+                          schema_hint='{"fixed": [str]}', max_tokens=2000, temperature=0.2, reasoning="none",
+                          job_id=job_id, concept_id=concept_id, attempt=attempt)
+    fixed = (res.obj or {}).get("fixed")
+    if not isinstance(fixed, list) or len(fixed) != len(texts) or not all(isinstance(x, str) and x.strip() for x in fixed):
+        return None
+    for (h, k), new in zip(targets, fixed):
+        h[k] = new
+    return bundle
+
+
+def context_ranges(src: Source, concept: dict) -> list[tuple[int, int]]:
+    """개념 범위 바로 앞(빈 줄·셀 머리 포함 3줄 이내)에 붙은 마크다운 청크 = 과제 안내. 루브릭 근거로 허용."""
+    out = []
+    for s, _ in concept["ranges"]:
+        for c in src.chunks:
+            if c.kind == "markdown" and c.end < s and s - c.end <= 3:
+                out.append((c.start, c.end))
+    return out
+
+
+BUNDLE_SCHEMA = ('{"lesson": {"title": str, "blocks": [{"type": "explain|code_ref|math|pitfall|check", ...}]}, '
+                 '"rubric": {"task": str, "points": [{"text": str, "lines": [int, int]}], "misconceptions": [str]}, '
+                 '"hints": [str]}')
+
+
+@dataclass
+class AttemptRecord:
+    attempt: int
+    verdict: str          # ok | reject
+    reasons: list[str]
+    absorbed: list[str]
+    raw: str
+
+
+async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: list[dict], goal: str,
+                          instructions: str | None, ok_bundles: list[dict], job_id: str,
+                          on_attempt: Callable[[AttemptRecord, Verdict | None], Awaitable[None]] | None = None,
+                          on_regen: Callable[[int], Awaitable[None]] | None = None
+                          ) -> tuple[dict | None, list[str], int]:
+    """→ (bundle 또는 None, 마지막 반려 사유, 시도 횟수).
+    concept["role"]이 task/prereq면 과제 해결 모드 번들, 아니면 기존(파일 전체) 번들."""
+    mode = concept.get("role") if concept.get("role") in ("task", "prereq") else "default"
+    by_id = {c["id"]: c for c in all_concepts}
+    needs = [by_id[i] for i in concept.get("needs") or [] if i in by_id]
+    used_by = [by_id[i] for i in concept.get("used_by") or [] if i in by_id]
+    rel = {c["id"] for c in needs + used_by}
+    others = [c for c in all_concepts if c["id"] != concept["id"] and c["id"] not in rel]
+    extra = [r for c in needs for r in c["ranges"]] if mode == "task" else []
+    excerpt, note = bundle_excerpt(src, concept, instructions, extra)
+    base_system = {"task": P.SOLVE_TASK_SYSTEM, "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
+    # 루브릭 근거로 허용할 추가 범위: 앞의 마크다운 안내 셀 + (선행 개념이면) 그것을 쓰는 TODO 범위
+    allowed_extra = context_ranges(src, concept) + [tuple(r) for c in used_by for r in c["ranges"]]
+    keep: dict = {}
+    reasons: list[str] = []
+    last_v: Verdict | None = None
+    total = 1 + max(0, settings.max_regen)
+    fake_meta = {"concept": concept, "n_lines": src.n_lines, "lines": src.lines}
+    src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
+    for attempt in range(1, total + 1):
+        if attempt > 1 and on_regen:
+            await on_regen(attempt)
+        system = base_system
+        if mode == "default":
+            user = P.bundle_user(concept, others, excerpt, note, goal, instructions, reasons or None)
+        else:
+            user = P.solve_bundle_user(concept, others, needs, used_by, excerpt, note, goal, instructions, reasons or None)
+        keep = {}
+        if attempt > 1 and settings.regen_scope == "component" and last_v and last_v.bundle:
+            if last_v.failed_parts == {"rubric"}:
+                keep = {"lesson": last_v.bundle["lesson"]}
+                system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):]
+                user += "\n\n확정된 레슨:\n" + json.dumps(keep["lesson"], ensure_ascii=False)
+            elif last_v.failed_parts == {"lesson"}:
+                keep = {"rubric": last_v.bundle["rubric"], "hints": last_v.bundle["hints"]}
+                system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):]
+                user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
+        res = await call_json(llm, system, user, purpose="bundle" if attempt == 1 else "bundle_regen",
+                              schema_hint=BUNDLE_SCHEMA, max_tokens=settings.max_tokens_bundle,
+                              temperature=settings.temp_gen, reasoning=settings.reasoning_gen,
+                              job_id=job_id, concept_id=concept["id"], attempt=attempt,
+                              fake_meta={**fake_meta, "attempt": attempt, "mode": mode})
+        if res.obj is None:
+            reasons = [res.error or "JSON 파싱 불가"]
+            last_v = None
+            if on_attempt:
+                await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
+            continue
+        v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
+                            allowed_extra, mode)
+        if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
+            fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
+            if fixed is not None:
+                v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
+                                     allowed_extra, mode)
+                if v2.ok:
+                    v2.absorbed = v.absorbed + ["lang_fix"]
+                    v = v2
+        if not v.ok and any(f.startswith("truncated") for f in res.fixes) and res.finish_reason != "length":
+            # 잘리지 않았는데 괄호 닫기로만 읽힌 출력이 검증에서 떨어짐 → 중간이 깨진 JSON. 엉뚱한 사유 대신 정확한 사유로 반려
+            v.reasons = [JSON_SYNTAX_REASON]
+            v.failed_parts = {"lesson", "rubric"}
+        if on_attempt:
+            await on_attempt(AttemptRecord(attempt, "ok" if v.ok else "reject", v.reasons,
+                                           res.fixes + v.absorbed, res.raw), v)
+        if v.ok:
+            return v.bundle, [], attempt
+        reasons, last_v = v.reasons[:8], v
+    return None, reasons, total
+
+
+__all__ = ["ExtractResult", "finalize_solve", "extract_concepts", "generate_bundle", "ExtractError", "LLMError", "estimate_tokens", "plan_parts"]

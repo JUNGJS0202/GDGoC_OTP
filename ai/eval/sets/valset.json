@@ -1,0 +1,279 @@
+{
+ "_doc": "검증셋 정답 개념 라벨. find: 블록 시작 줄의 부분 문자열, after: 이 문자열이 나온 뒤에서 찾기. 범위는 들여쓰기 블록 끝까지. optional=true면 재현율 계산에서 빼고, 이 라벨과 맞는 예측은 정밀도에서 정답으로 친다.",
+ "files": [
+  {
+   "file": "01_fc_layer.py",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "FCLayer.forward",
+     "find": "def forward",
+     "after": "class FCLayer"
+    },
+    {
+     "name": "FCLayer.backward",
+     "find": "def backward",
+     "after": "class FCLayer"
+    },
+    {
+     "name": "ReLU.forward",
+     "find": "def forward",
+     "after": "class ReLU"
+    },
+    {
+     "name": "ReLU.backward",
+     "find": "def backward",
+     "after": "class ReLU"
+    },
+    {
+     "name": "softmax_cross_entropy",
+     "find": "def softmax_cross_entropy"
+    },
+    {
+     "name": "sgd_step",
+     "find": "def sgd_step"
+    },
+    {
+     "name": "train 미니배치 단계",
+     "find": "# TODO 7",
+     "lines_after": 3
+    },
+    {
+     "name": "TwoLayerNet 구조",
+     "find": "class TwoLayerNet",
+     "optional": true
+    },
+    {
+     "name": "FCLayer 초기화",
+     "find": "def __init__",
+     "after": "class FCLayer",
+     "optional": true
+    },
+    {
+     "name": "make_data",
+     "find": "def make_data",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "02_linked_list.py",
+   "type": "done",
+   "labels": [
+    {
+     "name": "append",
+     "find": "def append"
+    },
+    {
+     "name": "reverse",
+     "find": "def reverse"
+    },
+    {
+     "name": "middle (느린/빠른 포인터)",
+     "find": "def middle"
+    },
+    {
+     "name": "has_cycle (플로이드)",
+     "find": "def has_cycle"
+    },
+    {
+     "name": "remove (더미 노드)",
+     "find": "def remove"
+    },
+    {
+     "name": "Node",
+     "find": "class Node",
+     "optional": true
+    },
+    {
+     "name": "to_list",
+     "find": "def to_list",
+     "optional": true
+    },
+    {
+     "name": "__init__",
+     "find": "def __init__(self, items",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "03_text_stats.py",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "word_freq",
+     "find": "def word_freq"
+    },
+    {
+     "name": "top_k (heapq)",
+     "find": "def top_k"
+    },
+    {
+     "name": "ngrams",
+     "find": "def ngrams"
+    },
+    {
+     "name": "is_palindrome (두 포인터)",
+     "find": "def is_palindrome"
+    },
+    {
+     "name": "tokenize",
+     "find": "def tokenize",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "04_kmeans.ipynb",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "init_centroids",
+     "find": "def init_centroids"
+    },
+    {
+     "name": "assign_clusters",
+     "find": "def assign_clusters"
+    },
+    {
+     "name": "update_centroids",
+     "find": "def update_centroids"
+    },
+    {
+     "name": "inertia",
+     "find": "def inertia"
+    },
+    {
+     "name": "kmeans 반복",
+     "find": "def kmeans"
+    },
+    {
+     "name": "K-평균 개요",
+     "find": "# 과제 4",
+     "optional": true,
+     "lines_after": 8
+    }
+   ]
+  },
+  {
+   "file": "05_bank_oop.py",
+   "type": "done",
+   "labels": [
+    {
+     "name": "InsufficientFunds 사용자 정의 예외",
+     "find": "class InsufficientFunds"
+    },
+    {
+     "name": "deposit/withdraw 검증",
+     "find": "def deposit",
+     "lines_after": 11
+    },
+    {
+     "name": "from_csv 클래스 메서드",
+     "find": "def from_csv",
+     "with_prev": 1
+    },
+    {
+     "name": "SavingsAccount 상속·super().__init__",
+     "find": "class SavingsAccount",
+     "lines_after": 3
+    },
+    {
+     "name": "SavingsAccount.withdraw 오버라이드",
+     "find": "def withdraw",
+     "after": "class SavingsAccount"
+    },
+    {
+     "name": "add_interest",
+     "find": "def add_interest",
+     "optional": true
+    },
+    {
+     "name": "transfer 롤백",
+     "find": "def transfer"
+    },
+    {
+     "name": "Account 생성자·id 카운터",
+     "find": "def __init__(self, owner, balance=0)",
+     "optional": true
+    },
+    {
+     "name": "balance property",
+     "find": "def balance",
+     "with_prev": 1,
+     "optional": true
+    },
+    {
+     "name": "__repr__",
+     "find": "def __repr__",
+     "optional": true
+    },
+    {
+     "name": "Account 클래스 전체",
+     "find": "class Account",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "06_recursion.ipynb",
+   "type": "done",
+   "labels": [
+    {
+     "name": "factorial",
+     "find": "def factorial"
+    },
+    {
+     "name": "fib 메모이제이션",
+     "find": "def fib",
+     "with_prev": 1
+    },
+    {
+     "name": "binary_search 재귀",
+     "find": "def binary_search"
+    },
+    {
+     "name": "permutations 백트래킹",
+     "find": "def permutations"
+    }
+   ]
+  },
+  {
+   "file": "07_linear_regression.py",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "standardize",
+     "find": "def standardize"
+    },
+    {
+     "name": "predict",
+     "find": "def predict"
+    },
+    {
+     "name": "mse_loss",
+     "find": "def mse_loss"
+    },
+    {
+     "name": "gradients",
+     "find": "def gradients"
+    },
+    {
+     "name": "fit 경사 하강 루프",
+     "find": "def fit"
+    }
+   ]
+  },
+  {
+   "file": "08_tiny.py",
+   "type": "done",
+   "labels": [
+    {
+     "name": "greet",
+     "find": "def greet"
+    }
+   ]
+  }
+ ]
+}

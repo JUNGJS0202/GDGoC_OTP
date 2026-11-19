@@ -21,3 +21,9 @@ variable "image_keep_count" {
   type        = number
   default     = 10
 }
+
+variable "db_tier" {
+  description = "Cloud SQL 머신 등급. db-f1-micro(공유 코어, 최대 연결 약 25)면 이 앱(연결 풀 5)에는 충분하다"
+  type        = string
+  default     = "db-f1-micro"
+}

@@ -3,9 +3,10 @@
 #
 #   basic-auth  : 앱 접속 "아이디:비밀번호". 첫 배포 전에 값이 있어야 한다
 #   llm-api-key : 외부 LLM API 키. AI 파트가 API를 정한 뒤 넣는다 (fake로 배포할 때는 필요 없음)
+#   database-url: PostgreSQL 접속 주소 (비밀번호 포함). 첫 배포 전에 값이 있어야 한다
 
 locals {
-  secrets = ["basic-auth", "llm-api-key"]
+  secrets = ["basic-auth", "llm-api-key", "database-url"]
 }
 
 resource "google_secret_manager_secret" "this" {

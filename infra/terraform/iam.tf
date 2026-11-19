@@ -1,6 +1,6 @@
 # 서비스 계정 두 개와 권한
 #   otp-deployer: GitHub Actions가 빌려 쓰는 계정. 이미지 push, Cloud Run 배포
-#   otp-runtime : Cloud Run 앱이 실행될 때의 신분. 시크릿 읽기만 (secrets.tf)
+#   otp-runtime : Cloud Run 앱이 실행될 때의 신분. 시크릿 읽기 (secrets.tf), Cloud SQL 접속 (cloudsql.tf)
 
 resource "google_service_account" "deployer" {
   account_id   = "otp-deployer"

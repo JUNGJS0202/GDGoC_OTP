@@ -1,0 +1,7 @@
+# 백엔드 실행 의존성. AI 모듈(otp_ai)은 따로 설치한다:
+#   로컬:   pip install -e ai -r backend/requirements.txt   (레포 루트에서)
+#   Docker: Dockerfile이 pip install ./ai
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30
+asyncpg>=0.30
+python-multipart>=0.0.9

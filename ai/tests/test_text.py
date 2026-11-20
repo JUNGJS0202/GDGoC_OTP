@@ -236,3 +236,16 @@ def test_impl_check_lang_constraint_in_problem():
     # 제약에 파서 없는 언어(Kotlin)만 있으면 그 언어 (문법 검사 안 함)
     src = _text_src("문제\n\nLanguage: Kotlin\n")
     assert task_lang(src, {"ranges": [(1, 3)]}, "fun main() {}")[0] == "kotlin"
+
+
+def test_wrong_language_submission_is_named_only_when_certain():
+    """C++만 허용하는 문제에 Python으로 내면 '다른 언어' 안내. 여러 언어에 공통인 코드(a = b + c;)는 해당 없음."""
+    from otp_ai.grading import other_lang
+    py = "def find(x):\n    if parent[x] != x:\n        parent[x] = find(parent[x])\n    return parent[x]\n"
+    assert other_lang(py, ["cpp"]) == "python"
+    assert other_lang("a = b + c;", ["cpp"]) is None                 # C·Java 등에서도 읽힘 → 단정 안 함
+    assert other_lang("x = find(parent[x])", ["cpp"]) is None         # 표시 문법 없음
+    go = "func find(x int) int {\n\tif parent[x] != x {\n\t\tparent[x] = find(parent[x])\n\t}\n\treturn parent[x]\n}\n"
+    assert other_lang(go, ["cpp", "c"]) == "go"
+    java = "public int find(int x) {\n    if (parent[x] != x) parent[x] = find(parent[x]);\n    return parent[x];\n}\n"
+    assert other_lang(java, ["python"]) == "java"

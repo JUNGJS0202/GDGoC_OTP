@@ -435,6 +435,33 @@ def _syntax(lang: str, code: str) -> tuple[bool | None, str]:
     return syntax_check(code) if lang == "python" else LG.syntax_check(lang, code)
 
 
+# 다른 언어로 낸 코드 알아보기: 그 언어로 문법 오류 없이 읽히고, 그 언어에만 있는 문법이 보일 때만 (깐깐하게)
+_ONLY_MARKS = {
+    "python": re.compile(r"^\s*def \w+\(.*\)\s*(->\s*[\w\[\], .]+)?:\s*$|^\s*elif\b|^\s*(for|while|if|with|try|except|else|class)\b[^{;]*:\s*$", re.M),
+    "go": re.compile(r"^\s*func\b|:=|^\s*package\s+\w+", re.M),
+    "rust": re.compile(r"^\s*(pub\s+)?fn\s+\w+|\blet\s+mut\b|\bimpl\b|->\s*\w+\s*\{", re.M),
+    "java": re.compile(r"\b(public|private|protected)\s+(static\s+)?[\w<>\[\]]+\s+\w+\s*\(|System\.out\.|\bnew\s+\w+(<[^>]*>)?\s*\("),
+    "javascript": re.compile(r"\bfunction\s+\w+\s*\(|=>|\b(const|let)\s+\w+\s*=|console\.log"),
+    "typescript": re.compile(r":\s*(number|string|boolean)\b|\binterface\s+\w+|\bfunction\s+\w+\s*\([^)]*:\s*\w+"),
+    "c": re.compile(r"#\s*include\s*<\w+\.h>|\bprintf\s*\(|\bmalloc\s*\("),
+    "cpp": re.compile(r"\bstd::|#\s*include\s*<\w+>|\btemplate\s*<|\bcout\s*<<|\bclass\s+\w+\s*\{|\bauto\b|&\s*\w+\s*[,)]"),
+}
+
+
+def other_lang(code: str, allowed: list[str]) -> str | None:
+    """허용 언어로는 안 읽히는 제출 코드가 '확실히' 다른 언어인지. 정확히 한 언어만 맞을 때 그 언어, 아니면 None.
+    (JavaScript·TypeScript가 둘 다 맞으면 JavaScript로 본다. `a = b + c;`처럼 여러 언어에 공통인 코드는 해당 없음)"""
+    hits = []
+    for lg, mark in _ONLY_MARKS.items():
+        if lg in allowed or not mark.search(code):
+            continue
+        if _syntax(lg, code)[0]:
+            hits.append(lg)
+    if set(hits) == {"javascript", "typescript"}:
+        hits = ["javascript"]
+    return hits[0] if len(hits) == 1 else None
+
+
 def task_lang(src: Source, concept: dict, code: str) -> tuple[str, bool, str]:
     """구현 점검의 언어 → (언어, 글 문서 속 코드 조각인지, 정한 방법).
     - 코드 문서: 그 문서의 언어 ("file")
@@ -472,10 +499,14 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
     lang, in_text, how = task_lang(src, concept, code)
     ok, note = _syntax(lang, code)
     if in_text:   # 글 문서 속 함수 틀: 원문 파일의 import가 없어 이름 검사가 오탐하므로 하지 않음 (예: LeetCode 틀의 List)
+        wrong_lang = None
         if how == "constraint":
             allowed = LG.allowed_langs(src.lines[src.document_of(concept["ranges"][0][0]).start - 1:
                                                  src.document_of(concept["ranges"][0][0]).end])
             note = f"{note} (문제에서 정한 언어 {'·'.join(LG.label(x) for x in allowed)} 중 {LG.label(lang)} 기준)"
+            if ok is False and (wrong_lang := other_lang(code, allowed)):
+                note += (f" — 제출한 코드는 {LG.label(wrong_lang)}로 작성된 것 같아요. "
+                         f"이 문제는 {'·'.join(LG.label(x) for x in allowed)}로만 제출할 수 있어요.")
         else:
             note = f"{note} ({LG.label(lang)}로 {'봄' if how == 'hint' else '추측'})"
         imp = {"checked": False, "file_imports": [], "used_imports": [], "undefined": [],
@@ -521,6 +552,9 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
     if verdict not in VERDICTS:   # 판정이 없거나 이상하면 항목에서 유도
         st = [x["status"] for x in items]
         verdict = "looks_correct" if st and all(x == "ok" for x in st) else "needs_work" if "issue" in st or "ok" in st else "incomplete"
+    if in_text and wrong_lang:   # 문제에서 정한 언어가 아닌 언어로 낸 코드 (깐깐하게 판정한 경우만)
+        issues.insert(0, {"line": None, "text": f"제출한 코드는 {LG.label(wrong_lang)}로 작성된 것 같아요. 이 문제에서 정한 언어로 다시 작성해 보세요."})
+        issues = issues[:5]
     if imp["undefined"]:   # 정적 검사로 확실한 누락은 맨 앞에 (실행하면 NameError)
         issues.insert(0, {"line": None, "text": "원문 파일과 제출 코드 어디에도 정의·import되지 않은 이름이 있어요: "
                           + ", ".join(imp["undefined"]) + ". 실행하면 NameError가 나요. import 문이나 정의를 확인해 보세요."})

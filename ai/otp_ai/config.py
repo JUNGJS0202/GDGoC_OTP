@@ -82,6 +82,8 @@ class Settings:
     max_pdf_bytes: int = 20 * 1024 * 1024          # 3단계: PDF (텍스트 레이어)
     max_pdf_pages: int = 70                       # 넘으면 거부 (모든 공급자)
     max_image_bytes: int = 10 * 1024 * 1024        # 4단계: 이미지 파일
+    max_data_bytes: int = 5 * 1024 * 1024          # v2-0-3: .csv .tsv .xlsx
+    max_office_bytes: int = 20 * 1024 * 1024       # v2-0-3: .docx .pptx
     max_tokens_ocr: int = field(default_factory=lambda: int(_env("OTP_MAX_TOKENS_OCR", "4096")))
     # 4단계: 텍스트 PDF 속 큰 그림(스크린샷·도표)도 받아쓸지 (그림마다 LLM 호출 1번, 문서당 최대 20개)
     ocr_figures: bool = field(default_factory=lambda: _env("OTP_OCR_FIGURES", "1").lower() not in ("0", "false", "no"))

@@ -8,22 +8,26 @@
     {
      "name": "BFS가 최단 간선 수를 주는 이유",
      "find": "문제 1",
-     "lines_after": 4
+     "lines_after": 4,
+     "genre": "question"
     },
     {
      "name": "bfs_dist 구현",
      "find": "문제 2",
-     "lines_after": 13
+     "lines_after": 13,
+     "genre": "question"
     },
     {
      "name": "다익스트라 표 채우기",
      "find": "문제 3",
-     "lines_after": 15
+     "lines_after": 15,
+     "genre": "question"
     },
     {
      "name": "음수 간선과 벨만-포드",
      "find": "문제 4",
-     "lines_after": 3
+     "lines_after": 3,
+     "genre": "question"
     }
    ]
   },
@@ -34,22 +38,32 @@
     {
      "name": "Knapsack greedy counterexample",
      "find": "Problem 1",
-     "lines_after": 7
+     "lines_after": 7,
+     "genre": [
+      "proof",
+      "question"
+     ]
     },
     {
      "name": "LCS + reconstruction",
      "find": "Problem 2",
-     "lines_after": 8
+     "lines_after": 8,
+     "genre": "question"
     },
     {
      "name": "Rod cutting",
      "find": "Problem 3",
-     "lines_after": 8
+     "lines_after": 8,
+     "genre": [
+      "proof",
+      "question"
+     ]
     },
     {
      "name": "Staircase (1,2,3 steps)",
      "find": "Problem 4",
-     "lines_after": 9
+     "lines_after": 9,
+     "genre": "question"
     }
    ]
   }

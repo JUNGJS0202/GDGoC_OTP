@@ -793,3 +793,20 @@ v2는 **과제 유형**을 넓히는 마지막 단계입니다. v1이 입력 형
 **규약 (예정, 마지막에 ai-1.0.0):** `Concept.genre` 추가, `Document.kind`에 `data`·`slides`, `SubmissionCheck` 추가, 오류 코드 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID`. `JobResult.input_note`는 로컬 전환이 없어져 v2부터 항상 `None`(호환 때문에 필드는 남김). 지우는 필드는 없습니다.
 
 **하지 않는 것:** 학생 코드·LLM이 만든 코드 실행(데이터 계산은 정해진 연산만), 표절·AI 작성 판별, 성적 확정, 보고서·번역·증명 대필.
+
+## v2 변경 사항 1: 공통 틀 (ai-0.9.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 공급자 정책 | 긴 입력의 로컬 전환 없앰. 모든 공급자 70쪽·약 120k토큰 넘으면 `E_TOO_LARGE`. 외부 API 호출당 컨텍스트는 충전 전까지 32k(`OTP_API_CONTEXT_TOKENS`) | `JobResult.input_note`는 항상 `None` |
+| 유형 프로파일 | [genres.py](otp_ai/genres.py): 레슨 필수 블록·루브릭 범주·힌트 단계·정답 유출 규칙·질문/채점 안내·task 프롬프트를 유형 표로. 지금은 `code`·`question` 두 줄(v1과 같은 동작, 요청 바이트 동일 확인) | 없음 |
+| 유형 판별 | 글 문제 task마다 `genre` (추출 호출이 판별, 없으면 키워드 규칙, 그래도 없으면 `question`). 코드 TODO는 `code` | `Concept.genre` (새 필드, `Genre` 10종) |
+| 새 입력 형식 | `.csv` `.tsv` `.xlsx` → 데이터 문서(요약과 앞 20행만 프롬프트에, xlsx는 시트마다), `.docx`(제목 → `##`, 표, 그림 받아쓰기는 본문 자리 `[그림 k]`), `.pptx`(`[s.N]`, 발표자 노트, `[그림 s.N-k]`, 슬라이드 수가 쪽 제한), `.tex` | `Document.kind`에 `data`, `meta.pages[].unit == "slide"`, 오류 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID` |
+| 글 답안 점검 | `check_submission`: 결정적 점검([checkers.py](otp_ai/checkers.py), 빈 답안·문제 글의 분량 요구) + 루브릭 항목별 판정. 결정적 미달이면 `looks_correct` 불가. 코드 과제는 `check_implementation` 그대로 | `SubmissionCheck`, `CheckItem`, `AIModule.check_submission`, `LLMCallRecord.purpose`에 `submission_check` |
+| 수식 | 글 문제 레슨에 "수식은 LaTeX" 안내, 정답 유출·중복 비교에서 LaTeX 표기 차이 무시 | 없음 |
+| 원본 그림 | `ingest.images.original_image(raw, name, page, fig)`: 받아쓴 쪽·그림의 원본 PNG (원문 뷰어 "원본 보기"용) | 없음 (함수 추가) |
+
+**백엔드·프론트 할 일:** ① 업로드 `accept`에 `.tex .csv .tsv .xlsx .docx .pptx`, 안내 문구의 쪽 제한 30쪽 → 70쪽 ② 오류 코드 3개 메시지 ③ 원문 뷰어: 데이터 문서는 고정폭 표, `[s.N]` 슬라이드 머리줄, `[그림 k]`·`[그림 s.N-k]` 그림 머리줄 ④ 글 문제(task, `genre != "code"`)에도 "답안 점검" — `check_submission` 결과(`deterministic`은 "자동 점검"으로 먼저, `issues[].quote`는 답안 인용) ⑤ (선택) 원본 보기: `original_image`로 PNG를 돌려주는 API ⑥ 새 의존성 `openpyxl`·`python-docx`·`python-pptx`(모두 MIT, `pip install -e ai`로 설치됨).
+
+**평가 (로컬 모델, 목업):** 유형 판별 99/99(직접 쓴 문제 33개 × 3회, 기존 글·PDF 문제 오탐 0), 글 세트 v1 기준선과 같은 수준(재현율 1.0, 실패 0, 채점 정답 세트 9/9), 새 형식 5개 모두 처리, 답안 점검 판정 9/9. 귀납 증명 문제 1개는 "일반 지식 ≤ 2/3" 규칙에 걸려 실패 — v2 A단계(증명 프로파일)에서 다룸. 답안 점검의 정답 유출(루브릭 문장 옮기기, 고쳐 쓴 문장)을 찾아 걸러 내도록 고침.
+

@@ -84,7 +84,7 @@ async def transcribe_inputs(llm: LLM, items: list[tuple[str | None, bytes, bool]
                             on_progress: Callable[[str], Awaitable[None]] | None = None) -> dict[str, OcrDoc]:
     """올린 파일 중 받아쓰기가 필요한 것만 받아쓴다 → {파일 이름: OcrDoc}.
     - 이미지 파일, 텍스트 레이어 없는 PDF: 페이지 전체
-    - 텍스트 PDF: settings.ocr_figures가 켜져 있으면 큰 그림만 (최대 MAX_FIGURES개)
+    - 텍스트 PDF·docx·pptx: settings.ocr_figures가 켜져 있으면 큰 그림만 (최대 MAX_FIGURES개)
     준비 단계의 오류(깨진 파일 등)는 여기서 무시하고, 뒤의 ingest가 원인 코드로 실패시킨다."""
     from .ingest.pdf import PdfError, pdf_lines
     use_figs = settings.ocr_figures if figures is None else figures
@@ -106,9 +106,13 @@ async def transcribe_inputs(llm: LLM, items: list[tuple[str | None, bytes, bool]
                     if e.code != "E_PDF_NO_TEXT":
                         continue
                     doc, pages = OcrDoc("scan"), IM.pdf_page_images(raw, settings.max_pdf_pages)
+            elif ext in (".docx", ".pptx"):   # v2-0-3: 오피스 문서 속 그림 (글은 office.py가 직접 읽음)
+                if not use_figs:
+                    continue
+                doc, pages = OcrDoc("figures"), (IM.docx_figures(raw) if ext == ".docx" else IM.pptx_figures(raw))
             else:
                 continue
-        except ValueError:
+        except Exception:   # 깨진 파일 등: 여기서는 건너뛰고 뒤의 ingest가 원인 코드로 실패시킨다
             continue
         if not pages:
             continue
@@ -124,7 +128,8 @@ async def transcribe_inputs(llm: LLM, items: list[tuple[str | None, bytes, bool]
                 continue
             if on_progress:
                 await on_progress(f"{name} {'그림' if doc.kind == 'figures' else '페이지'} {k}/{len(pages)} 받아쓰는 중")
-            label = f"{pg.page}쪽" + (f" 그림 {pg.index}" if doc.kind == "figures" else "")
+            label = (f"슬라이드 {pg.page} 그림 {pg.index}" if ext == ".pptx" else f"그림 {pg.index}" if ext == ".docx"
+                     else f"{pg.page}쪽" + (f" 그림 {pg.index}" if doc.kind == "figures" else ""))
             try:
                 text = await transcribe_image(llm, pg.png, figure=doc.kind == "figures", job_id=job_id, label=label)
                 doc.calls += 1

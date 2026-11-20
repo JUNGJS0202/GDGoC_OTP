@@ -11,6 +11,7 @@ from .ingest import langs as LG
 from .ingest.source import Source
 from .llm import LLM, PRIORITY_INTERACTIVE
 from . import prompts as P
+from .genres import genre_of
 from .generate import call_json, estimate_tokens
 from .validate import _INLINE, _STMT, CATEGORY_LABEL, _is_cjk_ideograph, code_leak_lines, normalize_grade  # noqa: F401
 
@@ -221,8 +222,10 @@ ASK_LEAK_LIMIT = 3   # TODO 개념 답변에서 코드 줄이 이만큼 이상�
 
 
 async def ask(llm: LLM, src: Source, concept: dict, lesson: dict, question: str, *, job_id: str) -> str:
-    todo = concept.get("kind") == "todo"
-    rule = "\n" + P.ASK_TODO_RULE if todo else "\n" + P.ASK_QUESTION_RULE if concept.get("kind") == "question" else ""
+    g = genre_of(concept)
+    task_like = concept.get("kind") in ("todo", "question")   # 이해용 개념(done·theory)은 규칙 없이
+    rule = "\n" + getattr(P, g.ask_rule) if task_like and g.ask_rule else ""
+    todo = task_like and g.ask_code_leak
     system = P.with_docs(P.with_lang(P.ASK_SYSTEM + rule, src.lang), src)
     user = P.ask_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None), question)
     meta = {"question": question}
@@ -254,12 +257,12 @@ async def submit_feedback(llm: LLM, src: Source, concept: dict, rubric: dict, te
                             "submit", job_id, concept["id"], {"text": text})
 
 
-HINT_LEVELS = ["방향", "도구", "의사코드"]
-HINT_LEVELS_Q = ["방향", "개념", "풀이 단계"]   # 2단계: 글 문제
+HINT_LEVELS = ["방향", "도구", "의사코드"]           # 호환용 (genres.GENRES["code"].hint_levels)
+HINT_LEVELS_Q = ["방향", "개념", "풀이 단계"]        # 호환용 (genres.GENRES["question"].hint_levels)
 
 
 def hint_levels(concept: dict) -> list[str]:
-    return HINT_LEVELS_Q if concept.get("kind") == "question" else HINT_LEVELS
+    return list(genre_of(concept).hint_levels)
 
 
 def next_hint(concept: dict, bundle: dict, used: int) -> str | None:
@@ -565,4 +568,99 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
         verdict = "needs_work"
     return {"syntax_ok": ok, "syntax": note, "imports": imp, "items": items, "issues": issues, "verdict": verdict,
             "next_step": _nocode(str(obj.get("next_step") or ""))[:300] or None,
+            "llm_ok": res.obj is not None}
+
+
+# ------------------------------------------------------------------ v2-0-4: 제출물 점검 (코드가 아닌 유형)
+
+SUBMIT_LEAK_HITS = 5     # 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 정답을 옮긴 것으로 봄
+_QUOTED = re.compile(r"(?:^|(?<=[\s(（:：,]))[\'‘\"“「]([^\'’\"”」]{12,})[\'’\"”」]")   # 여는 따옴표는 줄 처음·공백·괄호 뒤만
+
+
+def _answer_grams(rubric: dict, problem: str, student: str) -> set[str]:
+    """루브릭 포인트(= 답의 핵심)에만 있고 문제 글·학생 답안에는 없는 3-gram. 요구사항 범주도 넣는다
+    (문제를 다시 말한 부분은 문제 글에서 빠지고, 정의·결론처럼 답을 담은 부분만 남는다)."""
+    from .validate import _grams
+    pts = [p["text"] for p in rubric.get("points", [])]
+    ag: set[str] = set()
+    for x in pts:
+        ag |= _grams(x)
+    return ag - _grams(problem) - _grams(student)
+
+
+def scrub_leaks(text: str, ag: set[str], student: str, fallback: str) -> str:
+    """점검 댓글에서 정답을 옮긴 문장과, 학생 글에 없는 고쳐 쓴 문장·예시 문장(따옴표 속 4단어 이상)을 뺀다.
+    다 빠지면 fallback."""
+    from .validate import _SENT_SPLIT, _grams
+    st = re.sub(r"\s+", " ", student)
+
+    def quote(m: re.Match) -> str:   # 학생 글에 없는 4단어 이상 인용 = 고쳐 쓴 문장·예시 → 문장을 나누기 전에 지움 ("2 a.m." 같은 마침표)
+        q = re.sub(r"\s+", " ", m.group(1)).strip()
+        return "[예시 생략]" if len(q.split()) >= 4 and q not in st else m.group(0)
+    text = _QUOTED.sub(quote, text or "")
+    keep = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip() and len(_grams(s) & ag) < SUBMIT_LEAK_HITS]
+    return " ".join(keep) or fallback
+
+
+async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> dict:
+    """글 답안(초안) 점검: 결정적 점검(분량 등, 유형별 checker) + 루브릭 항목별 판정. 점수는 없고 정답은 주지 않는다.
+    코드 과제(genre=code)는 check_implementation을 쓴다."""
+    from .checkers import run_checks
+    g = genre_of(concept)
+    det = run_checks(g.checker, src, concept, text)
+    res = await call_json(llm, P.with_docs(P.with_lang(P.SUBMISSION_CHECK_SYSTEM, src.lang), src),
+                          P.submission_check_user(concept, rubric, cited_text(src, concept, rubric), text, det, g.label),
+                          purpose="submission_check", schema_hint='{"items": [...], "issues": [...], "verdict": str, "next_step": str}',
+                          max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
+                          reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
+                          concept_id=concept["id"], fake_meta={"rubric": rubric, "text": text})
+    obj = res.obj or {}
+    ids = {p["id"]: p for p in rubric.get("points", [])}
+    items = []
+    for i, it in enumerate(obj.get("items") if isinstance(obj.get("items"), list) else []):
+        if not isinstance(it, dict):
+            continue
+        pid = str(it.get("id") or "")
+        pid = f"p{pid}" if pid.isdigit() else pid
+        if pid not in ids and i < len(ids):
+            pid = list(ids)[i]
+        if pid in ids and not any(x["id"] == pid for x in items):
+            items.append({"id": pid, "category": ids[pid].get("category"), "text": "",
+                          "status": _STATUS.get(str(it.get("status", "")).lower().strip(), "unknown"),
+                          "comment": str(it.get("comment") or "")[:400]})
+    for pid, p in ids.items():
+        if not any(x["id"] == pid for x in items):
+            items.append({"id": pid, "category": p.get("category"), "text": "", "status": "unknown",
+                          "comment": "점검 결과가 없어요."})
+    items.sort(key=lambda x: list(ids).index(x["id"]))
+    # 정답 보호: 루브릭 포인트 문장은 답의 핵심이라 보여 주지 않고 "범주 n" 이름만. 아직 못 갖춘 항목의 댓글·이슈·다음 할 일에서
+    # 답을 옮긴 문장, 고쳐 쓴 문장·예시 문장을 뺀다 (갖춘 항목은 학생이 이미 쓴 내용이라 그대로)
+    from .checkers import _problem_text
+    from .validate import CATEGORY_LABEL
+    ag = _answer_grams(rubric, _problem_text(src, concept), text)
+    for n, x in enumerate(items, 1):
+        x["text"] = f"{CATEGORY_LABEL.get(x.get('category') or '', '항목')} {n}"
+        if x["status"] != "ok":
+            x["comment"] = scrub_leaks(x["comment"], ag, text, "이 항목이 빠졌거나 정확하지 않아요. 레슨의 해당 부분을 다시 보세요.")
+    issues = []
+    for it in (obj.get("issues") if isinstance(obj.get("issues"), list) else [])[:5]:
+        if isinstance(it, dict) and str(it.get("text") or "").strip():
+            q = it.get("quote")
+            body = scrub_leaks(str(it["text"]), ag, text, "")
+            if body:
+                issues.append({"quote": str(q)[:40] if isinstance(q, str) and q.strip() and q.strip() in text else None,
+                               "text": body[:400]})
+        elif isinstance(it, str) and it.strip() and (body := scrub_leaks(it, ag, text, "")):
+            issues.append({"quote": None, "text": body[:400]})
+    verdict = str(obj.get("verdict") or "").strip()
+    if verdict not in VERDICTS:
+        st = [x["status"] for x in items]
+        verdict = "looks_correct" if st and all(x == "ok" for x in st) else "needs_work" if "issue" in st or "ok" in st else "incomplete"
+    if any(d["ok"] is False for d in det) and verdict == "looks_correct":   # 결정적 점검 미달은 LLM이 뒤집지 못함
+        verdict = "needs_work"
+    if not text.strip():
+        verdict = "incomplete"
+    return {"checker": g.name, "deterministic": det, "items": items, "issues": issues, "verdict": verdict,
+            "next_step": (scrub_leaks(str(obj.get("next_step") or ""), ag, text, "레슨의 풀이 방향을 다시 보고 빠진 항목을 채워 보세요.")[:300]
+                          if obj.get("next_step") else None),
             "llm_ok": res.obj is not None}

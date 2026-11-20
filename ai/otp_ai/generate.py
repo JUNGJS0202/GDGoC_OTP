@@ -15,6 +15,7 @@ from . import prompts as P
 from .jsonfix import JSONExtractError, extract_json
 from .validate import (LANG_REASON_PREFIX, Verdict, _is_cjk_ideograph, _merge_ranges, normalize_concepts, similarity,
                        text_slots, validate_bundle)
+from .genres import genre_of, rule_genre
 
 SYSTEM_OVERHEAD = 2500
 JSON_SYNTAX_REASON = ("JSON 문법 오류: 괄호 짝이 맞지 않거나 문자열 안에 이스케이프하지 않은 큰따옴표가 있습니다. "
@@ -170,9 +171,9 @@ async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
                  "lines": src.lines, "scope": scope, "sites": sites}
     system = P.with_docs(P.with_lang(P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM, src.lang), src)
     if solve and sites and all(x["kind"] == "question" for x in sites):
-        system += P.QUESTION_EXTRACT_NOTE
+        system += P.QUESTION_EXTRACT_NOTE + P.genre_note()
     elif solve and not sites and any(d.kind == "text" for d in src.documents):
-        system += P.QUESTION_FIND_NOTE   # 2단계 LLM 대체: 번호 없는 글 과제는 문제 경계를 추출 호출에서 받음
+        system += P.QUESTION_FIND_NOTE + P.genre_note()   # 2단계 LLM 대체: 번호 없는 글 과제는 문제 경계를 추출 호출에서 받음
         fake_meta["find_questions"] = True
     no_todo_votes = 0
 
@@ -472,7 +473,20 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
     for c in ordered:
         if c["role"] == "prereq":
             c["used_by"] = [t["id"] for t in ordered if c["id"] in (t.get("needs") or [])]
+    assign_genres(ordered, src)
     return ordered, added
+
+def assign_genres(cs: list[dict], src: Source) -> None:
+    """v2-0-2: task 개념의 과제 유형. 코드 TODO → code. 글 문제 → 모델이 낸 값, 없으면 문제 글의 규칙 힌트, 그래도 없으면 question.
+    선행 개념(prereq)에는 붙이지 않는다 (가르치는 방식은 그것을 쓰는 task를 따름)."""
+    for c in cs:
+        if c.get("role") != "task":
+            c.pop("genre", None)
+        elif c["kind"] == "todo":
+            c["genre"] = "code"
+        elif not c.get("genre"):
+            text = "\n".join(ln for s, e in c["ranges"] for ln in src.lines[s - 1:e])
+            c["genre"] = rule_genre(text) or "question"
 
 
 # ------------------------------------------------------------------ [5][6] 번들 원문 범위
@@ -587,9 +601,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     if len(src.documents) > 1:
         extra = list(extra) + [(d.start + 1, d.end) for d in src.documents if d.kind == "text" and d.end - d.start <= 80]
     excerpt, note = bundle_excerpt(src, concept, instructions, extra)
-    base_system = {"task": P.SOLVE_TASK_SYSTEM, "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
-    if mode == "task" and concept.get("kind") == "question":
-        base_system = P.QUESTION_TASK_SYSTEM
+    base_system = {"task": getattr(P, genre_of(concept).task_system), "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
     base_system = P.with_docs(base_system, src)
     lnote = P.lang_note(src.lang)
     # 루브릭 근거로 허용할 추가 범위: 앞의 마크다운 안내 셀 + (선행 개념이면) 그것을 쓰는 TODO 범위

@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from .genres import genre_of, norm_genre
 
 BLOCK_TYPES = {"explain", "code_ref", "math", "pitfall", "check",
                "requirement", "io", "tools", "approach", "link"}          # 뒤 5개: 과제 해결 모드
@@ -119,8 +120,20 @@ def _txt(v: Any) -> str:
     return ""
 
 
+_LATEX_NOISE = re.compile(r"\\(left|right|big|Big|bigg|Bigg|displaystyle|,|;|!|:|quad|qquad)(?![A-Za-z])|[${}]")
+
+
+def latex_norm(s: str) -> str:
+    """v2-0-5: 유출·중복 비교용 수식 정규화. `$x^{2}$`와 `x^2`, `\\left(`와 `(`를 같게 본다.
+    수식 표기($·역슬래시)가 없는 글은 그대로 (v1 비교 결과가 바뀌지 않게)."""
+    if "$" not in s and "\\" not in s:
+        return s
+    s = _LATEX_NOISE.sub("", s)
+    return s.replace("\\cdot", "*").replace("\\times", "*").replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+
+
 def _grams(s: str) -> set[str]:
-    s = re.sub(r"\s+", "", s.lower())
+    s = re.sub(r"\s+", "", latex_norm(s).lower())
     return {s[i:i + 3] for i in range(max(0, len(s) - 2))} or {s}
 
 
@@ -174,8 +187,11 @@ def normalize_concepts(obj: Any, n_lines: int, max_concepts: int) -> tuple[list[
         role = role if role in ROLES else ("task" if role in ("todo", "tasks") else ("prereq" if "pre" in role else None))
         needs = item.get("needs") or item.get("depends_on") or []
         needs = [t for x in (needs if isinstance(needs, list) else [needs]) if (t := _txt(x))][:4]
-        out.append({"name": name, "summary": _txt(item.get("summary") or item.get("description"))[:200],
-                    "kind": kind, "ranges": ranges, "role": role, "needs": needs})
+        c = {"name": name, "summary": _txt(item.get("summary") or item.get("description"))[:200],
+             "kind": kind, "ranges": ranges, "role": role, "needs": needs}
+        if (g := norm_genre(item.get("genre"))):   # v2-0-2: 글 문제의 과제 유형 (목록 밖 값은 버리고 나중에 규칙으로)
+            c["genre"] = g
+        out.append(c)
     out = dedupe_concepts(out, notes)
     if len(out) > max_concepts:
         notes.append(f"truncate:{len(out)}->{max_concepts}")
@@ -342,22 +358,13 @@ def normalize_lesson(obj: Any, concept: dict, n_lines: int, level: str, v: Verdi
                 continue
             blocks.append({"type": t, "text": text})
     have = {b["type"] for b in blocks}
-    if mode == "task" and concept.get("kind") == "question":   # 2단계: 글 문제 (io 블록 없음)
-        need = ["requirement", "approach"] + (["tools", "pitfall"] if level == "strict" else [])
+    if mode == "task":   # v2-0: 필수 블록은 유형 프로파일 (코드: io 포함, 글 문제: io 없음)
+        g = genre_of(concept)
+        need = list(g.lesson_need) + (["tools", "pitfall"] if level == "strict" else [])
         missing = [t for t in need if t not in have]
         if missing:
-            v.reasons.append(f"문제 풀이 레슨에 필수 블록이 없습니다: {', '.join(missing)} "
-                             "(순서: requirement → tools → approach → pitfall).")
-            v.failed_parts.add("lesson")
-        for t in ("tools", "pitfall"):
-            if t not in have and level != "strict":
-                v.absorbed.append(f"missing_block:{t}")
-    elif mode == "task":
-        need = ["requirement", "io", "approach"] + (["tools", "pitfall"] if level == "strict" else [])
-        missing = [t for t in need if t not in have]
-        if missing:
-            v.reasons.append(f"과제 해결 레슨에 필수 블록이 없습니다: {', '.join(missing)} "
-                             "(순서: requirement → io → tools → approach → pitfall).")
+            v.reasons.append(f"{g.lesson_label}에 필수 블록이 없습니다: {', '.join(missing)} "
+                             f"(순서: {g.lesson_order}).")
             v.failed_parts.add("lesson")
         for t in ("tools", "pitfall"):
             if t not in have and level != "strict":
@@ -402,7 +409,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.absorbed.append("drop_empty_point")
             continue
         r = parse_range(p.get("lines", p.get("range", p.get("line"))))
-        question = mode == "task" and concept.get("kind") == "question"
+        question = mode == "task" and genre_of(concept).general_basis
         if question and (_txt(p.get("basis")).lower() == "general" or r is None):
             # 2단계: 원문 밖 일반 지식. 줄은 문제 진술(개념 첫 범위)에 묶어 두고 basis로 구분한다
             pt = {"text": text, "lines": list(concept["ranges"][0]), "basis": "general"}
@@ -450,7 +457,8 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
     if not (lo <= len(points) <= hi) and "rubric" not in v.failed_parts:
         v.reasons.append(f"유효한 루브릭 포인트가 {len(points)}개입니다. {max(lo, 3)}~5개가 필요합니다.")
         v.failed_parts.add("rubric")
-    cats = CATEGORIES_Q if concept.get("kind") == "question" else CATEGORIES
+    g = genre_of(concept)
+    cats = g.rubric_cats
     if mode == "task" and points:
         if len(points) == 4 and not any("category" in p for p in points):
             for p, cat in zip(points, cats):   # 범주 없이 4개면 순서대로 붙임
@@ -458,14 +466,14 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.absorbed.append("category_by_order")
         for p in points:
             p.setdefault("category", "steps")
-            if p["category"] not in cats:   # 글 문제에 io, 코드 TODO에 concept → 가까운 범주로
-                p["category"] = "concept" if p["category"] == "io" else "io" if p["category"] == "concept" else "steps"
+            if p["category"] not in cats:   # 글 문제에 io, 코드 TODO에 concept → 가까운 범주로 (유형 프로파일)
+                p["category"] = g.cat_remap.get(p["category"], "steps")
         missing = [CATEGORY_LABEL[c] for c in cats if not any(p["category"] == c for p in points)]
         if missing and "rubric" not in v.failed_parts:
             v.reasons.append(f"루브릭에 다음 범주의 포인트가 없습니다: {', '.join(missing)}. "
                              f"{' / '.join(cats)} 범주가 모두 1개 이상 있어야 합니다.")
             v.failed_parts.add("rubric")
-    if mode == "task" and concept.get("kind") == "question" and points and "rubric" not in v.failed_parts:
+    if mode == "task" and g.general_basis and points and "rubric" not in v.failed_parts:
         n_gen = sum(p.get("basis") == "general" for p in points)
         if n_gen == len(points):
             v.reasons.append("모든 포인트가 일반 지식(basis=general)입니다. 문제 진술 줄을 근거로 하는 source 포인트가 1개 이상 있어야 합니다.")
@@ -630,7 +638,7 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     break
 
     # 2단계: 글 문제의 정답 유출 = 레슨·힌트에 채점 포인트(답의 핵심 문장)와 아주 비슷한 문장
-    if mode == "task" and concept.get("kind") == "question" and rubric["points"] and not keep:
+    if mode == "task" and "answer_sentence" in genre_of(concept).leak_rules and rubric["points"] and not keep:
         leak = answer_leaks(lesson, hints, rubric["points"])
         if leak:
             v.reasons.append(f"레슨이나 힌트에 채점 포인트와 거의 같은 문장이 있습니다 (\"{leak[:40]}…\"). "

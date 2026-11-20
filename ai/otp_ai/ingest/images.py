@@ -165,3 +165,103 @@ def pdf_figures(raw: bytes, max_figures: int = MAX_FIGURES, dpi: int = RENDER_DP
             continue
         kept.append(im)
     return kept
+
+
+EMU_PER_PT = 12700
+
+
+def _cap(out: list[PageImage], max_figures: int) -> list[PageImage]:
+    """중복 표시 후 서로 다른 그림 max_figures개까지 (pdf_figures와 같은 규칙)."""
+    mark_duplicates(out)
+    kept, uniq = [], 0
+    for im in out:
+        if im.dup_of is None:
+            uniq += 1
+            if uniq > max_figures:
+                continue
+        elif im.dup_of not in {(k.page, k.index) for k in kept}:
+            continue
+        kept.append(im)
+    return kept
+
+
+def _blob_png(blob: bytes) -> tuple[bytes, int, int] | None:
+    from PIL import Image
+    try:
+        im = Image.open(io.BytesIO(blob))
+        im.load()
+    except Exception:   # EMF·WMF 같은 벡터 그림은 PIL이 못 엶 → 건너뜀
+        return None
+    return _to_png(im)
+
+
+def docx_figures(raw: bytes, max_figures: int = MAX_FIGURES) -> list[PageImage]:
+    """v2-0-3: Word 본문에 끼운 그림(inline). 문서 순서대로 page=1, index=1… 작은 그림(아이콘)은 건너뜀."""
+    import docx
+    d = docx.Document(io.BytesIO(raw))
+    out: list[PageImage] = []
+    for k, sh in enumerate(d.inline_shapes, 1):   # k = 본문 순서 (office.docx_lines의 그림 자리 번호와 같음)
+        w, h = (sh.width or 0) / EMU_PER_PT, (sh.height or 0) / EMU_PER_PT
+        if (w < FIG_MIN_PT and h < FIG_MIN_PT) or min(w, h) < FIG_MIN_SIDE:
+            continue
+        try:
+            rid = sh._inline.graphic.graphicData.pic.blipFill.blip.embed
+            blob = d.part.related_parts[rid].blob
+        except Exception:
+            continue
+        got = _blob_png(blob)
+        if got:
+            out.append(PageImage(1, got[0], k, got[1], got[2]))
+    return _cap(out, max_figures)
+
+
+def pptx_figures(raw: bytes, max_figures: int = MAX_FIGURES) -> list[PageImage]:
+    """v2-0-3: 슬라이드 속 그림. page=슬라이드 번호. 슬라이드 넓이의 3% 미만·작은 그림은 건너뜀(로고·아이콘)."""
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(raw))
+    sw, shh = (prs.slide_width or 1) / EMU_PER_PT, (prs.slide_height or 1) / EMU_PER_PT
+    out: list[PageImage] = []
+
+    def pics(shapes):
+        for sh in shapes:
+            if sh.shape_type == 6 and hasattr(sh, "shapes"):
+                yield from pics(sh.shapes)
+            elif sh.shape_type == 13:   # PICTURE
+                yield sh
+
+    for no, slide in enumerate(prs.slides, 1):
+        k = 0
+        for sh in sorted(pics(slide.shapes), key=lambda s: ((s.top or 0) // 20000, s.left or 0)):
+            w, h = (sh.width or 0) / EMU_PER_PT, (sh.height or 0) / EMU_PER_PT
+            if (w < FIG_MIN_PT and h < FIG_MIN_PT) or min(w, h) < FIG_MIN_SIDE or w * h < FIG_MIN_AREA * sw * shh:
+                continue
+            got = _blob_png(sh.image.blob)
+            if got:
+                k += 1
+                out.append(PageImage(no, got[0], k, got[1], got[2]))
+    return _cap(out, max_figures)
+
+
+def original_image(raw: bytes, name: str, page: int | None = None, fig: int | None = None) -> bytes | None:
+    """v2-1: 원문 뷰어의 '원본 보기'. 받아쓴 글과 나란히 볼 원본 그림(PNG).
+    - 이미지 파일: 그 그림 / PDF: page쪽 전체(fig 없을 때) 또는 그 쪽의 fig번째 그림 / docx: fig번째 그림 / pptx: page슬라이드의 fig번째 그림.
+    슬라이드 전체 그림은 만들 수 없어(렌더러 없음) None."""
+    ext = PurePath(name).suffix.lower()
+    if ext in IMAGE_EXTS:
+        return image_file_pages(raw)[0].png
+    if ext == ".pdf":
+        if fig:
+            return next((f.png for f in pdf_figures(raw, max_figures=10_000) if (f.page, f.index) == (page, fig)), None)
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(raw)
+        try:
+            if not page or not 1 <= page <= len(doc):
+                return None
+            return _to_png(doc[page - 1].render(scale=RENDER_DPI / 72).to_pil())[0]
+        finally:
+            doc.close()
+    if ext == ".docx" and fig:
+        return next((f.png for f in docx_figures(raw, max_figures=10_000) if f.index == fig), None)
+    if ext == ".pptx" and fig:
+        return next((f.png for f in pptx_figures(raw, max_figures=10_000) if (f.page, f.index) == (page, fig)), None)
+    return None

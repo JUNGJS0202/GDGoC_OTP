@@ -109,6 +109,12 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
                            "issues": [] if st == "ok" else [{"line": 1, "text": "반환값이 없어요."}],
                            "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 TODO로 넘어가세요."},
                           ensure_ascii=False)
+    if base == "submission_check":   # v2-0-4: 글 답안 점검 (답안이 40자 넘으면 ok)
+        st = "ok" if len(meta.get("text") or "") > 40 else "issue"
+        return json.dumps({"items": [{"id": p["id"], "status": st, "comment": "가짜 점검"} for p in meta["rubric"]["points"]],
+                           "issues": [] if st == "ok" else [{"quote": None, "text": "설명이 너무 짧아요."}],
+                           "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 문제로 넘어가세요."},
+                          ensure_ascii=False)
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
         if meta["concept"].get("kind") == "question":
             return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)

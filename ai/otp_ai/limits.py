@@ -31,6 +31,9 @@ def count_pages(items: list[tuple[str | None, bytes, bool]]) -> int:
                 pass
         elif is_image_name(name):
             n += 1
+        elif PurePath(name).suffix.lower() == ".pptx":   # v2-0-3: 슬라이드 한 장 = 한 쪽
+            from .ingest.office import count_slides
+            n += count_slides(raw)
     return n
 
 

@@ -116,3 +116,35 @@ def test_impl_check_other_lang_matches_contract(llm_and_calls):
                                              job_id=job.job_id))
     S.ImplCheck.model_validate(chk)
     assert chk["syntax_ok"] is False and chk["imports"]["file_imports"][0].startswith("import java.util")
+
+
+@pytest.mark.parametrize("name", ["stem_mix.md", "humanities_mix.txt"])
+def test_genre_job_matches_contract(llm_and_calls, name):
+    """ai-0.9.0: 글 문제 task에 genre (가짜 LLM은 genre를 내지 않으므로 규칙으로 채워짐)."""
+    llm, _ = llm_and_calls
+    job = _run(llm, ROOT / "samples" / "valset_genre" / name, "solve")
+    d = dataclasses.asdict(job)
+    S.JobResult.model_validate(d)
+    tasks = [c for c in d["extract"]["concepts"] if c.get("role") == "task"]
+    assert tasks and all(c.get("genre") for c in tasks)
+    assert {c["genre"] for c in tasks} - {"question"}    # 규칙 힌트로 proof·design·reading 등이 잡힘
+
+
+@pytest.mark.parametrize("name", ["guide.docx", "pitch.pptx", "survey.csv", "lab_data.xlsx", "hw.tex"])
+def test_office_job_matches_contract(llm_and_calls, name):
+    llm, _ = llm_and_calls
+    job = _run(llm, ROOT / "samples" / "valset_office" / name, "solve")
+    S.JobResult.model_validate(dataclasses.asdict(job))
+    assert job.status in ("ready", "failed") and job.error_code in (None, "E_NO_CONCEPTS")
+
+
+def test_submission_check_matches_contract(llm_and_calls):
+    from otp_ai import check_submission
+    from otp_ai.ingest.source import ingest
+    llm, _ = llm_and_calls
+    src = ingest((ROOT / "samples" / "valset_genre" / "humanities_mix.txt").read_bytes(), "humanities_mix.txt")
+    c = {"id": "c1", "name": "영어 에세이", "summary": "s", "kind": "question", "role": "task", "ranges": [[16, 17]], "genre": "language"}
+    rub = {"task": "t", "points": [{"id": "p1", "text": "연결어 두 개", "lines": [16, 17], "category": "requirement"}]}
+    r = asyncio.run(check_submission(llm, src, c, rub, "I want to change my habit. However it is hard.", job_id="j"))
+    S.SubmissionCheck.model_validate(r)
+    assert any(x["id"] == "length_words" and x["ok"] is False for x in r["deterministic"]) and r["verdict"] != "looks_correct"

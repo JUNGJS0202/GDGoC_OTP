@@ -1,0 +1,116 @@
+{
+ "_doc": "v2-0-2 과제 유형 판별 (samples/valset_genre, 직접 쓴 문제). 라벨: find 줄부터 lines_after 줄까지, genre는 정답(목록이면 모두 허용)",
+ "files": [
+  {
+   "file": "stem_mix.md",
+   "type": "question",
+   "labels": [
+    {
+     "name": "홀수 합 귀납 증명",
+     "find": "## 문제 1",
+     "lines_after": 1,
+     "genre": "proof"
+    },
+    {
+     "name": "주사위 곱 짝수 확률",
+     "find": "## 문제 2",
+     "lines_after": 1,
+     "genre": "question"
+    },
+    {
+     "name": "홀수 차수 정점 개수",
+     "find": "## 문제 3",
+     "lines_after": 1,
+     "genre": "proof"
+    },
+    {
+     "name": "도서관 ERD·스키마",
+     "find": "## 문제 4",
+     "lines_after": 3,
+     "genre": "design"
+    },
+    {
+     "name": "다수결 회로",
+     "find": "## 문제 5",
+     "lines_after": 2,
+     "genre": "design"
+    },
+    {
+     "name": "힙 정렬 복잡도 설명",
+     "find": "## 문제 6",
+     "lines_after": 1,
+     "genre": "question"
+    }
+   ]
+  },
+  {
+   "file": "humanities_mix.txt",
+   "type": "question",
+   "labels": [
+    {
+     "name": "녹지 글 요약·비평",
+     "find": "1. 아래 글을",
+     "lines_after": 3,
+     "genre": "reading"
+    },
+    {
+     "name": "개인정보 유출 대응",
+     "find": "2. 한 배달 앱",
+     "lines_after": 1,
+     "genre": "case"
+    },
+    {
+     "name": "중고 교재 플랫폼 기획서",
+     "find": "3. 우리 학교",
+     "lines_after": 1,
+     "genre": "proposal"
+    },
+    {
+     "name": "영어 에세이",
+     "find": "4. Write a 150-word",
+     "lines_after": 1,
+     "genre": "language"
+    },
+    {
+     "name": "영어 번역",
+     "find": "5. 다음 문장을",
+     "lines_after": 0,
+     "genre": "language"
+    }
+   ]
+  },
+  {
+   "file": "science_mix.txt",
+   "type": "question",
+   "labels": [
+    {
+     "name": "단진자 보고서",
+     "find": "(1) 단진자",
+     "lines_after": 2,
+     "genre": "lab"
+    },
+    {
+     "name": "다중 회귀 해석",
+     "find": "(2) survey.csv",
+     "lines_after": 1,
+     "genre": "data"
+    },
+    {
+     "name": "표준오차 설명",
+     "find": "(3) 표본 평균",
+     "lines_after": 0,
+     "genre": "question"
+    },
+    {
+     "name": "상관과 인과",
+     "find": "(4) 위 회귀",
+     "lines_after": 0,
+     "genre": [
+      "data",
+      "question"
+     ]
+    }
+   ]
+  }
+ ]
+}

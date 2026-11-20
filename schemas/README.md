@@ -33,6 +33,14 @@ v1은 입력 범위를 넓힌 단계입니다(공급자 선택, 다른 코드 �
 | 0.7.0 | 0·1·6 | 이미지·스캔 받아쓰기: `ErrorCode`에 `E_OCR_REQUIRED`, `meta.documents[].source == "ocr"`, PDF 속 그림은 `[그림 p.N-k]` 줄, `LLMCallRecord.purpose`에 `ocr`·`ocr_figure` |
 | 0.8.0 | 3 | `JobResult.input_note`: 긴 입력(30쪽·약 30k토큰 초과)을 외부 API 대신 로컬로 처리했다는 안내(이때 `provider`·`model`도 `local`). 70쪽·약 120k토큰을 넘으면 `E_TOO_LARGE`. 같은 그림 중복은 `meta.documents[].ocr_duplicates` |
 
+### v1 → v2에서 바뀐 것 (ai-0.8.0 → , 브랜치 `ai_v2`, 진행 중)
+
+v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.0으로 올립니다. 지금까지도 **필드 추가만** 있습니다.
+
+| 버전 | 구역 | 바뀐 것 |
+|---|---|---|
+| 0.9.0 | 0·1·2·5·7 | `Genre`(code·question·proof·lab·data·reading·case·design·language·proposal), `Concept.genre`(solve 모드 task). `Document.kind`에 `data`(csv·tsv·xlsx), `.docx`·`.pptx`·`.tex`는 `text`(슬라이드 `meta.pages[].unit == "slide"`). 오류 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID`. `SubmissionCheck`(+`CheckItem`, `SubmissionIssue`)와 `AIModule.check_submission`. `JobResult.input_note`는 로컬 전환이 없어져 항상 `None` |
+
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 
 | `models.py` | `ai_backend.py` |

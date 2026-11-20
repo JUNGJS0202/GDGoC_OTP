@@ -116,7 +116,7 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
                 if msg := check_limits(pages, None):
                     return await fail("E_TOO_LARGE", msg)
                 ocr = None
-                if any(n and (n.lower().endswith(".pdf") or is_image_name(n)) for n, _, _ in items):
+                if any(n and (n.lower().endswith((".pdf", ".docx", ".pptx")) or is_image_name(n)) for n, _, _ in items):
                     # 4단계: 스캔 PDF·이미지는 페이지 전체, 텍스트 PDF 속 큰 그림은 그 영역을 받아쓴다 (LLM)
                     await stage("parsing")
                     try:

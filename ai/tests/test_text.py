@@ -155,3 +155,84 @@ def test_text_job_matches_contract(fake_llm):
             for b in job.bundles.values():
                 if b.status == "ok":
                     S.Bundle.model_validate({"lesson": b.lesson, "rubric": b.rubric, "hints": b.hints})
+
+
+UF_TEXT = """네트워크 묶기 (함수 구현)
+
+문제
+
+아래 코드의 find와 unite 함수를 완성하라. main 함수는 고치지 않는다.
+
+```cpp
+int find(int x) {
+    // TODO
+}
+
+void unite(int a, int b) {
+    // TODO
+}
+```
+"""
+STAMPS_TEXT = """Minimum Number of Stamps
+
+Return the smallest number of stamps.
+
+Code (Python3):
+
+class Solution:
+    def minStamps(self, values: List[int], target: int) -> int:
+        # TODO
+
+Code (C++):
+
+class Solution {
+public:
+    int minStamps(vector<int>& values, int target) {
+        // TODO
+    }
+};
+"""
+FIND_CPP = "int find(int x) {\n    return parent[x] == x ? x : parent[x] = find(parent[x]);\n}"
+STAMPS_PY = "class Solution:\n    def minStamps(self, values, target):\n        return -1\n"
+STAMPS_CPP = "class Solution {\npublic:\n    int minStamps(vector<int>& values, int target) { return -1; }\n};"
+
+
+def _text_src(text: str, name: str = "p.txt"):
+    return ingest_many([(name, text.encode(), False)])
+
+
+def test_impl_check_lang_for_code_fragment_in_text():
+    """글 문서 속 함수 틀의 구현 점검: 제약이 없으면 ``` 언어 표시 / Code (C++) 머리로 정하고, 그것도 없으면 추측."""
+    from otp_ai.grading import task_lang
+    src = _text_src(UF_TEXT)
+    s = next(i for i, ln in enumerate(src.lines, 1) if ln.startswith("int find"))
+    assert task_lang(src, {"ranges": [(s, s + 2)]}, FIND_CPP) == ("cpp", True, "hint")
+    src = _text_src(STAMPS_TEXT)
+    c = {"ranges": [(1, len(src.lines))]}
+    assert task_lang(src, c, STAMPS_PY) == ("python", True, "hint") and task_lang(src, c, STAMPS_CPP) == ("cpp", True, "hint")
+    plain = _text_src("문제\n\n두 수의 합을 출력하라.\n")
+    assert task_lang(plain, {"ranges": [(1, 3)]}, "a, b = map(int, input().split())\nprint(a + b)\n") == ("python", True, "guess")
+    code_src = ingest((VAL / "03_text_stats.py").read_bytes(), "03_text_stats.py")
+    assert task_lang(code_src, {"ranges": [(17, 19)]}, "x = 1") == ("python", False, "file")
+
+
+def test_impl_check_lang_constraint_in_problem():
+    """문제 글에 언어 제약이 있으면 그 언어로만 검사 (다른 언어로는 읽혀도 고르지 않음)."""
+    from otp_ai.grading import task_lang
+    from otp_ai.ingest.langs import allowed_langs
+    assert allowed_langs(["사용 가능한 언어: C, C++, Java"]) == ["c", "cpp", "java"]
+    assert allowed_langs(["이 문제는 C++로만 제출할 수 있습니다."]) == ["cpp"]
+    assert allowed_langs(["Allowed languages: Java, Kotlin"]) == ["java", "kotlin"]
+    assert allowed_langs(["Only C and C++ are allowed."]) == ["c", "cpp"]
+    assert allowed_langs(["Code (C++):", "아래 코드의 find와 unite 함수를 완성하라.", "사용 언어: 한국어"]) == []
+    # 제약 = Java만: 파이썬으로 읽히는 코드여도 Java 기준으로 문법 오류
+    src = _text_src(STAMPS_TEXT.replace("Return the smallest", "Allowed languages: Java\n\nReturn the smallest"))
+    lang, in_text, how = task_lang(src, {"ranges": [(1, len(src.lines))]}, STAMPS_PY)
+    assert (lang, in_text, how) == ("java", True, "constraint")
+    # 제약 = C, C++: C로도 읽히는 코드는 앞의 C, C++에만 있는 문법(class)은 cpp
+    src = _text_src("문제\n\n사용 가능한 언어: C, C++\n\nfind를 구현하라.\n")
+    assert task_lang(src, {"ranges": [(1, 5)]}, FIND_CPP)[0] == "c"
+    assert task_lang(src, {"ranges": [(1, 5)]}, STAMPS_CPP)[0] == "cpp"
+    # 제약에 파서 없는 언어(Kotlin)만 있으면 그 언어 (문법 검사 안 함)
+    src = _text_src("문제\n\nLanguage: Kotlin\n")
+    assert task_lang(src, {"ranges": [(1, 3)]}, "fun main() {}")[0] == "kotlin"

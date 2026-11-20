@@ -4,6 +4,7 @@
   python -m eval.run_eval --set lang --scope solve  # 1단계: 언어별 검증셋(valset_lang) + 비정상 입력(edge_lang)
   python -m eval.run_eval --set big --scope solve   # 1단계: 긴 과제 4개 (valset_big)
   python -m eval.run_eval --set text --scope solve  # 2단계: 글 과제·지시문+코드 (valset_text) + 글 문제 채점 정답 세트
+  python -m eval.run_eval --set algo --scope solve  # 2단계: 알고리즘 문제 9개 (valset_algo)
   python -m eval.run_eval --set valset --files 01_fc_layer.py 03_text_stats.py
   python -m eval.run_eval --set valset --opt json_mode=two_stage --tag twostage --repeat 3
 
@@ -39,6 +40,7 @@ VAL_LANG = ROOT / "samples" / "valset_lang"
 EDGE_LANG = ROOT / "samples" / "edge_lang"
 VAL_BIG = ROOT / "samples" / "valset_big"
 VAL_TEXT = ROOT / "samples" / "valset_text"
+VAL_ALGO = ROOT / "samples" / "valset_algo"
 SECONDS_PER_CONCEPT = 180  # 대기 시뮬레이션: 학습자가 개념 하나에 쓰는 시간 가정
 
 
@@ -576,7 +578,7 @@ def report_md(summary: dict, val: list[dict], edge: list[dict], grading: list[di
 async def main() -> None:
     ap = argparse.ArgumentParser()
     # regression = all (valset 8 + edge 18 + 채점 정답 세트, solve면 구현 점검 정답 세트까지)
-    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "lang", "big", "text", "none"])
+    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "lang", "big", "text", "algo", "none"])
     ap.add_argument("--scope", default="full", choices=["full", "solve"])
     ap.add_argument("--observe", nargs="*", default=[], help="라벨 없는 관찰용 파일 (튜닝에 쓰지 않음)")
     ap.add_argument("--files", nargs="*")
@@ -617,6 +619,10 @@ async def main() -> None:
             tv = await eval_valset(rt, a.files, a.scope, "valset_text.json", VAL_TEXT)
             all_val += tv
             all_grade += await eval_grading(rt, tv, a.grade_repeat, a.scope, spec_name="grading_gold_text.json")
+        if a.set == "algo":   # 2단계: 알고리즘 문제 9개 (번호 없는 글 문제, 코드 조각 포함) + 채점 정답 세트
+            av = await eval_valset(rt, a.files, a.scope, "valset_algo.json", VAL_ALGO)
+            all_val += av
+            all_grade += await eval_grading(rt, av, a.grade_repeat, a.scope, spec_name="grading_gold_algo.json")
         if a.set in ("all", "edge"):
             all_edge += await eval_edge(rt, a.files, a.scope)
         if a.set in ("all", "grading"):

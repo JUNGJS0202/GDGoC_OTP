@@ -716,3 +716,9 @@ python -m eval.run_eval --set big --scope solve    # 긴 과제 4개
 python -m eval.run_eval --set text --scope solve   # 글 과제 + 지시문·코드 + 글 문제 채점 정답 세트
 ```
 
+### 알고리즘 문제 세트와 글 문서 속 코드 조각 (ai-0.5.0, 규약 변경 없음)
+
+- 알고리즘 문제 세트: 백준·LeetCode·AtCoder **형식**의 알고리즘 문제 9개(그래프 DFS/BFS·다익스트라·위상 정렬·유니온 파인드, DP 냅색·LIS·LCS·동전형, 일부는 C++·Python·Java 함수 틀 포함)로 평가했습니다. **문제 파일과 라벨(`samples/valset_algo/`, `eval/sets/valset_algo.json`, `eval/sets/grading_gold_algo.json`)은 저장소에 올리지 않습니다**(`.gitignore`). 파일이 있는 곳에서만 `python -m eval.run_eval --set algo`.
+- **고친 것:** 글 문서 속 함수 틀(예: 문제 글의 C++ `find`)을 구현 점검할 때 늘 파이썬 문법 검사를 해서 맞는 C++ 코드를 "문법 오류"로 냈음 → `grading.task_lang`이 언어를 정함: ① 문제 글에 언어 제약("C++로만 제출", "사용 가능한 언어: C, C++", "Allowed languages: Java" 등, `ingest.langs.allowed_langs`)이 있으면 **그 언어들로만** 검사 ② 제약이 없을 때만 범위와 그 위의 ` ``` ` 언어 표시나 `Code (C++)` 머리를 후보로, 그것도 없으면 제출 코드로 추측. 문법 검사 설명(`syntax`)에 "(문제에서 정한 언어 C·C++ 중 C++ 기준)" / "(C++로 봄)" / "(Python으로 추측)"이 붙음. 이때 이름 검사는 하지 않음(원문 import가 없어 `List` 같은 이름을 오탐하므로).
+- 평가(로컬 LLM): [algo2_solve](eval/results/20261120_115130_algo2_solve/report.md) 9/9 ready, 문제 재현율 1.00, 최종 실패 0, 채점 정답 세트 5개 기대 범위 안(부분 설명 1개는 기대 범위 조정). [algo1_full](eval/results/20261120_113442_algo1_full/report.md)은 문제를 알고리즘 개념(다익스트라, 경로 복원, 1차원 DP 역순 등)으로 나눔 — full 모드의 의도대로라 문제 단위 라벨과는 비교하지 않음. 실제 API(Claude Haiku 5.5)로 C++ `find` 구현 점검 → "문법 오류 없음 (C++로 봄)", `looks_correct`.
+

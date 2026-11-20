@@ -424,10 +424,64 @@ def _nocode(t: str) -> str:
     return _FENCE.sub("(코드 생략)", t).strip()
 
 
+_FENCE_LANG = re.compile(r"^```\s*([A-Za-z0-9+#]+)")
+_CODE_HEAD = re.compile(r"^Code\s*\(([^)]+)\)", re.I)
+_LANG_ALIAS = {"cpp": "cpp", "c++": "cpp", "cxx": "cpp", "cc": "cpp", "c": "c", "java": "java", "python": "python",
+               "python3": "python", "py": "python", "js": "javascript", "javascript": "javascript", "ts": "typescript",
+               "typescript": "typescript", "go": "go", "golang": "go", "rust": "rust", "rs": "rust"}
+
+
+def _syntax(lang: str, code: str) -> tuple[bool | None, str]:
+    return syntax_check(code) if lang == "python" else LG.syntax_check(lang, code)
+
+
+def task_lang(src: Source, concept: dict, code: str) -> tuple[str, bool, str]:
+    """구현 점검의 언어 → (언어, 글 문서 속 코드 조각인지, 정한 방법).
+    - 코드 문서: 그 문서의 언어 ("file")
+    - 글 문서(알고리즘 문제·지시문) 속 함수: ① 문제 글에 언어 제약("C++로만 제출", "사용 언어: C, C++",
+      "Allowed languages: Java" …)이 있으면 그 언어들로만 검사 ("constraint") — 제출 코드가 읽히는 언어를 고르고,
+      어느 것으로도 안 읽히면 첫 언어 기준으로 문법 오류를 낸다 ② 제약이 하나도 없을 때만 추측: 범위와 그 위 40줄의
+      ``` 언어 표시나 "Code (C++)" 머리를 후보로 ("hint"), 그것도 없으면 제출 코드로 추측 ("guess")."""
+    s, e = concept["ranges"][0]
+    d = src.document_of(s)
+    if d is None or d.kind == "code":
+        return (src.lang_at(s) if d else src.lang), False, "file"
+    allowed = LG.allowed_langs(src.lines[d.start - 1:d.end])
+    if allowed:
+        for lg in allowed:
+            if _syntax(lg, code)[0]:
+                return lg, True, "constraint"
+        no_parser = next((lg for lg in allowed if not LG.has_parser(lg) and lg != "python"), None)
+        return (no_parser or allowed[0]), True, "constraint"
+    cands: list[str] = []
+    for ln in range(max(d.start, s - 40), e + 1):
+        t = src.lines[ln - 1].strip()
+        m = _FENCE_LANG.match(t) or _CODE_HEAD.match(t)
+        if m and (lg := _LANG_ALIAS.get(m.group(1).lower().strip())) and lg not in cands:
+            cands.append(lg)
+    how = "hint" if cands else "guess"
+    if not cands:
+        cands = [LG.guess_lang(code)]
+    for lg in cands:
+        if _syntax(lg, code)[0]:
+            return lg, True, how
+    return cands[0], True, how
+
+
 async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dict, code: str, *, job_id: str) -> dict:
-    lang = src.lang
-    ok, note = syntax_check(code) if lang == "python" else LG.syntax_check(lang, code)
-    imp = import_check(src, code)
+    lang, in_text, how = task_lang(src, concept, code)
+    ok, note = _syntax(lang, code)
+    if in_text:   # 글 문서 속 함수 틀: 원문 파일의 import가 없어 이름 검사가 오탐하므로 하지 않음 (예: LeetCode 틀의 List)
+        if how == "constraint":
+            allowed = LG.allowed_langs(src.lines[src.document_of(concept["ranges"][0][0]).start - 1:
+                                                 src.document_of(concept["ranges"][0][0]).end])
+            note = f"{note} (문제에서 정한 언어 {'·'.join(LG.label(x) for x in allowed)} 중 {LG.label(lang)} 기준)"
+        else:
+            note = f"{note} ({LG.label(lang)}로 {'봄' if how == 'hint' else '추측'})"
+        imp = {"checked": False, "file_imports": [], "used_imports": [], "undefined": [],
+               "note": "문제 글 속 코드 조각이라 이름 검사는 하지 않아요 (문제에 주어진 선언·import는 있다고 봐요)."}
+    else:
+        imp = import_check(src, code)
     res = await call_json(llm, P.with_docs(P.with_lang(P.IMPL_CHECK_SYSTEM, lang), src),
                           P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note,
                                             file_imports=imp["file_imports"], name_note=import_note(imp)),

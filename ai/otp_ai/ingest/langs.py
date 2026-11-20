@@ -58,6 +58,52 @@ def label(lang: str | None) -> str:
     return LANGS[lang].label if lang in LANGS else (lang or "")
 
 
+# 문제 글에 적힌 "사용 가능한 언어" 제약 (구현 점검의 문법 검사 언어를 정할 때. 없으면 추측)
+_LANG_TOKENS = [   # (정규식, 언어 id). 순서 중요: C++·C#를 C보다 먼저
+    (r"c\s*\+\+\s*\d*|cpp\d*|g\+\+", "cpp"), (r"c#|csharp", "csharp"), (r"objective-?c", "objc"),
+    (r"(?<![\w+#])c(?:\s*\d{2})?(?![\w+#])", "c"), (r"java(?!\s*script)", "java"), (r"kotlin", "kotlin"),
+    (r"python\s*3?|pypy\s*3?|파이썬", "python"), (r"type\s*script|\bts\b", "typescript"),
+    (r"java\s*script|node(?:\.js)?|\bjs\b|자바스크립트", "javascript"), (r"\bgo(?:lang)?\b", "go"), (r"rust|러스트", "rust"),
+    (r"자바(?!\s*스크립트)", "java"), (r"씨\s*플\s*플|c언어", "cpp_or_c"),
+]
+_CONSTRAINT = [
+    re.compile(r"(?:사용|제출|풀이|작성)\s*(?:가능한|할\s*수\s*있는)?\s*언어\s*(?:는|은|:|：|-|=)\s*(?P<l>.+)", re.I),
+    re.compile(r"언어\s*제한\s*(?:은|는|:|：|-)?\s*(?P<l>.+)", re.I),
+    re.compile(r"(?P<l>[\w+#.\s,/·및와과]+?)\s*(?:으로|로)만\s*(?:작성|제출|풀|구현|해결|코딩)", re.I),
+    re.compile(r"(?:allowed|supported|accepted|permitted)\s+languages?\s*(?::|are|is|-)?\s*(?P<l>.+)", re.I),
+    re.compile(r"^\s*languages?\s*(?::|：|-)\s*(?P<l>.+)", re.I),
+    re.compile(r"(?:must|should|have to)\s+be\s+(?:written|implemented|solved|submitted)\s+(?:only\s+)?in\s+(?P<l>.+)", re.I),
+    re.compile(r"(?:submit|write|solve|implement)\s+(?:your\s+)?(?:solution|code|answer)?\s*(?:only\s+)?in\s+(?P<l>[\w+#.\s,/]+?)\s+only\b", re.I),
+    re.compile(r"\bonly\s+(?P<l>(?:C\+\+|C|Java|Python|JavaScript|TypeScript|Go|Rust|Kotlin)[\w+#.\s,/]*?)\s+(?:is|are)\s+(?:allowed|accepted|supported)", re.I),
+]
+
+
+def allowed_langs(lines: list[str]) -> list[str]:
+    """문제 글에 "C++로만 제출", "사용 언어: C, C++", "Allowed languages: Java" 같은 제약이 있으면 그 언어들 (순서 유지).
+    없으면 []. "씨플플"처럼 모호한 말은 cpp로 본다."""
+    out: list[str] = []
+    for ln in lines:
+        for rx in _CONSTRAINT:
+            m = rx.search(ln)
+            if not m:
+                continue
+            span = m.group("l")[:120]
+            hits: list[tuple[int, str]] = []
+            taken: list[tuple[int, int]] = []
+            for pat, lid in _LANG_TOKENS:
+                for mm in re.finditer(pat, span, re.I):
+                    if any(a <= mm.start() < b for a, b in taken):
+                        continue
+                    taken.append((mm.start(), mm.end()))
+                    hits.append((mm.start(), "cpp" if lid == "cpp_or_c" else lid))
+            for _, lid in sorted(hits):
+                if lid not in out:
+                    out.append(lid)
+            if hits:
+                break
+    return out
+
+
 def guess_lang(text: str) -> str:
     """붙여넣은 코드의 언어 추측 (확장자가 없을 때). 애매하면 python (예전 동작)."""
     import ast

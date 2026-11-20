@@ -1,9 +1,10 @@
 /*
  * 펫 "오티" — 오리지널 캐릭터.
  * 둥근 찹쌀떡 몸 + 머리 위 새싹(이해가 자라는 느낌) + 파란 과제 노트.
- * 표정: idle(기본) / happy(쓰다듬을 때) / blink(눈 깜빡임)
+ * 표정: idle(기본) / happy(쓰다듬을 때·통과) / blink(눈 깜빡임) / think(채점 기다릴 때) / sad(아쉬울 때)
  *
- * 사용:  Pet.mount(buttonEl, { onPet: () => {} })
+ * 사용:  Pet.mount(el, { onPet: () => {} })   el이 <button>이면 쓰다듬기 가능
+ *        Pet.mood(el, "think")                  표정 고정 (다시 "idle"로 풀기)
  */
 (function () {
   const SVG = `
@@ -46,6 +47,26 @@
       <path d="M93 121 Q100 128 107 121" fill="none" stroke-width="3.5"/>
     </g>
 
+    <!-- 표정: 생각 중 (눈이 위로, 입은 작게) -->
+    <g class="face face--think">
+      <ellipse cx="82" cy="102" rx="6" ry="7.5" style="fill:var(--pet-line)" stroke="none"/>
+      <ellipse cx="126" cy="102" rx="6" ry="7.5" style="fill:var(--pet-line)" stroke="none"/>
+      <circle cx="84.5" cy="98.5" r="2.2" fill="#fff" stroke="none"/>
+      <circle cx="128.5" cy="98.5" r="2.2" fill="#fff" stroke="none"/>
+      <path d="M96 123 H106" fill="none" stroke-width="3.5"/>
+    </g>
+    <!-- 표정: 아쉬움 -->
+    <g class="face face--sad">
+      <ellipse cx="78" cy="108" rx="6" ry="7.5" style="fill:var(--pet-line)" stroke="none"/>
+      <ellipse cx="122" cy="108" rx="6" ry="7.5" style="fill:var(--pet-line)" stroke="none"/>
+      <path d="M68 94 L86 98 M132 94 L114 98" fill="none" stroke-width="3"/>
+      <path d="M93 126 Q100 120 107 126" fill="none" stroke-width="3.5"/>
+    </g>
+    <!-- 생각 거품 (think일 때만) -->
+    <g class="pet__dots" stroke="none" style="fill:var(--c-primary)">
+      <circle cx="150" cy="54" r="5"/><circle cx="166" cy="40" r="6.5"/><circle cx="184" cy="24" r="8"/>
+    </g>
+
     <!-- 과제 노트 -->
     <g transform="rotate(-6 100 156)">
       <rect x="76" y="138" width="48" height="36" rx="6" style="fill:var(--c-primary)"/>
@@ -60,9 +81,10 @@
 </svg>`;
 
   function mount(el, { onPet } = {}) {
-    el.innerHTML = SVG;
+    el.innerHTML = SVG; // 코드에 고정된 SVG 문자열만 넣는다
     el.dataset.mood = "idle";
     let busy = false;
+    const interactive = el.tagName === "BUTTON";
 
     // 가끔 눈 깜빡임
     (function blinkLoop() {
@@ -71,12 +93,13 @@
           el.dataset.mood = "blink";
           setTimeout(() => { if (el.dataset.mood === "blink") el.dataset.mood = "idle"; }, 140);
         }
-        blinkLoop();
+        if (el.isConnected) blinkLoop(); // 화면을 떠난 펫은 멈춘다
       }, 2500 + Math.random() * 2500);
     })();
 
-    el.addEventListener("click", (e) => {
-      if (busy) return;
+    if (!interactive) return;
+    el.addEventListener("click", () => {
+      if (busy || el.dataset.lock) return;
       busy = true;
       el.dataset.mood = "happy";
       el.classList.remove("is-jumping");
@@ -109,5 +132,19 @@
     }
   }
 
-  window.Pet = { mount };
+  /** 표정 고정. "idle"이면 고정을 풀고 기본 표정으로 */
+  function mood(el, m) {
+    if (!el) return;
+    if (m === "idle") delete el.dataset.lock;
+    else el.dataset.lock = "1";
+    el.dataset.mood = m;
+    if (m === "happy") {
+      el.classList.remove("is-jumping");
+      void el.offsetWidth;
+      el.classList.add("is-jumping");
+      if (el.parentElement) spawnHearts(el);
+    }
+  }
+
+  window.Pet = { mount, mood, NAME: "오티" };
 })();

@@ -3,109 +3,71 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>OTP · 홈</title>
+  <meta name="theme-color" content="#eaeef6" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='17' r='13' fill='%23fffdf8' stroke='%235a3e36' stroke-width='2'/%3E%3Ccircle cx='11.5' cy='16' r='1.8' fill='%235a3e36'/%3E%3Ccircle cx='20.5' cy='16' r='1.8' fill='%235a3e36'/%3E%3Cpath d='M16 4c-1-3 3-4 4-2' stroke='%239fdcb0' stroke-width='2.5' fill='none'/%3E%3C/svg%3E" />
+  <title>OTP · 펫에게 설명하며 배우는 과제</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/home.css" />
+  <link rel="stylesheet" href="css/app.css" />
 </head>
 <body>
   <main class="app">
-    <!-- Header -->
+    <!-- Header: 홈에서는 메뉴, 다른 화면에서는 뒤로 -->
     <header class="header">
-      <button class="icon-btn" aria-label="메뉴">
-        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 9h14M5 15h9" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
-      </button>
-      <span class="header__logo">OTP</span>
+      <button class="icon-btn" id="navBack" aria-label="메뉴" aria-controls="menu" aria-expanded="false"></button>
+      <a class="header__logo" href="#/">OTP</a>
       <div class="header__right">
-        <button class="icon-btn" aria-label="알림">
+        <a class="icon-btn" href="#/jobs" aria-label="학습 기록 알림">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
-          <span class="dot" aria-hidden="true"></span>
-        </button>
-        <div class="avatar" aria-label="내 프로필">민</div>
+          <span class="dot" id="bellDot" aria-hidden="true" hidden></span>
+        </a>
+        <a class="avatar" href="#/me" aria-label="내 프로필">나</a>
       </div>
     </header>
 
-    <!-- Hero -->
-    <section class="hero">
-      <h1>과제, 펫에게<br />설명해볼까?</h1>
-      <span class="pill pill--solid" id="heroStatus">학습 중</span>
-    </section>
-
-    <!-- PetCard -->
-    <section class="card pet-card" aria-label="내 펫">
-      <div class="bubble" id="petBubble" aria-live="polite"></div>
-      <div class="pet-stage">
-        <button class="pet" id="pet" aria-label="펫 쓰다듬기"></button>
-      </div>
-      <div class="pet-card__footer">
-        <span class="pet-card__name" id="petName"></span>
-        <div class="bond">
-          <span class="bond__label">친밀도</span>
-          <div class="bond__bar"><div class="bond__fill" id="bondFill"></div></div>
-          <span class="bond__lv" id="bondLv"></span>
-        </div>
-      </div>
-    </section>
-
-    <!-- StatCard ×2 -->
-    <section class="stats">
-      <article class="card stat stat--blue">
-        <span class="stat__icon stat__icon--solid">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
-        </span>
-        <p class="stat__value"><strong id="statScore">–</strong><span>%</span></p>
-        <p class="stat__label">평균 이해도</p>
-      </article>
-      <article class="card stat">
-        <span class="stat__icon">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l1.5 1.5L8 6M4 13l1.5 1.5L8 12M11 7h9M11 13h9M11 18h9"/></svg>
-        </span>
-        <p class="stat__value"><strong id="statDone">–</strong><span id="statTotal"></span></p>
-        <p class="stat__label">통과한 개념</p>
-      </article>
-    </section>
-
-    <!-- AssignmentCard -->
-    <section class="card assignment" aria-label="학습 중인 과제">
-      <h2 id="asgTitle"></h2>
-      <p class="assignment__meta" id="asgMeta"></p>
-      <div class="assignment__concepts" id="asgConcepts"></div>
-      <div class="assignment__bottom">
-        <span class="pill pill--soft" id="asgStatus">진행 중</span>
-        <a class="round-btn" href="#" aria-label="과제 열기">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 17L17 7M9 7h8v8"/></svg>
-        </a>
-      </div>
-    </section>
-
-    <!-- ExplainCTA -->
-    <section class="cta" aria-label="다음 설명 과제">
-      <h2>펫에게<br />설명하기</h2>
-      <p class="cta__prompt" id="ctaPrompt"></p>
-      <a class="cta__btn" href="#" aria-label="설명 시작">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-      </a>
-    </section>
+    <!-- 화면 (js/views/*.js 가 채움) -->
+    <div id="view" class="view" aria-live="polite"></div>
   </main>
+
+  <!-- 메뉴 -->
+  <div class="menu" id="menu" aria-hidden="true">
+    <nav class="menu__panel card" aria-label="메뉴">
+      <a href="#/upload">새 과제 올리기</a>
+      <a href="#/jobs">학습 기록</a>
+      <a href="#/me">프로필 · 서버 상태</a>
+    </nav>
+  </div>
 
   <!-- FloatingTabBar -->
   <nav class="tabbar" aria-label="주요 메뉴">
-    <button class="tab is-active" aria-label="홈" aria-current="page">
+    <a class="tab" href="#/" data-tab="home" aria-label="홈">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5V20h-5v-5.5h-6V20H4z"/></svg>
-    </button>
-    <button class="tab" aria-label="과제 업로드">
+    </a>
+    <a class="tab" href="#/upload" data-tab="upload" aria-label="과제 업로드">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v4h14v-4"/></svg>
-    </button>
-    <button class="tab" aria-label="학습 기록">
+    </a>
+    <a class="tab" href="#/jobs" data-tab="history" aria-label="학습 기록">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 15v-3M12 15V9M15 15v-5"/></svg>
-    </button>
-    <button class="tab" aria-label="프로필">
+    </a>
+    <a class="tab" href="#/me" data-tab="me" aria-label="프로필">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5 7-5s5.8 1.4 7 5"/></svg>
-    </button>
+    </a>
   </nav>
 
+  <!-- 순서: 도구 → 서버(가짜 포함) → 펫 → 화면 → 라우터. file:// 에서도 되도록 ES 모듈을 쓰지 않는다 -->
+  <script src="js/ui.js"></script>
+  <script src="js/api.js"></script>
   <script src="js/mock.js"></script>
   <script src="js/pet.js"></script>
-  <script src="js/home.js"></script>
+  <script>window.Views = {};</script>
+  <script src="js/views/home.js"></script>
+  <script src="js/views/upload.js"></script>
+  <script src="js/views/job.js"></script>
+  <script src="js/views/learn.js"></script>
+  <script src="js/views/results.js"></script>
+  <script src="js/views/history.js"></script>
+  <script src="js/views/me.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

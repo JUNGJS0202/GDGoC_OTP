@@ -670,7 +670,7 @@ def _ocr_part(name: str, doc) -> _Part:
             for a, b, label in split_problems(lines, 1)]
     return _Part(name, "text", None, lines, segs, {"source": "ocr", "pages": len(doc.pages), "page_lines": page_map,
                                                    "running_lines_removed": 0, "hyphen_joined": 0,
-                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed})
+                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed, "ocr_duplicates": doc.duplicates})
 
 
 def _with_figures(lines: list[str], pages: list[tuple[int, int, int]], figures: dict) -> tuple[list[str], list[tuple[int, int, int]], int]:
@@ -701,7 +701,7 @@ def _pdf_part(name: str, raw: bytes, ocr=None) -> _Part:
         raise IngestError(e.code, e.message) from e
     if ocr is not None and ocr.kind == "figures" and ocr.figures:
         lines, pages, nf = _with_figures(lines, pages, ocr.figures)
-        meta = {**meta, "figures": nf, "ocr_calls": ocr.calls, "ocr_failed": ocr.failed}
+        meta = {**meta, "figures": nf, "ocr_calls": ocr.calls, "ocr_failed": ocr.failed, "ocr_duplicates": ocr.duplicates}
     lines = [_clean_line(x) for x in lines]
     segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
             for a, b, label in split_problems(lines, 1)]
@@ -768,7 +768,7 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
                               **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {}),
                               **({"source": p.meta["source"], "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
                                   "hyphen_joined": p.meta["hyphen_joined"],
-                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed") if k in p.meta}}
+                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed", "ocr_duplicates") if k in p.meta}}
                                  if p.meta.get("source") in ("pdf", "ocr") else {})}
                              for p in parts]
     # 3단계: PDF 페이지 → 전역 줄 범위 [{doc, page, start, end}] (원문 뷰어의 페이지 경계·인용 위치)

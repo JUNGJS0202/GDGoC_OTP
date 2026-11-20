@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.7.0"
+SCHEMA_VERSION = "ai-0.8.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -378,6 +378,8 @@ class JobResult(Model):
     bundles: dict[str, BundleState] = Field(default_factory=dict)
     attempt_log: list[AttemptRecord] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)   # 개념 추출 중 안내
+    input_note: str | None = None                # ai-0.8.0. 긴 입력(30쪽 또는 약 30k토큰 초과)이라 외부 API 대신 로컬로
+                                                 #  바꿔 처리했으면 그 안내. 이때 provider·model도 "local"로 바뀐다 (채점·질문도 job.provider로)
     started_at: float
     finished_at: float | None = None
 

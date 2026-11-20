@@ -77,8 +77,14 @@ CONCEPT_SCHEMA = ('{"title": str, "concepts": [{"name": str, "summary": str, "ki
                   '"role": "task|prereq (과제 해결 모드)", "ranges": [[int, int]], "needs": [str]}]}')
 
 
+def context_budget(provider: str | None = None) -> int:
+    """원문 예산: 로컬은 settings.context_tokens(128k), 외부 API와 가짜 LLM은 api_context_tokens(32k)."""
+    from .llm import active_provider
+    return settings.context_tokens if (provider or active_provider()) == "local" else settings.api_context_tokens
+
+
 def _source_budget(instructions: str | None) -> int:
-    return settings.context_tokens - settings.max_tokens_extract - SYSTEM_OVERHEAD - estimate_tokens(instructions or "")
+    return context_budget() - settings.max_tokens_extract - SYSTEM_OVERHEAD - estimate_tokens(instructions or "")
 
 
 def plan_parts(src: Source, budget: int) -> list[tuple[int, int]]:
@@ -473,7 +479,7 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
 
 def bundle_excerpt(src: Source, concept: dict, instructions: str | None,
                    extra: list[list[int]] | None = None) -> tuple[str, str]:
-    budget = settings.context_tokens - settings.max_tokens_bundle - SYSTEM_OVERHEAD - estimate_tokens(instructions or "") - 1500
+    budget = context_budget() - settings.max_tokens_bundle - SYSTEM_OVERHEAD - estimate_tokens(instructions or "") - 1500
     if settings.bundle_source == "full":
         full = src.numbered()
         if estimate_tokens(full) <= budget:

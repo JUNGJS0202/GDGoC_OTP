@@ -156,7 +156,7 @@ final = merge_rounds(points, points2)       # 2차는 포인트별로 1차보다
 
 #### 4. 개념 추출 — [generate.py](otp_ai/generate.py) `extract_concepts`, `_extract`, `plan_parts`
 > 프롬프트: `EXTRACT_SYSTEM`, `MERGE_SYSTEM`, `SOLVE_EXTRACT_SYSTEM`, `SOLVE_MERGE_SYSTEM` · 정규화: [validate.py](otp_ai/validate.py) `normalize_concepts`, `dedupe_concepts`
-- 원문이 컨텍스트 예산(32k 토큰)에 들어가면 한 번에 추출합니다. 넘으면 청크를 예산 단위로 묶어 부분별로 추출한 뒤 **병합 호출**로 중복을 합칩니다.
+- 원문이 컨텍스트 예산(로컬 128k, 외부 API 32k 토큰, ai-0.8.0)에 들어가면 한 번에 추출합니다. 넘으면 청크를 예산 단위로 묶어 부분별로 추출한 뒤 **병합 호출**로 중복을 합칩니다.
 - 개념마다 `name`, `summary`, `kind`(todo/done/theory), `ranges`(줄 범위)를 받습니다. solve에서는 `role`(task/prereq)과 `needs`도 받습니다.
 - 범위 밖 줄은 원문 범위로 자르고, 범위 없는 개념은 버립니다. 최대 30개.
 - 0개면 지시를 완화해 한 번 더 시도하고, 그래도 없으면 `E_NO_CONCEPTS`.
@@ -513,7 +513,10 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `OTP_CLAUDE_API_KEY` (또는 `ANTHROPIC_API_KEY`) | 없음 | Claude 키. `pip install -e ".[api]"` 필요 |
 | `OTP_CLAUDE_MODEL` / `OTP_CLAUDE_CONCURRENCY` | `claude-opus-5-5` / `4` | Claude 모델 / 동시 호출 수 |
 | `OTP_CLAUDE_FALLBACKS` | `1` | 과부하 때 서버 쪽 대체 모델 사용 (지원 모델만) |
-| `OTP_CONTEXT_TOKENS` | `32768` | 원문을 한 번에 넣을 수 있는 예산(실험 변수: 32k↔128k) |
+| `OTP_CONTEXT_TOKENS` | `131072` | 로컬 모델로 원문을 한 번에 넣을 수 있는 예산 (서버 컨텍스트 196k) |
+| `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 예산 (비용 때문에 작게) |
+| `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`) |
+| `OTP_API_MAX_INPUT_TOKENS` | `30000` | 외부 API인데 넘으면 로컬로만 처리 |
 | `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
 | `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
 | `OTP_REGEN_SCOPE` | `bundle` | 재생성 시 `bundle`(전체) / `component`(실패한 lesson 또는 rubric만) |
@@ -730,7 +733,7 @@ python -m eval.run_eval --set text --scope solve   # 글 과제 + 지시문·코
 | --- | --- | --- |
 | 추출 | `pdfplumber`(MIT)로 단어·위치·글꼴 → 줄 ([ingest/pdf.py](otp_ai/ingest/pdf.py)). 페이지마다 머리줄 `[p.N]` | `Source.meta.pages = [{doc, page, start, end}]` |
 | 정리 | 반복되는 머리말·꼬리말과 쪽 번호 줄 제거, 2단 편집은 왼쪽 단 → 오른쪽 단, 줄 끝 하이픈 연결, 고정폭(코드) 줄 들여쓰기 복원 | 없음 |
-| 실패 | 텍스트 레이어 없음(스캔본) `E_PDF_NO_TEXT`, 열 수 없음(깨짐·암호) `E_PDF_INVALID`, 30쪽·20 MB 초과 `E_TOO_LARGE` | `ErrorCode`에 `E_PDF_NO_TEXT`, `E_PDF_INVALID` |
+| 실패 | 텍스트 레이어 없음(스캔본) `E_PDF_NO_TEXT`, 열 수 없음(깨짐·암호) `E_PDF_INVALID`, 30쪽(ai-0.8.0부터 70쪽)·20 MB 초과 `E_TOO_LARGE` | `ErrorCode`에 `E_PDF_NO_TEXT`, `E_PDF_INVALID` |
 | 문제 분할 보강 | "문제 3의 그래프에…"처럼 번호 바로 뒤에 글자가 붙거나 번호가 되돌아가면 문제 제목이 아님 (글 문서 전체) | 없음 |
 | 의존성 | `pdfplumber>=0.11` (`pip install -e ai`에 포함) | 없음 |
 
@@ -755,3 +758,21 @@ python -m eval.run_eval --set text --scope solve   # 글 과제 + 지시문·코
 
 **평가** ([eval/ocr_eval.py](eval/ocr_eval.py), 정답 글이 있는 샘플 `samples/valset_ocr` 4개): [ocr1_samples](eval/results/20261120_131520_ocr1_samples/report.md) — CER(서식 차이 제외) 로컬 0~1.5%, GPT-6 Luna 0~0.4%(스캔 속 코드 들여쓰기는 잃음), Claude Haiku 5.5 0%. [ocr1_real](eval/results/20261120_131625_ocr1_real/report.md) — 실제 과제 PDF 속 그림 25개를 로컬 모델로(외부로 보내지 않음) 실패 없이 받아씀. 받아쓴 원문은 저작권 때문에 올리지 않음.
 
+## v1 변경 사항 6: 입력 길이 제한·긴 입력은 로컬로·중복 그림 (ai-0.8.0)
+
+v1의 마무리입니다. 계획 파일 이름이 `AI_v0 계획.md`(목업), `AI_v1 계획.md`(확장 v1), `AI_v2 계획.md`(마지막 단계)로 바뀌었습니다 (목업 저장소).
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 쪽 제한 | PDF 30쪽 → **70쪽** (여러 파일이면 쪽수 합, 이미지는 1쪽). 넘으면 `E_TOO_LARGE` — 받아쓰기 전에 봄 | 없음 (코드는 원래 있음) |
+| 토큰 제한 | 원문(줄 번호 포함) 예상 토큰이 **120k**를 넘으면 `E_TOO_LARGE` | 없음 |
+| 긴 입력은 로컬로 | 외부 API(gpt·claude)를 골랐는데 30쪽 또는 약 30k토큰을 넘으면 **API를 부르지 않고 로컬 모델로** 처리. `job.provider`·`job.model`이 `local`로 바뀌고 `job.input_note`에 안내. 로컬이 없는 서버면 `E_TOO_LARGE` ([limits.py](otp_ai/limits.py)) | `JobResult.input_note` (새 필드) |
+| 컨텍스트 | 로컬 예산 32k → **128k** (`OTP_CONTEXT_TOKENS`). 외부 API는 32k 그대로 (`OTP_API_CONTEXT_TOKENS`) — 긴 과제도 로컬은 한 번에 추출 | 없음 |
+| 중복 그림 | 같은 그림(바이트가 같거나 평균 해시가 아주 가깝거나 PDF 속 같은 그림 객체)은 한 번만 받아쓰고 뒤에는 `(p.X-Y 그림과 같은 그림)` 한 줄. 스캔 PDF의 같은 쪽도 `(p.X과 같은 쪽)` | `meta.documents[].ocr_duplicates` |
+| 판독 불가 | 읽지 못한 부분은 `[판독 불가]`로 통일 (모델마다 다른 표기를 바꿈). 받아쓰기 호출이 실패한 쪽·그림도 `[판독 불가]` 한 줄 | 없음 |
+| PDF 보강 | 고정폭 코드 줄 속 한글(비례폭 대체 글꼴)의 공백이 두 배가 되던 것 → ASCII 고정폭 단어로 칸 폭을 잼. 그림 크기 기준 완화(넓고 납작한 터미널 스크린샷도 받음) | 없음 |
+
+**백엔드·프론트 할 일:** ① `job.input_note`가 있으면 결과 화면 위에 보여 주기("긴 입력이라 로컬 모델로 처리했어요") ② 채점·질문은 원래대로 `with use_provider(job.provider):` — 바뀐 `local`이 들어 있음 ③ 업로드 안내의 쪽 제한 30쪽 → 70쪽 ④ `E_TOO_LARGE` 메시지(쪽수·토큰)를 그대로 보여 주기.
+
+
+**평가 (로컬 모델):** [pdf2_solve](eval/results/20261120_143554_pdf2_solve/report.md) — PDF 세트 실패 0, 75쪽 `E_TOO_LARGE`, 35쪽은 쪽수로 거부되지 않음(채움 문장뿐이라 `E_NO_CONCEPTS`). [ocr2_local](eval/results/20261120_151205_ocr2_local/report.md) — 받아쓰기 CER 그대로(0~1.5%), 실제 PDF 그림 28개 실패 0. [switch_check](eval/results/20261120_151757_switch_check/report.md) — GPT를 고른 35쪽 PDF의 LLM 호출이 모두 로컬(GPT 호출 0). 128k 컨텍스트로 긴 수업 과제 노트북 2개가 분할·병합 없이 한 번에 추출되고 첫 레슨이 최대 절반으로 빨라짐(수업 과제라 리포트는 올리지 않음).

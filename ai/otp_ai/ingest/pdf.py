@@ -1,7 +1,7 @@
 """3단계: PDF(텍스트 레이어) → 줄. 2단계의 글 문서와 같은 방식(문제 분할·글 문제)으로 이어진다.
 
 추출은 pdfplumber(MIT, pdfminer.six·pypdfium2 기반)로 단어와 그 위치·글꼴을 받아 줄로 다시 묶는다.
-pymupdf는 AGPL이라 쓰지 않는다(다음 단계 계획 정정 7).
+pymupdf는 AGPL이라 쓰지 않는다(AI_v1 계획 정정 7).
 
 하는 일
 - 페이지마다 머리줄 `[p.N]` (LLM·화면이 페이지를 알 수 있게, 노트북 셀 머리줄과 같은 생각)
@@ -47,7 +47,14 @@ class _Line:
     size: float
 
 
-def _group_lines(words: list[dict]) -> list[_Line]:
+def _mono_cell(words: list[dict]) -> float | None:
+    """고정폭 글꼴의 한 칸 폭: 고정폭 글꼴로 찍힌 ASCII 단어(2자 이상)의 글자당 폭 평균.
+    코드 줄 속 한글은 대체 글꼴(비례폭)로 찍히는 경우가 많아 한글 단어로는 칸 폭을 재지 않는다."""
+    ws = [w for w in words if _MONO.search(w.get("fontname", "")) and len(w["text"]) > 1 and w["text"].isascii()]
+    return (sum((w["x1"] - w["x0"]) / len(w["text"]) for w in ws) / len(ws)) if ws else None
+
+
+def _group_lines(words: list[dict], mono_cw: float | None = None) -> list[_Line]:
     """같은 줄(top 차이가 글자 크기의 절반 이내)의 단어를 왼쪽부터 잇는다."""
     out: list[_Line] = []
     rows: list[list[dict]] = []
@@ -64,9 +71,9 @@ def _group_lines(words: list[dict]) -> list[_Line]:
         parts = [r[0]["text"]]
         for a, b in zip(r, r[1:]):
             gap = b["x0"] - a["x1"]
-            if mono:   # 고정폭: 단어 사이 공백 수를 글자 폭으로
-                cw = max(1.0, (a["x1"] - a["x0"]) / max(1, len(a["text"])))
-                parts.append(" " * max(1, round(gap / cw)) + b["text"])
+            if mono:   # 고정폭: 단어 사이 공백 수 = 간격 / 칸 폭 (반 칸보다 좁으면 붙임: "보십시오 ." → "보십시오.")
+                cw = mono_cw or max(1.0, (a["x1"] - a["x0"]) / max(1, len(a["text"])))
+                parts.append(" " * round(gap / cw) + b["text"])
             else:
                 parts.append((" " if gap > 0.15 * size else "") + b["text"])
         text = "".join(parts)
@@ -105,9 +112,10 @@ def _page_lines(page) -> tuple[list[_Line], int]:
     words = page.extract_words(extra_attrs=["fontname", "size"], keep_blank_chars=False, use_text_flow=False)
     n_chars = sum(len(w["text"]) for w in words)
     out: list[_Line] = []
+    mono_cw = _mono_cell(words)
     for col in _columns(words, float(page.width)):
         if col:
-            out.extend(_group_lines(col))
+            out.extend(_group_lines(col, mono_cw))
     # 고정폭(코드) 줄의 들여쓰기: 그 페이지 코드 줄 중 가장 왼쪽을 0칸으로 보고 글자 폭만큼 공백
     mono = [ln for ln in out if ln.mono]
     if mono:

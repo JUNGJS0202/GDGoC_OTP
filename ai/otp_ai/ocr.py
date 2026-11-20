@@ -33,12 +33,16 @@ FIGURE_SYSTEM = f"""당신은 과제 문서 속 그림(스크린샷·도표·사
 {P.INJECTION_RULE}"""
 
 _FENCE = re.compile(r"^```[\w+-]*\s*$")
+UNREADABLE = "[판독 불가]"
+# 모델마다 다른 '못 읽음' 표기를 하나로
+_UNREADABLE_VARIANTS = re.compile(r"[\[(（]\s*(?:판독\s*불가|판독\s*불능|읽을\s*수\s*없음|illegible|unreadable|unclear)\s*[\])）]", re.I)
 _PREAMBLE = re.compile(r"^(다음은|아래는|Here is|Here's|The (image|text) (shows|reads))", re.I)
 
 
 def clean_transcript(text: str) -> list[str]:
     """모델 출력 → 줄. 코드 펜스·인사말 줄을 빼고 앞뒤 빈 줄을 정리한다."""
-    lines = [ln.rstrip() for ln in (text or "").replace("\r\n", "\n").split("\n")]
+    text = _UNREADABLE_VARIANTS.sub(UNREADABLE, text or "")
+    lines = [ln.rstrip() for ln in text.replace("\r\n", "\n").split("\n")]
     lines = [ln for ln in lines if not _FENCE.match(ln.strip())]
     if lines and _PREAMBLE.match(lines[0].strip()) and len(lines) > 1:
         lines = lines[1:]
@@ -60,6 +64,7 @@ class OcrDoc:
     figures: dict[int, list[tuple[int, list[str]]]] = field(default_factory=dict)   # 쪽 → [(그림 번호, 줄)]
     calls: int = 0
     failed: int = 0
+    duplicates: int = 0                            # 같은 그림·쪽이라 받아쓰지 않은 수
 
 
 async def transcribe_image(llm: LLM, png: bytes, *, figure: bool, job_id: str | None, label: str) -> str:
@@ -108,16 +113,25 @@ async def transcribe_inputs(llm: LLM, items: list[tuple[str | None, bytes, bool]
         if not pages:
             continue
         for k, pg in enumerate(pages, 1):
+            if pg.dup_of is not None:   # 앞에서 나온 같은 그림·쪽: 다시 받아쓰지 않음
+                ref = [f"(p.{pg.dup_of[0]}-{pg.dup_of[1]} 그림과 같은 그림)" if doc.kind == "figures"
+                       else f"(p.{pg.dup_of[0]}과 같은 쪽)"]
+                if doc.kind == "figures":
+                    doc.figures.setdefault(pg.page, []).append((pg.index, ref))
+                else:
+                    doc.pages.append(ref)
+                doc.duplicates += 1
+                continue
             if on_progress:
                 await on_progress(f"{name} {'그림' if doc.kind == 'figures' else '페이지'} {k}/{len(pages)} 받아쓰는 중")
             label = f"{pg.page}쪽" + (f" 그림 {pg.index}" if doc.kind == "figures" else "")
             try:
                 text = await transcribe_image(llm, pg.png, figure=doc.kind == "figures", job_id=job_id, label=label)
                 doc.calls += 1
-            except Exception:   # 한 페이지가 실패해도 나머지는 계속 (그 페이지는 [판독 실패])
-                text = "[판독 실패: 이 페이지는 받아쓰지 못했어요]"
+            except Exception:   # 한 페이지가 실패해도 나머지는 계속 (그 페이지·그림은 [판독 불가])
+                text = UNREADABLE
                 doc.failed += 1
-            lines = clean_transcript(text) or ["[판독 불가]"]
+            lines = clean_transcript(text) or [UNREADABLE]
             if doc.kind == "figures":
                 doc.figures.setdefault(pg.page, []).append((pg.index, lines))
             else:

@@ -66,3 +66,36 @@ def test_run_job_ocr_flows_fake(monkeypatch):
     assert run("photo_code.jpg").status == "ready"
     job = run("text_with_figure.pdf")               # 텍스트 PDF 속 그림
     assert job.status == "ready" and "[그림 p.1-1]" in job.source.lines and "$ python3 run.py" in job.source.lines
+
+
+def test_duplicate_figures_are_transcribed_once(monkeypatch):
+    """같은 그림이 여러 쪽에 나오면 한 번만 받아쓰고 나머지는 처음 그림을 가리킨다."""
+    import asyncio
+    from otp_ai.llm import LLM, use_provider
+    from otp_ai.ocr import transcribe_inputs
+    figs = IM.pdf_figures((VO / "dup_figure.pdf").read_bytes())
+    assert [(f.page, f.index, f.dup_of) for f in figs] == [(1, 1, None), (2, 1, (1, 1))]
+    with use_provider("fake"):
+        docs = asyncio.run(transcribe_inputs(LLM(), [("dup.pdf", (VO / "dup_figure.pdf").read_bytes(), False)]))
+    d = docs["dup.pdf"]
+    assert d.calls == 1 and d.duplicates == 1 and d.figures[2] == [(1, ["(p.1-1 그림과 같은 그림)"])]
+    src = ingest_many([("dup.pdf", (VO / "dup_figure.pdf").read_bytes(), False)], ocr=docs)
+    assert src.meta["documents"][0]["ocr_duplicates"] == 1
+
+
+def test_unreadable_is_normalized():
+    from otp_ai.ocr import UNREADABLE, clean_transcript
+    assert clean_transcript("a\n(판독 불능)\n[illegible] b\n（읽을 수 없음）") == ["a", UNREADABLE, f"{UNREADABLE} b", UNREADABLE]
+    assert clean_transcript("") == [] and UNREADABLE == "[판독 불가]"
+
+
+def test_failed_transcription_becomes_unreadable(monkeypatch):
+    import asyncio
+    from otp_ai import ocr
+    from otp_ai.llm import LLM
+
+    async def boom(*a, **k):
+        raise RuntimeError("vision down")
+    monkeypatch.setattr(ocr, "transcribe_image", boom)
+    docs = asyncio.run(ocr.transcribe_inputs(LLM(), [("p.jpg", (VO / "photo_code.jpg").read_bytes(), False)]))
+    assert docs["p.jpg"].pages == [["[판독 불가]"]] and docs["p.jpg"].failed == 1

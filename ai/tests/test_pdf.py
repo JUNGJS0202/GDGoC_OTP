@@ -38,7 +38,7 @@ def test_pdf_two_columns_and_hyphens():
     assert src.meta["documents"][0]["hyphen_joined"] > 0
 
 
-@pytest.mark.parametrize("name,code", [("scanned.pdf", "E_PDF_NO_TEXT"), ("broken.pdf", "E_PDF_INVALID"), ("long_35p.pdf", "E_TOO_LARGE")])
+@pytest.mark.parametrize("name,code", [("scanned.pdf", "E_PDF_NO_TEXT"), ("broken.pdf", "E_PDF_INVALID"), ("long_75p.pdf", "E_TOO_LARGE")])
 def test_pdf_failures(name, code):
     with pytest.raises(IngestError) as e:
         ingest((EP / name).read_bytes(), name)
@@ -62,3 +62,21 @@ def test_run_job_pdf_question_flow_fake(monkeypatch):
     assert job.status == "ready" and len(job.extract.todo_sites) == 4
     assert all(c["kind"] == "question" for c in job.concepts if c["role"] == "task")
     # 스캔 PDF는 4단계부터 받아쓰기로 처리 (tests/test_ocr.py). ingest만 부르면 여전히 E_PDF_NO_TEXT
+
+
+def test_pdf_35_pages_is_accepted_now():
+    """쪽 제한 70쪽 (예전 30쪽). 35쪽은 받되, 외부 API면 로컬로만 처리 (tests/test_limits.py)."""
+    src = ingest((EP / "long_35p.pdf").read_bytes(), "long_35p.pdf")
+    assert [p["page"] for p in src.meta["pages"]][-1] == 35
+
+
+def test_mono_line_spacing_with_proportional_korean():
+    """코드 줄(Menlo) 속 한글은 대체 글꼴(AppleGothic, 비례폭)이라 한글 단어로 칸 폭을 재면
+    공백이 두 배가 된다 → 고정폭 ASCII 단어로 칸 폭을 재고, 반 칸보다 좁은 간격은 붙인다."""
+    from otp_ai.ingest.pdf import _group_lines, _mono_cell
+    W = lambda x0, x1, t, f: {"x0": x0, "x1": x1, "top": 100.0, "bottom": 108.0, "text": t, "fontname": f, "size": 8.0}
+    words = [W(100.0, 128.8, "raise", "Menlo-Regular"), W(134.56, 146.08, "<-", "Menlo-Regular"),
+             W(150.88, 158.48, "쓸", "AppleGothic"), W(165.28, 192.08, "상수와", "AppleGothic"), W(194.08, 199.84, ".", "Menlo-Regular")]
+    cw = _mono_cell(words)
+    assert 4.5 < cw < 6.5
+    assert _group_lines(words, cw)[0].text == "raise <- 쓸 상수와."

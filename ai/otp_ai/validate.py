@@ -16,7 +16,10 @@ BLOCK_TYPES = {"explain", "code_ref", "math", "pitfall", "check",
 ROLES = {"task", "prereq"}
 CATEGORIES = ("requirement", "io", "steps", "caution")       # 코드 task (genres.GENRES["code"].rubric_cats와 같음)
 CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "핵심 단계", "caution": "주의점", "concept": "핵심 개념",
-                  "setup": "가정·기호", "completeness": "빠짐없음", "conclusion": "결론"}       # 뒤 3개: 증명
+                  "setup": "가정·기호", "completeness": "빠짐없음", "conclusion": "결론",
+                  "method": "분석 방법", "assumption": "가정 확인", "interpret": "결과 해석", "limit": "한계",
+                  "structure": "보고서 구성", "result": "결과·비교", "error": "오차 분석"}
+#   setup·completeness·conclusion: 증명(A단계), method·assumption·interpret·limit: 데이터 분석(B단계)
 CATEGORIES_Q = ("requirement", "concept", "steps", "caution")   # 2단계: 글 문제 (genres.GENRES["question"]과 같음, 호환용)
 GENERAL_MAX_RATIO = 2 / 3                                         # 글 문제에서 일반 지식(basis=general) 포인트 상한 (유형별: Genre.general_max)
 _CAT_ALIAS = {"concept": "concept", "concepts": "concept", "핵심 개념": "concept", "개념": "concept", "theory": "concept",
@@ -28,7 +31,19 @@ _CAT_ALIAS = {"concept": "concept", "concepts": "concept", "핵심 개념": "con
               "setup": "setup", "가정": "setup", "가정·기호": "setup", "assumption": "setup", "assumptions": "setup",
               "definitions": "setup", "notation": "setup", "completeness": "completeness", "빠짐없음": "completeness",
               "완전성": "completeness", "base_case": "completeness", "기저": "completeness", "cases": "completeness",
-              "conclusion": "conclusion", "결론": "conclusion"}
+              "conclusion": "conclusion", "결론": "conclusion",
+              "method": "method", "분석 방법": "method", "interpret": "interpret", "interpretation": "interpret",
+              "결과 해석": "interpret", "해석": "interpret", "limit": "limit", "limitation": "limit", "limitations": "limit", "한계": "limit",
+              "structure": "structure", "보고서 구성": "structure", "구성": "structure", "result": "result", "results": "result",
+              "결과": "result", "error": "error", "errors": "error", "오차": "error", "오차 분석": "error"}
+
+
+def _cat(raw: object, concept: dict) -> str | None:
+    """루브릭 범주 이름 → 표준 이름. 이 유형의 범주 이름이면 그대로(데이터 분석의 assumption은 증명의 setup이 아님)."""
+    t = _txt(raw).lower().strip()
+    if t in genre_of(concept).rubric_cats:
+        return t
+    return _CAT_ALIAS.get(t)
 _FENCE_CODE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 KINDS = {"todo", "done", "theory", "question"}
 _RANGE_STR = re.compile(r"L?\s*(\d+)\s*(?:[-~–:,]|to)\s*L?\s*(\d+)|L?\s*(\d+)")
@@ -198,6 +213,18 @@ def normalize_concepts(obj: Any, n_lines: int, max_concepts: int) -> tuple[list[
              "kind": kind, "ranges": ranges, "role": role, "needs": needs}
         if (g := norm_genre(item.get("genre"))):   # v2-0-2: 글 문제의 과제 유형 (목록 밖 값은 버리고 나중에 규칙으로)
             c["genre"] = g
+        ops = item.get("ops")
+        if ops:   # B단계: 데이터 분석 문항이 원하는 연산 (읽을 수 있는 것만, 최대 4개)
+            from .stats import StatsError, parse_op
+            good = []
+            for o in (ops if isinstance(ops, list) else [ops]):
+                try:
+                    parse_op(_txt(o))
+                    good.append(_txt(o))
+                except StatsError:
+                    continue
+            if good:
+                c["ops"] = good[:4]
         out.append(c)
     out = dedupe_concepts(out, notes)
     if len(out) > max_concepts:
@@ -424,7 +451,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
         if question and (_txt(p.get("basis")).lower() == "general" or r is None):
             # 2단계: 원문 밖 일반 지식. 줄은 문제 진술(개념 첫 범위)에 묶어 두고 basis로 구분한다
             pt = {"text": text, "lines": list(concept["ranges"][0]), "basis": "general"}
-            cat = _CAT_ALIAS.get(_txt(p.get("category") or p.get("type")).lower().strip())
+            cat = _cat(p.get("category") or p.get("type"), concept)
             if cat:
                 pt["category"] = cat
             points.append(pt)
@@ -452,7 +479,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
         pt = {"text": text, "lines": list(c)}
         if question:
             pt["basis"] = "source"
-        cat = _CAT_ALIAS.get(_txt(p.get("category") or p.get("type")).lower().strip())
+        cat = _cat(p.get("category") or p.get("type"), concept)
         if cat:
             pt["category"] = cat
         points.append(pt)
@@ -597,7 +624,7 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     ok_bundles: list[dict] | None = None, keep: dict | None = None,
                     source_chars: set[str] | None = None,
                     extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default",
-                    hint_leak_limit: int = 0, problem: str = "") -> Verdict:
+                    hint_leak_limit: int = 0, problem: str = "", calc: list[dict] | None = None) -> Verdict:
     """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}.
     problem: 문제 진술 글 (A단계 유출 규칙이 명제·과제 문장을 빼고 비교할 때 씀).
     hint_leak_limit: 미완성 과제의 힌트 하나에 문장 같은 인라인 코드가 이만큼 이상(그중 대입·제어문 포함)이거나
@@ -666,6 +693,15 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
         if len(der) >= 2 or any(n >= 2 for _, n in der):
             v.reasons.append(f"레슨이나 힌트에 증명의 식 변형이 있습니다 (${der[0][0][:40]}$). 식 변형은 학생이 하게 하고, "
                              "무엇을 보여야 하는지와 쓸 정의만 안내하세요.")
+            v.failed_parts.add(lk_part)
+    # B단계: 데이터 분석의 계산 값 (계수·상관·p값·평균 …). 문제·데이터 요약에 이미 있는 수는 빼고 비교
+    if mode == "task" and "data_values" in g.leak_rules and calc:
+        req = [b.get("text", "") for b in (lesson if "lesson" not in keep else {"blocks": []}).get("blocks", [])
+               if b.get("type") == "requirement" and isinstance(b.get("text"), str)]   # 데이터는 문제 진술에도 결과 값이 없음
+        hit = calc_value_leaks(lk + req, calc, problem)
+        if hit:
+            v.reasons.append(f"레슨이나 힌트에 데이터로 계산한 결과 값이 있습니다 ({hit[0]} ≈ {hit[1]}). 값과 결론은 학생이 계산하게 하고, "
+                             "방법과 순서만 안내하세요.")
             v.failed_parts.add(lk_part)
     # A단계: 외국어 과제의 목표 언어 글 (번역문·빈칸 답·모범 문단)
     if mode == "task" and "target_text" in g.leak_rules:
@@ -978,3 +1014,55 @@ def redact_derivations(bundle: dict, problem: str) -> dict:
     b["lesson"]["blocks"] = blocks
     b["hints"] = [fix(h) for h in b["hints"]]
     return b
+
+
+
+# ------------------------------------------------------------------ B단계: 계산 값 유출
+
+_NUM = re.compile(r"(?<![A-Za-z0-9_.])[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+                  r"(?:\s*[×x*]\s*10\^?\{?[-−]?\d+\}?|[eE][-+]?\d+)?(?![A-Za-z0-9_])")   # 한국어 조사가 바로 붙음 (1.98이에요)
+
+
+def numbers_in(text: str) -> list[float]:
+    """글 속 수: 천 단위 쉼표(1,234), 음수 기호 −, 지수(1.2e-5, 1.2 × 10^-5)."""
+    out = []
+    for m in _NUM.finditer(text or ""):
+        t = m.group().replace("−", "-").replace(",", "")
+        t = re.sub(r"\s*[×x*]\s*10\^?\{?(-?\d+)\}?", r"e\1", t)
+        try:
+            out.append(float(t))
+        except ValueError:
+            continue
+    return out
+
+
+def close(a: float, b: float, rel: float = 0.005) -> bool:
+    """반올림 차이 허용: 상대 0.5% 또는 표기 자릿수 차이 (2.13 vs 2.1347)."""
+    if a == b:
+        return True
+    if abs(b) < 1e-12:
+        return abs(a) < 1e-6
+    return abs(a - b) <= max(rel * abs(b), 0.5 * 10 ** _decimals_floor(a))
+
+
+def _decimals_floor(x: float) -> int:
+    s = f"{x}"
+    if "e" in s or "E" in s:
+        return -12
+    return -(len(s.split(".")[1]) if "." in s else 0)
+
+
+def calc_value_leaks(texts: list[str], calc: list[dict], problem: str = "") -> tuple[str, str] | None:
+    """레슨·힌트 글의 수 중 계산 표의 '의미 있는 값'과 같은 것 → (값 이름, 글의 수). 정수 개수(n·df)와 문제·데이터 요약에 있는 수는 뺀다."""
+    seen = set(round(x, 6) for x in numbers_in(problem))
+    vals = [(c["label"], float(c["value"])) for e in calc for c in e.get("values") or []
+            if isinstance(c.get("value"), (int, float)) and c["value"] == c["value"]
+            and not (float(c["value"]).is_integer() and abs(c["value"]) < 1000) and not c["label"].startswith(("n", "df"))]
+    for t in texts:
+        for x in numbers_in(t):
+            if round(x, 6) in seen or (x.is_integer() and abs(x) < 100):
+                continue
+            for lab, v in vals:
+                if close(x, v, 0.01) and (abs(v) >= 1e-3 or abs(x) < 1e-2):
+                    return lab, f"{x:g}"
+    return None

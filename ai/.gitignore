@@ -30,3 +30,8 @@ eval/results/**/real_*.txt
 samples/real_ocr/
 eval/results/**/gold_*.txt
 eval/results/**/xcrop_*.txt
+# A단계 재측정용 실제 교재·과제 문제와 답안 (저작권): 올리지 않음
+samples/valset_proof_real/
+samples/valset_language_real/
+eval/sets/valset_proof_real.json
+eval/sets/valset_language_real.json

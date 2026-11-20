@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.11.0"
+SCHEMA_VERSION = "ai-0.12.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -57,7 +57,9 @@ Genre = Literal["code", "question", "proof", "lab", "data", "reading", "case", "
 Provider = Literal["local", "gpt", "claude", "fake"]   # LLM 공급자: 로컬(OpenAI 호환 서버) / OpenAI / Anthropic / 가짜(테스트)
 Role = Literal["task", "prereq"]                        # solve 모드만: 풀어야 할 TODO / 선행 개념
 Category = Literal["requirement", "io", "steps", "caution", "concept",
-                   "setup", "completeness", "conclusion"]   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+                   "setup", "completeness", "conclusion",
+                   "method", "assumption", "interpret", "limit",     # ai-0.12.0 데이터 분석(genre=data): 분석 방법 / 가정 확인 / 결과 해석 / 한계
+                   "structure", "result", "error"]                   # ai-0.12.0 실험 보고서(genre=lab): 보고서 구성 / 결과·비교 / 오차 분석 (+ conclusion)   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
                                                                          # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
@@ -184,6 +186,8 @@ class Concept(Model):
     used_by: list[Id] = Field(default_factory=list)   # (prereq) 이 개념을 쓰는 task id
     origin: Literal["rule", "split"] | None = None    # 규칙으로 추가된 TODO 개념 / 함수별로 나뉜 개념
     genre: Genre | None = None                   # ai-0.9.0. solve 모드의 task만: todo → "code", 글 문제 → 추출 호출이 판별(없으면 규칙, 그래도 없으면 "question")
+    ops: list[str] | None = None                 # ai-0.12.0. genre data·lab만: 이 문항이 요구하는 계산 (예: "ols(y=score, x=[hours])",
+                                                 #  "error(col=4*pi^2*L/T^2, true=9.80)"). 우리 코드가 계산해 Rubric.calc로 붙인다
 
     @model_validator(mode="after")
     def _check(self) -> Concept:
@@ -319,6 +323,22 @@ class RubricPoint(Model):
                                                  # (general이면 lines는 문제 진술 범위에 묶어 둔 값. 화면은 "일반 지식"으로 표시)
 
 
+class CalcValue(Model):
+    label: str                                   # 값 이름 (예: "계수 hours", "R²", "p (Welch)", "상대 오차(%)")
+    value: float
+
+
+class CalcResult(Model):
+    """ai-0.12.0: 데이터 분석·실험 보고서 문항의 계산 결과 하나 (otp_ai.stats). 채점·답안 점검에만 쓰고 레슨에는 쓰지 않는다."""
+
+    op: str                                      # describe | group_mean | pearson | spearman | ols | ttest | paired_t | chi2 | error (계산 실패면 원래 연산 문자열)
+    args: dict[str, Any] = Field(default_factory=dict)
+    values: list[CalcValue] = Field(default_factory=list)
+    text: str | None = None                      # 사람이 읽는 요약 (채점 프롬프트에 들어감)
+    table: str | None = None                     # 계산에 쓴 데이터 문서 이름
+    error: str | None = None                     # 계산하지 못한 이유 (열 이름이 없음 등)
+
+
 class Rubric(Model):
     """개념 하나의 설명 과제와 채점 기준."""
 
@@ -326,6 +346,7 @@ class Rubric(Model):
     task: str                                    # 설명하기 화면에 보여 줄 과제 문구 (프론트의 explain_task.prompt)
     points: list[RubricPoint] = Field(min_length=2, max_length=7)   # full 2~6개, task 3~7개, prereq 2~6개 (검증 강도 normal)
     misconceptions: list[str] = Field(default_factory=list, max_length=3)   # 흔한 오해
+    calc: list[CalcResult] | None = None         # ai-0.12.0 genre data·lab: 우리 코드가 데이터로 계산한 결과 (학생에게 보여 주지 않음)
 
     @model_validator(mode="after")
     def _check(self) -> Rubric:
@@ -478,6 +499,8 @@ class CheckItem(Model):
 
     id: str                                      # nonempty, length_chars, length_words, length_sentences, … / ai-0.10.0: proof_method,
                                                  # proof_base, proof_hyp, proof_step, proof_contra, proof_contrapos, proof_conclusion, target_lang
+                                                 # ai-0.12.0: data_numbers(학생 수치 ↔ 계산 결과, 값 이름만 알려 줌), lab_sections, lab_sigfigs,
+                                                 #  lab_units, lab_error_source
     ok: bool | None                              # None = 확인할 수 없음
     text: str
 
@@ -485,7 +508,9 @@ class CheckItem(Model):
 class SubmissionIssue(Model):
     quote: str | None = None                     # 학생 답안에서 문제가 있는 부분 (답안에 실제로 있는 글만)
     text: str
-    type: Literal["grammar", "vocabulary", "spelling", "meaning", "style", "logic"] | None = None   # ai-0.10.0 (외국어 오류 종류 등)
+    type: Literal["grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # ai-0.10.0 (외국어 오류 종류 등)
+                  "number", "interpretation", "method", "assumption",               # ai-0.12.0 데이터 분석
+                  "structure", "error", "unit", "conclusion"] | None = None          # ai-0.12.0 실험 보고서
 
 
 class ProofStep(Model):

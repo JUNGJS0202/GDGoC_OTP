@@ -770,6 +770,7 @@ def _office_part(name: str, kind: str, raw: bytes, text: str, ocr=None) -> list[
     parts = []
     for tb in tables:
         lines, meta = OF.table_lines(tb)
+        meta["_table"] = (tb.header, tb.rows)   # B단계: 계산용 원본 표 (Source.tables로만, 저장·직렬화 안 함)
         parts.append(_Part(tb.name, "data", None, lines, [Segment("text", 1, len(lines), "데이터")], meta))
     return parts
 
@@ -859,4 +860,21 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
     src.chunks = chunk(src)
     src.meta["n_lines"] = len(src.lines)
     src.meta["n_chunks"] = len(src.chunks)
+    src.tables = {p.name: p.meta["_table"] for p in parts if "_table" in p.meta}   # B단계 (dataclass 필드가 아님 → 저장 안 됨)
     return src
+
+
+def data_tables(items: list[tuple[str | None, bytes, bool]]) -> dict[str, tuple[list[str], list[list[str]]]]:
+    """B단계: 업로드 파일 중 데이터 파일(.csv .tsv .xlsx)의 원본 표 {문서 이름: (열 이름, 행)}.
+    저장된 원문을 다시 불러온 뒤(서버 재시작 등) 계산 표를 만들 때 쓴다."""
+    out: dict = {}
+    for name, raw, pasted in items:
+        if raw is None or not name or PurePath(name).suffix.lower() not in (".csv", ".tsv", ".xlsx"):
+            continue
+        try:
+            for p in _parts_of(raw, name, pasted):
+                if "_table" in p.meta:
+                    out[p.name] = p.meta["_table"]
+        except IngestError:
+            continue
+    return out

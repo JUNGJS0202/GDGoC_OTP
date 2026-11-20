@@ -205,3 +205,31 @@ def test_photo_job_matches_contract(llm_and_calls):
     assert "ocr_orient" in purposes and purposes.count("ocr") == 2   # 받아쓰기 + 교차 확인 띠
     for rec in calls:
         S.LLMCallRecord.model_validate(rec)
+
+
+@pytest.mark.parametrize("folder,md,data,label", [
+    ("valset_data", "tasks_penguins.md", "penguins.csv", "## 문항 1"),
+    ("valset_lab", "guide_pendulum.md", "pendulum.csv", "## 보고서 과제"),
+])
+def test_data_lab_bundle_and_check_match_contract(llm_and_calls, folder, md, data, label):
+    """ai-0.12.0: 데이터 분석·실험 보고서 — Concept.ops, Rubric.calc(우리 코드가 계산), 새 범주, data_numbers·lab_* 점검."""
+    import json
+    from otp_ai import check_submission
+    from otp_ai.generate import generate_bundle
+    from otp_ai.ingest.source import ingest_many
+    llm, _ = llm_and_calls
+    d = ROOT / "samples" / folder
+    src = ingest_many([(md, (d / md).read_bytes(), False), (data, (d / data).read_bytes(), False)])
+    spec = json.loads((ROOT / "eval" / "sets" / f"{folder}.json").read_text())
+    lab = next(x for a in spec["assignments"] if a["md"] == md for x in a["labels"] if x["find"] == label)
+    i = next(k for k, ln in enumerate(src.lines, 1) if ln == label)
+    c = {"id": "c1", "order": 1, "name": lab["name"], "summary": "s", "kind": "question", "role": "task", "ranges": [[i, i + 1]],
+         "genre": lab["genre"], "ops": lab["ops"], "needs": [], "used_by": []}
+    S.Concept.model_validate(c)
+    b, _, _ = asyncio.run(generate_bundle(llm, src, c, [c], "explain", None, [], "j"))
+    m = S.Bundle.model_validate({"lesson": b["lesson"], "rubric": b["rubric"], "hints": b["hints"]})
+    assert m.rubric.calc and m.rubric.calc[0].values and not m.rubric.calc[0].error
+    answers = json.loads((d / "answers.json").read_text())[lab["answers"]]
+    wrong = next(v["text"] for k, v in answers.items() if k in ("numbers", "wrong_value", "sigfig"))
+    r = S.SubmissionCheck.model_validate(asyncio.run(check_submission(llm, src, c, b["rubric"], wrong, job_id="j")))
+    assert any(x.ok is False for x in r.deterministic) and r.verdict != "looks_correct"

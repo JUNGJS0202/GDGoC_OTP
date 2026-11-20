@@ -847,3 +847,22 @@ v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴
 | 저해상도 8장 (긴 변 1000px·흐림·JPEG 30) | 0.458 | 0.208 | 0.235 — 크게 틀린 3장(0.77·0.49·0.10)은 모두 `[확인 필요]` |
 
 방향 판별: 실제 사진 59장 중 57장(틀린 2장은 '돌리지 않음'으로 나옴), 사진당 호출 2.08번. 도표(논리회로 교재 그림 8 + 사진 속 도표 1): 옮겨야 할 항목 46/47. 실제 스캐너로 스캔한 시험지 2쪽: CER 0.053. 정상 쪽이 교차 확인에 잘못 걸린 경우 0/16. 평가 [eval/ocr_gold.py](eval/ocr_gold.py), [eval/orient_eval.py](eval/orient_eval.py). 한계: 손글씨 세트 없음, 정답은 모델 초안을 사람이 고친 것, 교차 확인은 쪽 가운데만 봄(위·아래만 지어내면 못 잡음).
+
+## v2 변경 사항 4: 데이터 분석·실험 보고서 (ai-0.12.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 계산 모듈 `otp_ai/stats.py` | 기술 통계·그룹 평균·피어슨·스피어먼·다중 OLS·t검정(Welch/등분산·대응)·카이제곱·`error`(측정 평균·표준오차·상대 오차). 의존성 없음(표준 라이브러리), 열 대신 식(`4*pi^2*L/T^2`)도 받음(AST 화이트리스트) | 없음 |
+| 연산 추출 | 추출 호출이 genre `data`·`lab` 문항에 `ops`(예: `ols(y=score, x=[hours])`)를 냄 | `Concept.ops` |
+| 계산 결과 | 번들 생성 때 원본 표로 계산해 `rubric.calc`에 붙임. 채점·답안 점검에만 쓰고 학생에게 보이지 않음. 레슨·힌트에 계산 값이 있으면 반려 | `Rubric.calc`(`CalcResult`, `CalcValue`) |
+| 데이터 분석 프로파일 (`genre="data"`) | 레슨: 문항이 원하는 것 → 쓸 분석 방법 → 분석 순서 → 흔한 실수(인과 혼동, p값 오해). 범주 method·assumption·interpret·limit | `Category`에 4개 |
+| 실험 보고서 프로파일 (`genre="lab"`) | 레슨: 요구 → 쓸 식·오차 계산 → 보고서 순서 → 흔한 실수. 범주 structure·result·error·conclusion | `Category`에 3개 |
+| 결정적 점검 | `data_numbers`(학생 수치 ↔ 계산 결과, 값 이름만 알려 줌), `lab_sections`·`lab_sigfigs`·`lab_units`·`lab_error_source` | `CheckItem.id` |
+| 답안 점검 이슈 종류 | number·interpretation·method·assumption, structure·error·unit·conclusion | `SubmissionIssue.type` |
+
+**백엔드·프론트 할 일:** ① **원본 표:** `Source.tables`는 저장되지 않는 속성이라, 저장된 원문으로 data·lab 번들을 다시 만들 때(재시도·재생성) `otp_ai.ingest.source.data_tables(업로드 파일 목록)`을 `src.tables`에 넣고 부를 것 (`run_job` 안에서는 자동) ② `rubric.calc`는 학생 화면에 보여 주지 않기(정답) ③ 범주 이름: method 분석 방법, assumption 가정 확인, interpret 결과 해석, limit 한계, structure 보고서 구성, result 결과·비교, error 오차 분석 ④ 레슨 블록 제목: data는 tools "쓸 분석 방법"·approach "분석 순서", lab은 tools "쓸 식·오차 계산"·approach "보고서 순서" ⑤ 이슈 종류 라벨(수치·해석·방법·가정·구성·오차·단위·결론).
+
+**평가 (로컬 모델, 목업):** 데이터 분석 — 공개 데이터 4종(펭귄 CC0, UCI 학생 성적·자전거 대여·와인 품질 CC BY 4.0, `samples/valset_data/LICENSES.md`), 12문항 × 답안 3개. 추출(유형·연산·열) 12/12, 번들 12/12, 맞는 답안 10/12, 틀린 답안 통과 0/24, 심은 오류(수치·인과·p값 오해·부호·왜도) 24/24. 실험 보고서 — 직접 만든 실험 4개(진자·옴·자유 낙하·적정), 번들 4/4, 맞는 초안 3/4, 틀린 초안 통과 0/8, 심은 오류 7/8. 평가 `eval/genre_a_eval.py --set data|lab --extract`.
+
+**A단계 실제 문제 재측정:** 사용자 교재·과제의 증명 12문제(답안 36): 맞는 증명 12/12, 틀린 증명 통과 0/24. 교재 사진의 외국어 과제 5개(답안 10): 깨끗한 답안 4/4, 심은 오류 14/14. (문제는 저작권 때문에 저장소에 없음)
+

@@ -487,6 +487,8 @@ def assign_genres(cs: list[dict], src: Source) -> None:
         elif not c.get("genre"):
             text = "\n".join(ln for s, e in c["ranges"] for ln in src.lines[s - 1:e])
             c["genre"] = rule_genre(text) or "question"
+        if c.get("genre") not in ("data", "lab"):   # B단계: 연산 목록은 데이터 분석·실험 보고서 문항에만
+            c.pop("ops", None)
 
 
 # ------------------------------------------------------------------ [5][6] 번들 원문 범위
@@ -617,6 +619,9 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     fake_meta = {"concept": concept, "n_lines": src.n_lines, "lines": src.lines}
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
     problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
+    calc = concept_calc(src, concept) if mode == "task" else []   # B단계: 데이터 분석 문항의 계산 표
+    if calc:   # 데이터 요약 줄의 수(평균 등)와 과제 글에 주어진 수(이론값·장치 값)는 학생도 보는 값이라 유출로 세지 않음
+        problem += "\n" + "\n".join(ln for d in src.documents for ln in src.lines[d.start - 1:d.end])
     for attempt in range(1, total + 1):
         if attempt > 1 and on_regen:
             await on_regen(attempt)
@@ -647,19 +652,19 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode, settings.hint_leak_limit, problem)
+                            allowed_extra, mode, settings.hint_leak_limit, problem, calc)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode, settings.hint_leak_limit, problem)
+                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2
         if not v.ok and attempt == total and v.bundle and v.reasons and all(x.startswith(PROOF_LEAK_PREFIX) for x in v.reasons):
             # A단계: 마지막 시도까지 증명 식 변형 유출로만 반려 → 그 식을 지우고 다시 검증 (A2 실측: p3 '2^{k+1} = 2·2^k'를 매번 씀)
             v2 = validate_bundle(redact_derivations(v.bundle, problem), concept, src.n_lines, settings.validation, ok_bundles, keep,
-                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem)
+                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc)
             if v2.ok:
                 v2.absorbed = v.absorbed + ["proof_redact"]
                 v = v2
@@ -671,9 +676,46 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
             await on_attempt(AttemptRecord(attempt, "ok" if v.ok else "reject", v.reasons,
                                            res.fixes + v.absorbed, res.raw), v)
         if v.ok:
+            if calc:
+                v.bundle["rubric"]["calc"] = calc   # 채점·점검에서만 씀 (레슨에는 없음)
             return v.bundle, [], attempt
         reasons, last_v = v.reasons[:8], v
     return None, reasons, total
+
+
+def concept_calc(src: Source, concept: dict) -> list[dict]:
+    """B단계: 개념의 ops를 원본 표로 계산 → [{op, args, values, text, table}] (계산 못 한 연산은 error만).
+    표는 ops의 열 이름이 모두 있는 첫 데이터 문서."""
+    from .stats import StatsError, compute, expr_columns, parse_op
+    tables = getattr(src, "tables", None) or {}
+    if concept.get("genre") not in ("data", "lab") or not concept.get("ops") or not tables:
+        return []
+    out = []
+    for o in concept["ops"]:
+        try:
+            op = parse_op(o)
+        except StatsError as e:
+            out.append({"op": o, "error": str(e)})
+            continue
+        cols = [x for k, v in op.args.items() if k not in ("true", "groups") for x in (v if isinstance(v, list) else [v]) if x]
+
+        def has(h, c):   # 열 이름 또는 열로 된 식 (실험 보고서: 4*pi^2*L/T^2)
+            try:
+                return c.lower() in [x.strip().lower() for x in h] or bool(expr_columns(c, h))
+            except StatsError:
+                return False
+        name = next((n for n, (h, _) in tables.items() if all(has(h, c) for c in cols)), None)
+        if name is None:
+            out.append({"op": o, "error": "열 이름이 데이터에 없습니다: " + ", ".join(cols)})
+            continue
+        try:
+            r = compute(op, *tables[name])
+            r["table"] = name
+            out.append(r)
+        except StatsError as e:
+            out.append({"op": o, "error": str(e)})
+    return out
+
 
 
 __all__ = ["ExtractResult", "finalize_solve", "extract_concepts", "generate_bundle", "ExtractError", "LLMError", "estimate_tokens", "plan_parts"]

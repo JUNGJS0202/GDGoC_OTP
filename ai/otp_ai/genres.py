@@ -66,6 +66,27 @@ GENRES: dict[str, Genre] = {g.name: g for g in (
           ask_rule="ASK_LANGUAGE_RULE", grade_note="LANGUAGE_GRADE_NOTE", checker="target_lang",
           submit_note="LANGUAGE_SUBMIT_NOTE", fix_words=8, submit_leak_hits=15,   # 번역 루브릭은 원문 구절을 담아 댓글과 겹침 (A1: 댓글 과다 삭제)
           block_labels={"tools": "쓸 표현·문법", "approach": "구성"}),
+    # B단계: 데이터 분석. 레슨 = 문항이 원하는 것 → 분석 방법 → 분석 순서 → 흔한 실수. 값은 우리 코드가 계산(rubric.calc)
+    Genre("data", "데이터 분석", "question", "DATA_TASK_SYSTEM",
+          "데이터 분석 레슨", ("requirement", "tools", "approach"), "requirement → tools(분석 방법) → approach(분석 순서) → pitfall",
+          ("method", "assumption", "interpret", "limit"),
+          {"requirement": "method", "concept": "method", "io": "method", "steps": "interpret", "caution": "limit",
+           "setup": "method", "completeness": "assumption", "conclusion": "interpret"},
+          ("방향", "방법", "분석 순서"), general_basis=True, general_max=0.8,
+          leak_rules=("data_values", "answer_sentence"), leak_cats=("interpret", "limit"),
+          ask_rule="ASK_DATA_RULE", grade_note="DATA_GRADE_NOTE", checker="data_numbers",
+          submit_note="DATA_SUBMIT_NOTE", block_labels={"tools": "쓸 분석 방법", "approach": "분석 순서"}),
+    # B단계: 실험 보고서. 데이터 분석과 같은 계산 표(error 연산: 측정 평균·표준오차·상대 오차) + 보고서 결정적 점검
+    Genre("lab", "실험 보고서", "question", "LAB_TASK_SYSTEM",
+          "실험 보고서 레슨", ("requirement", "tools", "approach"), "requirement → tools(식·오차 계산) → approach(보고서 순서) → pitfall",
+          ("structure", "result", "error", "conclusion"),
+          {"requirement": "structure", "concept": "result", "io": "structure", "steps": "result", "caution": "error",
+           "method": "result", "assumption": "error", "interpret": "result", "limit": "error", "setup": "structure",
+           "completeness": "structure"},
+          ("방향", "식·오차 계산", "보고서 순서"), general_basis=True, general_max=0.8,
+          leak_rules=("data_values", "answer_sentence"), leak_cats=("result", "conclusion"),
+          ask_rule="ASK_LAB_RULE", grade_note="LAB_GRADE_NOTE", checker="lab_report",
+          submit_note="LAB_SUBMIT_NOTE", block_labels={"tools": "쓸 식·오차 계산", "approach": "보고서 순서"}),
 )}
 
 

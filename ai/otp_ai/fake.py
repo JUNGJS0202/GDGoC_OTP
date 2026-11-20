@@ -72,6 +72,28 @@ def _question_bundle(c: dict) -> dict:
     }
 
 
+def _data_bundle(c: dict) -> dict:
+    """B단계: 데이터 분석 유형 가짜 번들 (requirement → tools → approach → pitfall, 범주 method·assumption·interpret·limit)."""
+    s, e = c["ranges"][0]
+    return {
+        "lesson": {"title": c["name"], "blocks": [
+            {"type": "requirement", "text": f"{c['name']}: 어떤 변수 사이의 관계를 보는지 정리해 봐요."},
+            {"type": "tools", "items": [{"name": "단순 선형 회귀", "why": "한 변수로 다른 변수를 예측할 때"}]},
+            {"type": "approach", "steps": ["결측·이상값을 확인한다", "회귀를 적합한다", "잔차로 가정을 확인한다", "계수의 뜻을 해석한다"]},
+            {"type": "pitfall", "text": "상관이나 회귀 계수를 인과로 읽기 쉬워요."},
+            {"type": "code_ref", "lines": [s, e], "note": "문항"},
+        ]},
+        "rubric": {"task": f"{c['name']}을(를) 어떻게 분석하고 해석할지 설명해 보세요",
+                   "points": [{"category": "method", "basis": "source", "text": "알맞은 분석 방법과 변수를 고른다", "lines": [s, e]},
+                              {"category": "assumption", "basis": "general", "text": "선형성·잔차 가정을 확인한다"},
+                              {"category": "interpret", "basis": "general", "text": "기울기의 부호와 단위를 해석한다"},
+                              {"category": "limit", "basis": "general", "text": "관계가 인과를 뜻하지 않음을 밝힌다"}],
+                   "misconceptions": ["상관을 인과로 해석"]},
+        "hints": ["무엇으로 무엇을 예측하는 문항인지 적어 보세요.", "두 수 변수의 관계면 회귀를 생각해 보세요.",
+                  "데이터 확인 → 적합 → 가정 확인 → 해석 순서로 해 보세요."],
+    }
+
+
 def _proof_bundle(c: dict) -> dict:
     """A단계: 증명 유형 가짜 번들 (requirement → tools → strategy → goals → pitfall, 범주 setup·steps·completeness·conclusion)."""
     s, e = c["ranges"][0]
@@ -144,6 +166,12 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
         if meta["concept"].get("genre") == "proof":
             return json.dumps(_proof_bundle(meta["concept"]), ensure_ascii=False)
+        if meta["concept"].get("genre") in ("data", "lab"):
+            b = _data_bundle(meta["concept"])
+            if meta["concept"].get("genre") == "lab":   # 실험 보고서 범주
+                for pt, cat in zip(b["rubric"]["points"], ("structure", "result", "error", "conclusion")):
+                    pt["category"] = cat
+            return json.dumps(b, ensure_ascii=False)
         if meta["concept"].get("kind") == "question":
             return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)
         return json.dumps(_task_bundle(meta["concept"]), ensure_ascii=False)

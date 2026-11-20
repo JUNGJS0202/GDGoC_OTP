@@ -27,7 +27,7 @@ def _proof_concept(rng=(1, 1)):
 def test_profiles():
     assert genre_of({"genre": "proof", "kind": "question"}).rubric_cats == ("setup", "steps", "completeness", "conclusion")
     assert genre_of({"genre": "language", "kind": "question"}).checker == "target_lang"
-    assert genre_of({"genre": "lab", "kind": "question"}).name == "question"   # 프로파일 없는 유형은 아직 글 문제
+    assert genre_of({"genre": "reading", "kind": "question"}).name == "question"   # 프로파일 없는 유형은 아직 글 문제 (B단계에 lab·data 추가)
 
 
 def test_target_lang():

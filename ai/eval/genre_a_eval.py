@@ -28,11 +28,15 @@ sys.path.insert(0, str(ROOT))
 
 from otp_ai.generate import generate_bundle  # noqa: E402
 from otp_ai.grading import check_submission  # noqa: E402
-from otp_ai.ingest.source import ingest  # noqa: E402
+from otp_ai.ingest.source import ingest, ingest_many  # noqa: E402
 from otp_ai.llm import LLM, use_provider  # noqa: E402
 from eval.run_eval import resolve_label  # noqa: E402
 
-SETS = {"proof": ("valset_proof.json", "valset_proof"), "language": ("valset_language.json", "valset_language")}
+SETS = {"proof": ("valset_proof.json", "valset_proof"), "language": ("valset_language.json", "valset_language"),
+        # A단계 재측정: 사용자 자료의 실제 문제 (git 제외)
+        "proof_real": ("valset_proof_real.json", "valset_proof_real"), "language_real": ("valset_language_real.json", "valset_language_real"),
+        # B단계: 데이터 분석 (과제 글 + 공개 데이터 파일, 답안은 make_answers.py가 계산으로 만든 것)
+        "data": ("valset_data.json", "valset_data"), "lab": ("valset_lab.json", "valset_lab")}
 
 # 증명: 틀린 이유를 짚었는지 (점검 글 전체에서 찾음)
 FLAW_PAT = {
@@ -51,6 +55,18 @@ def problem_text(src, rng) -> str:
 def load_items(set_name: str):
     spec_name, d = SETS[set_name]
     spec = json.loads((ROOT / "eval" / "sets" / spec_name).read_text())
+    if "assignments" in spec:   # B단계: 과제 글 + 데이터 파일 여러 개 → 문서 리스트 (계산용 원본 표가 Source.tables에 붙음)
+        answers = json.loads((ROOT / "samples" / d / "answers.json").read_text())
+        items = []
+        for a in spec["assignments"]:
+            files = [a["md"]] + a["data"]
+            src = ingest_many([(f, (ROOT / "samples" / d / f).read_bytes(), False) for f in files])
+            for i, lab in enumerate(a["labels"], 1):
+                rng = resolve_label(src.lines, lab)
+                c = {"id": f"c{i}", "name": lab["name"], "summary": lab["name"], "kind": "question", "role": "task",
+                     "ranges": [list(rng)], "genre": lab["genre"], "ops": lab.get("ops") or [], "needs": [], "used_by": []}
+                items.append({"file": a["md"], "label": lab, "src": src, "concept": c, "answers": answers.get(lab["answers"], {})})
+        return items
     answers = importlib.import_module(f"samples.{d}.answers").ANSWERS
     items = []
     for f in spec["files"]:
@@ -154,7 +170,7 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
         L.append("")
     if not rows:
         return "\n".join(L) + "\n"
-    if set_name == "proof":
+    if set_name.startswith("proof"):
         by = collections.defaultdict(list)
         for r in rows:
             by[r["answer"]].append(r)
@@ -180,14 +196,17 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
         by = collections.defaultdict(list)
         for _, p in pl:
             by[p["type"]].append(p["found"])
-        L += ["## 외국어 답안 점검", "", f"- 심은 오류 탐지: {sum(p['found'] for _, p in pl)}/{len(pl)}",
+        L += [{"data": "## 데이터 분석 답안 점검", "lab": "## 실험 보고서 초안 점검"}.get(set_name, "## 외국어 답안 점검"), "",
+              f"- 심은 오류 탐지: {sum(p['found'] for _, p in pl)}/{len(pl)}",
               "- 종류별: " + ", ".join(f"{k} {sum(v)}/{len(v)}" for k, v in sorted(by.items())),
               f"- 깨끗한 답안의 문법·철자 지적(오탐 후보): {sum(r['fp_issues'] or 0 for r in rows if r['answer'] == 'clean')}개 / "
               f"답안 {sum(1 for r in rows if r['answer'] == 'clean')}개", "",
               "| 문제 | 답안 | 판정 | 기대 | 탐지 | 이슈 |", "| --- | --- | --- | --- | --- | --- |"]
-        exp = {"clean": ("looks_correct",), "errors": ("needs_work", "incomplete"), "wrong_lang": ("incomplete",)}
+        exp = {"clean": ("looks_correct",), "errors": ("needs_work", "incomplete"), "wrong_lang": ("incomplete",),
+               "correct": ("looks_correct",), "good": ("looks_correct",)}   # B단계: 맞는 답안, 나머지(numbers·causal·pvalue·sign·skew)는 아래 기본값
+        exp = collections.defaultdict(lambda: ("needs_work", "incomplete"), exp)
         for r in rows:
-            ok = r["verdict"] in exp.get(r["answer"], ())
+            ok = r["verdict"] in exp[r["answer"]]
             L.append(f"| {r['key']} {r['name']} | {r['answer']} | {r['verdict']} | {'예' if ok else '**아니오**'} | "
                      f"{sum(p['found'] for p in r['planted'])}/{len(r['planted'])} | {len(r['issues'])} |")
         L += ["", "## 이슈 목록 (직접 쓴 답안이라 실어도 됨)", ""]
@@ -198,6 +217,46 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
     return "\n".join(L) + "\n"
 
 
+async def extract_eval(items, provider: str) -> list[dict]:
+    """B단계: 과제 글 + 데이터로 추출 → 문항마다 genre=data와 ops(연산 이름·열)가 라벨과 맞는지."""
+    from otp_ai.generate import extract_concepts
+    from otp_ai.stats import parse_op
+    rows, seen = [], set()
+    for it in items:
+        if id(it["src"]) in seen:
+            continue
+        seen.add(id(it["src"]))
+        labs = [x for x in items if x["src"] is it["src"]]
+        with use_provider(provider):
+            ex = await extract_concepts(LLM(None), it["src"], None, f"B-extract-{it['file']}", scope="solve")
+        tasks = [c for c in ex.concepts if c.get("role") == "task"]
+
+        def norm(x):   # 9.8과 9.80, 공백 차이는 같게
+            try:
+                return f"{float(x):g}"
+            except ValueError:
+                return x.lower().replace(" ", "")
+
+        def key(o):
+            op = parse_op(o)
+            return op.name, tuple(sorted((k, tuple(sorted(norm(x) for x in v)) if isinstance(v, list) else norm(v))
+                                         for k, v in op.args.items()))
+        for lab in labs:
+            r0 = lab["concept"]["ranges"][0]
+            c = next((c for c in tasks if any(s <= r0[1] and r0[0] <= e for s, e in c["ranges"])), None)
+            want = {key(o) for o in lab["label"].get("ops") or []}
+            got = set()
+            for o in (c or {}).get("ops") or []:
+                try:
+                    got.add(key(o))
+                except Exception:
+                    pass
+            rows.append({"key": lab["label"]["answers"], "found": c is not None, "genre": (c or {}).get("genre"), "want_genre": lab["label"]["genre"],
+                         "ops": (c or {}).get("ops"), "ops_ok": bool(want) and want <= got, "op_name_ok": {w[0] for w in want} <= {g[0] for g in got}})
+            print(f"extract {lab['label']['answers']:5s} genre={rows[-1]['genre']} ops={rows[-1]['ops']} ok={rows[-1]['ops_ok']}", flush=True)
+    return rows
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--set", choices=list(SETS), required=True)
@@ -205,11 +264,15 @@ def main() -> None:
     ap.add_argument("--tag", default=None)
     ap.add_argument("--bundles", default=None, help="이전 실행의 bundles.json (번들 생성 건너뜀)")
     ap.add_argument("--only", default=None, help="bundles | checks")
+    ap.add_argument("--extract", action="store_true", help="B단계: 추출(genre·ops)도 잰다")
     a = ap.parse_args()
     started = datetime.now()
     out = ROOT / "eval" / "results" / f"{started:%Y%m%d_%H%M%S}_{a.tag or 'A_' + a.set}"
     out.mkdir(parents=True)
     items = load_items(a.set)
+    ext = asyncio.run(extract_eval(items, a.provider)) if a.extract else []
+    if ext:
+        (out / "extract.json").write_text(json.dumps(ext, ensure_ascii=False, indent=1))
     if a.bundles:
         bundles = json.loads(Path(a.bundles).read_text())
     else:
@@ -217,7 +280,13 @@ def main() -> None:
         (out / "bundles.json").write_text(json.dumps(bundles, ensure_ascii=False, indent=1))
     rows = [] if a.only == "bundles" else asyncio.run(run_checks(items, bundles, a.provider))
     (out / "results.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
-    (out / "report.md").write_text(report(a.set, {} if a.bundles else bundles, rows, started.isoformat(timespec="seconds"), a.provider))
+    rep = report(a.set, {} if a.bundles else bundles, rows, started.isoformat(timespec="seconds"), a.provider)
+    if ext:
+        rep += ("\n## 추출 (genre·ops)\n\n"
+                f"- 문항 찾음 {sum(r['found'] for r in ext)}/{len(ext)}, genre 맞음 {sum(r['genre'] == r['want_genre'] for r in ext)}/{len(ext)}, "
+                f"연산 종류 맞음 {sum(r['op_name_ok'] for r in ext)}/{len(ext)}, 연산·열까지 맞음 {sum(r['ops_ok'] for r in ext)}/{len(ext)}\n\n"
+                + "\n".join(f"- {r['key']}: genre={r['genre']} ops={r['ops']}" for r in ext) + "\n")
+    (out / "report.md").write_text(rep)
     print("→", out / "report.md")
 
 

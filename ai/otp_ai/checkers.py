@@ -71,7 +71,8 @@ def basic(src, concept: dict, text: str) -> list[dict]:
 
 # ------------------------------------------------------------------ A단계: 증명 모양 (proof_shape)
 _IND = re.compile(r"귀납|induction|inductive", re.I)
-_BASE = re.compile(r"기저|base case|\bbasis\b|초기(화|:|조건| 조건|에)|첫 (회차|반복) 전|처음에는|처음엔|initiali[sz]ation|(?<![A-Za-z])[nkm]\s*=\s*\d+(?!\d)\s*(일 ?때|인 경우|이면|에서|:|,|\)|$)|"
+_BASE = re.compile(r"기저|base case|\bbasis\b|초기(화|:|조건| 조건|에)|첫 (회차|반복) 전|처음에는|처음엔|initiali[sz]ation|(?<![A-Za-z])[nkm]\s*=\s*\d+(?!\d)\s*(일 ?때|인 경우|이면|에서|은|는|:|,|\)|$)|"
+                   r"[a-zA-Z]\s*[₀₁₂_]?\{?[01]\}?\s*=\s*\d+\s*(이다|=|로 둔다|로 놓는다)|"
                    r"\b(when|for|if)\s+[nkm]\s*=\s*\d|(?<![A-Za-z])P\s*\(\s*\d+\s*\)", re.I | re.M)   # \b는 한글을 글자로 봐서 안 씀
 _HYP = re.compile(r"귀납 ?가정|inductive hypothesis|induction hypothesis|\bI\.?H\.?\b|가정하(자|면|고|여)|가정한다|가정할|"
                   r"(다|라)고 하자|이라 하자|고 두자|"
@@ -147,10 +148,168 @@ def target_lang_check(src, concept: dict, text: str) -> list[dict]:
     return [{"id": "target_lang", "ok": ok, "text": f"목표 언어({name})로 썼는지: {name} 글자 {ratio:.0%}{note}."}]
 
 
+# ------------------------------------------------------------------ B단계: 학생 수치 ↔ 계산 표 (data_numbers)
+_ALPHA = {0.05, 0.01, 0.001, 0.1, 0.5}                    # 유의수준·관례 상수 (p값과 비교하지 않음)
+_SIGNLESS = ("평균 차", "t (Welch)", "t (등분산)", "t")    # 그룹 순서에 따라 부호가 바뀌는 값
+_NEG_WORDS = re.compile(r"줄어|감소|낮아|낮다|작아|떨어|decreas|lower|drop|fall", re.I)
+# 값 이름 → 학생 글에서 그 값 앞에 오는 말. '틀린 값'은 이 말이 수 바로 앞(30자)에 있을 때만 판정 (설정값·우연히 가까운 수 오탐 방지)
+_LABEL_CTX: list[tuple[str, str]] = [
+    (r"^계수 ", r"계수|기울기|slope|coef|β|\bb\s*="), (r"R²$", r"R²|R\^2|R2|결정\s*계수"), (r"^p\b|^p ", r"\bp\s*[=<>]|p\s*값|p-value|유의\s*확률"),
+    (r"^t\b", r"\bt\s*[=값]|t\s*통계량"), (r"^F$", r"\bF\s*="), (r"^평균 차$", r"차이|평균\s*차"), (r"표준오차", r"표준\s*오차|\bSE\b|±"),
+    (r"표준편차|\bsd$", r"표준\s*편차|\bSD\b|\bsd\b"), (r"상대 오차", r"상대\s*오차|relative error"), (r"절대 오차", r"절대\s*오차"),
+    (r"^pearson|^spearman", r"상관|\br\s*=|ρ|rho"), (r"카이제곱", r"χ²|카이\s*제곱|chi"), (r"median$", r"중앙값|median"),
+    (r"q1$", r"1\s*사분위|Q1"), (r"q3$", r"3\s*사분위|Q3"), (r"min$", r"최솟값|최소|min"), (r"max$", r"최댓값|최대|max"),
+    (r"평균|mean$", r"평균|mean"),
+]
+
+
+def _ctx_ok(label: str, before: str) -> bool:
+    for lp, cp in _LABEL_CTX:
+        if re.search(lp, label):
+            return bool(re.search(cp, before, re.I))
+    return False
+
+
+def data_numbers(text: str, calc: list[dict] | None, given: set[float] | None = None) -> list[dict]:
+    """학생 글의 수와 계산 표 대조. '맞음' = 계산 값과 반올림 차이 이내, '틀림' = 그 값을 뜻하는 말 바로 뒤의 수가
+    30% 이내로 다르거나(상대 오차는 거리 무관) 부호만 반대. 결과에는 값 이름만 쓰고 계산 값은 쓰지 않는다(정답 유출).
+    - given: 과제 글에 주어진 수(이론값·장치 값) — 비교하지 않음
+    - 평균 차·t는 그룹 순서에 따라 부호가 바뀌므로 절댓값으로 비교, "1.38 줄어든다"는 음수로 봄
+    - 개수(n)·자유도(df), 100 미만 정수, 0.05 같은 유의수준은 비교하지 않음"""
+    from .validate import _NUM, close, numbers_in
+    vals = [(c["label"], float(c["value"])) for e in calc or [] for c in e.get("values") or []
+            if isinstance(c.get("value"), (int, float)) and c["value"] == c["value"] and abs(c["value"]) != float("inf")
+            and not c["label"].startswith(("n", "df"))]
+    if not vals:
+        return []
+    given = given or set()
+    matched, wrong = 0, {}
+    for m in _NUM.finditer(text or ""):
+        xs = numbers_in(m.group())
+        if not xs:
+            continue
+        x = xs[0]
+        if (x.is_integer() and abs(x) < 100) or x in _ALPHA or any(close(x, g) for g in given):
+            continue
+        neg_ctx = bool(_NEG_WORDS.search(text[m.end():m.end() + 20]))
+        cands = [x] + ([-x] if neg_ctx and x > 0 else [])
+
+        def ok(lab, v):
+            if any(close(c, v) for c in cands):
+                return True
+            return lab in _SIGNLESS and close(abs(x), abs(v))
+        if any(ok(lab, v) for lab, v in vals):
+            matched += 1
+            continue
+        before = text[max(0, m.start() - 30):m.start()]
+        for lab, v in sorted(vals, key=lambda lv: abs(abs(x) - abs(lv[1])) / max(1e-12, abs(lv[1]))):
+            if not _ctx_ok(lab, before) or abs(v) < 1e-3:
+                continue
+            d = abs(abs(x) - abs(v)) / abs(v)
+            if lab not in _SIGNLESS and close(-x, v) and not neg_ctx:
+                wrong[lab] = "부호"
+                break
+            if d <= 0.3 or "상대 오차" in lab:
+                wrong.setdefault(lab, "값")
+                break
+    if not matched and not wrong:
+        return [{"id": "data_numbers", "ok": None, "text": "답안에 데이터로 계산한 수치가 없어요 (수치로 결과를 보여 주면 좋아요)."}]
+    if wrong:
+        names = ", ".join(f"{k}({'부호' if w == '부호' else '값'})" for k, w in list(wrong.items())[:4])
+        return [{"id": "data_numbers", "ok": False, "text": f"데이터로 계산한 결과와 다른 수치가 있어요: {names}. 다시 계산해 보세요."}]
+    return [{"id": "data_numbers", "ok": True, "text": f"쓴 수치 {matched}개가 데이터로 계산한 결과와 맞아요."}]
+
+
+def hide_calc(text: str, calc: list[dict] | None, student: str) -> str:
+    """점검 댓글에서 계산 표의 값(학생이 쓰지 않은 것)을 지운다."""
+    from .validate import close, numbers_in, _NUM
+    vals = [float(c["value"]) for e in calc or [] for c in e.get("values") or []
+            if isinstance(c.get("value"), (int, float)) and c["value"] == c["value"] and not c["label"].startswith(("n", "df"))]
+    if not vals or not text:
+        return text
+    mine = numbers_in(student)
+
+    def sub(m):
+        xs = numbers_in(m.group())
+        if xs and not (xs[0].is_integer() and abs(xs[0]) < 10) and any(close(xs[0], v, 0.01) for v in vals) \
+                and not any(close(xs[0], y) for y in mine):
+            return "(직접 계산한 값)"
+        return m.group()
+    return _NUM.sub(sub, text)
+
+
+# ------------------------------------------------------------------ B단계: 실험 보고서 (lab_report)
+LAB_SECTIONS = [   # (이름, 제목으로 찾을 말)
+    ("목적", r"목적|objective|purpose|aim"),
+    ("이론", r"이론|원리|theory|background"),
+    ("방법", r"방법|과정|절차|장치|method|procedure|apparatus|materials"),
+    ("결과", r"결과|측정|데이터|result|data"),
+    ("고찰", r"고찰|토의|분석|오차|discussion|analysis|error"),
+    ("결론", r"결론|요약|conclusion|summary"),
+]
+_HEAD_LINE = re.compile(r"^\s*(?:#{1,4}\s*|\d+[.)]\s*|[IVX]+[.)]\s*|\[|【)?\s*(.{1,30}?)\s*(?:\]|】|:)?\s*$")
+_VAGUE = re.compile(r"측정\s*오차|실험\s*오차|인적\s*오차|사람의\s*실수|기계\s*오차|기계적\s*오차|human error|measurement error|experimental error", re.I)
+_SPECIFIC = re.compile(r"공기\s*저항|반응\s*시간|마찰|진폭|각도|눈금|시차|온도|내부\s*저항|접촉\s*저항|도선|지시약|종말점|기포|뷰렛|피펫|"
+                       r"초시계|스톱워치|타이머|길이\s*측정|줄의\s*길이|질량|무게중심|늘어|열|발열|air resistance|reaction time|friction|"
+                       r"amplitude|parallax|endpoint|indicator|bubble|resistance of|temperature", re.I)
+_UNIT_AFTER = re.compile(r"^\s*(?:m/s²|m/s\^?2|m/s|km/h|ms|s|min|h|mm|cm|km|m|mg|kg|g|N|J|W|kW|V|mV|A|mA|Ω|ohm|kΩ|Hz|K|°C|℃|"
+                         r"mol/L|mol|mM|M|mL|L|Pa|kPa|%|초|분|미터|센티미터|그램|볼트|암페어|옴)(?![A-Za-z])")
+
+
+def _sig_digits(tok: str) -> int:
+    t = tok.lstrip("-−").split("e")[0].split("E")[0].replace(",", "")
+    digits = t.replace(".", "").lstrip("0")
+    return len(digits) if "." in t else len(digits.rstrip("0")) or 1
+
+
+def _section(text: str, head_pat: str) -> str:
+    """제목이 head_pat인 절의 본문 (다음 제목 전까지). 없으면 ''."""
+    lines = text.splitlines()
+    out, on = [], False
+    for ln in lines:
+        is_head = len(ln.strip()) <= 30 and bool(_HEAD_LINE.match(ln)) and bool(re.match(r"^\s*(#|\d+[.)]|[IVX]+[.)]|\[|【)", ln))
+        if is_head:
+            on = bool(re.search(head_pat, ln, re.I))
+            continue
+        if on:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def lab_report(src, concept: dict, text: str) -> list[dict]:
+    """실험 보고서 초안의 결정적 점검: 절, 유효 숫자, 단위, 막연한 오차 원인. (결과 수치는 data_numbers가 계산 표와 대조)"""
+    if not text.strip():
+        return []
+    out: list[dict] = []
+    heads = [m.group(1) for ln in text.splitlines() if len(ln.strip()) <= 30 and (m := _HEAD_LINE.match(ln))]
+    blob = "\n".join(heads) if heads else ""
+    missing = [n for n, pat in LAB_SECTIONS if not re.search(pat, blob, re.I)]
+    if len(text) > 300:   # 짧은 문항 답은 절 검사를 하지 않음
+        out.append({"id": "lab_sections", "ok": not missing,
+                    "text": "보고서 절: " + ("목적·이론·방법·결과·고찰·결론이 모두 있어요." if not missing else f"{'·'.join(missing)} 절이 안 보여요.")})
+    from .validate import _NUM
+    toks = [m for m in _NUM.finditer(text)]
+    big = [m.group() for m in toks if _sig_digits(m.group()) >= 6 and "." in m.group()]
+    out.append({"id": "lab_sigfigs", "ok": not big,
+                "text": "유효 숫자: " + (f"{', '.join(big[:3])}처럼 자릿수가 측정 정밀도보다 많아 보여요." if big else "지나치게 긴 수가 없어요.")})
+    meas = [m for m in toks if "." in m.group() and not re.match(r"^\s*[%배회번개명쪽]", text[m.end():m.end() + 2])]
+    unitless = [m.group() for m in meas if not _UNIT_AFTER.match(text[m.end():m.end() + 8])]
+    if len(meas) >= 4 and len(unitless) / len(meas) > 0.6:
+        out.append({"id": "lab_units", "ok": None, "text": f"단위: 소수 {len(meas)}개 중 {len(unitless)}개 뒤에 단위가 없어요. 표의 열 이름에 단위를 썼는지 확인하세요."})
+    disc = _section(text, r"고찰|토의|오차|discussion|error") or text
+    if _VAGUE.search(disc) and not _SPECIFIC.search(disc):
+        out.append({"id": "lab_error_source", "ok": False,
+                    "text": "오차 원인: '측정 오차'처럼 막연하게만 썼어요. 무엇이 결과를 어느 방향으로 바꿨는지 구체적으로 써 보세요."})
+    elif _SPECIFIC.search(disc):
+        out.append({"id": "lab_error_source", "ok": True, "text": "오차 원인을 구체적으로 썼어요."})
+    return out
+
+
 CHECKERS: dict[str, Callable[..., list[dict]]] = {
     "basic": basic,
     "proof_shape": proof_shape,
     "target_lang": target_lang_check,
+    "lab_report": lab_report,
 }
 
 

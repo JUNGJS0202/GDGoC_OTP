@@ -232,8 +232,10 @@ def grade_user(concept: dict, rubric: dict, cited: str, goal: str, explanation: 
     pts = "\n".join(f"- {p['id']}{' [' + p['category'] + ']' if p.get('category') else ''}: {p['text']} "
                     + ("(일반 지식)" if p.get("basis") == "general" else f"(근거 L{p['lines'][0]}-L{p['lines'][1]})") for p in rubric["points"])
     mis = "\n".join(f"- {m}" for m in rubric.get("misconceptions", [])) or "- (없음)"
+    cn = calc_note(rubric) if plan else None   # B단계: 데이터 분석 문항의 계산 표
     parts = [
         *plan_note,
+        *([cn] if cn else []),
         f"채점 기준 엄격도: {STRICTNESS.get(goal, STRICTNESS['explain'])}",
         f"개념: {concept['name']} — {concept['summary']}",
         f"설명 과제: {rubric['task']}",
@@ -450,7 +452,16 @@ def genre_note() -> str:
     return ("\n\n각 task 개념(kind=\"question\")에는 과제 유형 \"genre\"를 아래 이름 중 하나로 붙이세요. "
             "문제가 학생에게 무엇을 만들어 내라고 하는지(증명, 보고서, 분석, 요약·비평, 판단, 설계, 외국어 글, 기획서)로 정합니다. "
             "주제가 아니라 할 일로 고르세요(예: 통계 개념을 '설명'하라는 문제는 question, 데이터로 회귀 분석을 '하라'는 문제는 data).\n"
-            + catalog_note() + "\n예: {\"name\": \"…\", \"kind\": \"question\", \"role\": \"task\", \"genre\": \"proof\", …}")
+            + catalog_note() + "\n예: {\"name\": \"…\", \"kind\": \"question\", \"role\": \"task\", \"genre\": \"proof\", …}"
+            + DATA_OPS_NOTE)
+
+
+# B단계: 데이터 분석 문항이 원하는 계산 (우리 코드가 계산해 채점·점검에만 씀)
+DATA_OPS_NOTE = ("\n\ngenre가 data나 lab인 문항에는 그 문항이 요구하는 계산을 \"ops\" 목록으로 붙이세요(최대 4개, 열 이름은 데이터 문서의 열 이름 그대로). "
+                 "쓸 수 있는 연산: describe(col=열), group_mean(y=열, by=그룹열), pearson(x=열, y=열), spearman(x=열, y=열), "
+                 "ols(y=종속열, x=[설명열, …]), ttest(y=열, by=두그룹열), paired_t(a=열, b=열), chi2(a=범주열, b=범주열), "
+                 "error(col=열 또는 열로 된 식, true=이론값) — 실험 보고서의 측정값 평균·표준오차·상대 오차 (식 예: 4*pi^2*L_m/T_s^2). "
+                 "목록에 없는 분석이면 ops를 비우세요.\n예: {\"genre\": \"data\", \"ops\": [\"ols(y=score, x=[hours])\"], …}")
 
 
 def with_docs(system: str, src) -> str:
@@ -595,10 +606,127 @@ PROOF_SUBMIT_NOTE = """[증명 점검] 학생 답안은 [1], [2]처럼 번호 �
   증명이 그 내용을 실제로 맞게 쓰고 있으면 ok입니다. 증명에 꼭 필요한 논리(가정, 단계의 근거, 모든 경우·기저, 결론)가 빠지거나 틀렸을 때만 issue.
 - gap은 증명이 실제로 성립하지 않게 만드는 빈틈만입니다. 누구나 바로 아는 사실(예: A와 B−A는 서로소, n=1이면 곱이 0)을 한 줄 더
   밝히라는 것, 가정을 다시 적으라는 것은 gap·issue가 아닙니다.
+- 증명이 n(또는 x)의 특정 값에 기대지 않고 일반적으로 진행되면 '임의의 n에 대해 성립'이라고 따로 쓰지 않아도 됩니다. 그런 말을 더 쓰라는 것은 issue가 아닙니다.
 - 논리적으로 빈틈없는 증명이면 verdict는 looks_correct입니다. 더 깔끔하게 쓰는 방법(표현 다듬기)은 next_step에만 쓰세요.
 - 문제가 있는 단계가 없으면 "steps": [].
 출력 형식 (steps를 꼭 포함): {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "..."}],
  "steps": [{"n": 3, "status": "gap|wrong", "comment": "..."}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
+
+# ------------------------------------------------------------------ B단계: 데이터 분석
+DATA_TASK_SYSTEM = f"""당신은 데이터 분석 과제를 돕는 튜터입니다. 학생이 아직 하지 않은 '분석 문항' 하나를 스스로 할 수 있게 안내하는 레슨과,
+학생이 '어떻게 분석하고 결과를 어떻게 해석할지' 설명하는 과제의 루브릭을 만듭니다. 분석 결과(계수·상관계수·p값·평균 등의 값)는 절대 쓰지 마세요.
+원문의 데이터 문서는 요약(열·형식·결측·기본 통계)과 앞 20행만 보여 줍니다. 계산은 학생이 직접 합니다.
+
+레슨(lesson.blocks)은 이 순서로 쓰세요.
+1. {{"type": "requirement", "text": "문항이 무엇을 알아내라고 하는지, 어떤 열(변수)을 쓰는지 (마크다운, 2~4문장)"}}
+2. {{"type": "tools", "items": [{{"name": "분석 방법·함수 이름", "why": "왜 이 방법인지, 무엇을 알려 주는지"}}]}}  — 예: 단순 회귀, 피어슨 상관, 독립 t검정
+3. {{"type": "approach", "steps": ["분석 순서 1", "..."]}}  — 데이터 확인(결측·이상값) → 방법 적용 → 가정 확인 → 해석 순서로 3~6단계. 값은 쓰지 않음
+4. {{"type": "pitfall", "text": "흔한 실수"}}  — 1~2개 (상관을 인과로 해석, p값을 '효과의 크기'나 '가설이 참일 확률'로 읽음, 계수 부호 반대로 해석, 단위 무시)
+필요하면 {{"type": "explain", "text": "..."}}, {{"type": "code_ref", "lines": [s, e], "note": "열 설명"}}을 넣어도 됩니다.
+
+정답 유출 금지: 이 데이터로 계산한 값(평균·표준편차·계수·상관계수·t·p·R²·카이제곱)과 그 해석 결론("양의 관계가 있다", "유의하다")을
+레슨·힌트에 쓰지 마세요. 데이터 문서의 요약에 이미 있는 값은 인용해도 됩니다. 해요체 한국어로 짧고 명확하게.
+
+루브릭(rubric):
+- task: "이 문항을 어떻게 분석하고 결과를 어떻게 해석할지" 묻는 한 문장.
+- points: 4~6개. 각 {{"category": "method|assumption|interpret|limit", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+  method(알맞은 방법과 변수 선택), assumption(가정·데이터 확인: 정규성·등분산·선형성·결측·이상값), interpret(결과 값의 뜻: 계수 부호·크기와 단위, p값, R²),
+  limit(한계: 상관≠인과, 표본·측정의 한계)이 각각 1개 이상. interpret 포인트는 '무엇을 해석해야 하는지'만 쓰고 값은 쓰지 마세요.
+  basis: "source" = 문항·데이터 문서 줄이 근거(lines 필수), "general" = 일반 지식. source 포인트가 1개 이상 있어야 합니다.
+- misconceptions: 흔한 오해 1~3개
+
+hints: 정확히 3개, 점점 구체적으로. [방향: 무엇을 비교·예측하는 문항인지, 방법: 쓸 분석과 이유, 분석 순서: 단계 목록(값은 빼고)]
+
+출력 형식:
+{{"lesson": {{"title": "...", "blocks": [...]}},
+ "rubric": {{"task": "...", "points": [{{"category": "...", "text": "...", "basis": "source", "lines": [s, e]}}], "misconceptions": ["..."]}},
+ "hints": ["...", "...", "..."]}}
+
+줄 번호는 반드시 아래 원문에 표시된 번호만 쓰세요. 다른 개념의 내용은 다루지 마세요(목록 참고).
+{LANG_RULE}
+{INJECTION_RULE}
+{JSON_RULE}"""
+
+DATA_GRADE_NOTE = ("이 과제는 '데이터 분석 계획·해석 설명'입니다. 학생은 어떤 분석을 왜 하는지, 가정을 어떻게 확인하는지, 결과를 어떻게 해석하는지 설명합니다. "
+                   "아래 '계산 표'는 우리 코드가 데이터로 계산한 실제 결과입니다. 학생이 값이나 부호·유의성을 말했다면 계산 표와 맞는지 보고 판단하세요. "
+                   "상관을 인과로 말하거나 p값을 '가설이 참일 확률'·'효과의 크기'로 읽으면 interpret·limit 포인트는 met이 아닙니다. "
+                   "포인트 범주: method=방법·변수 선택, assumption=가정·데이터 확인, interpret=결과 값의 뜻, limit=한계(인과·표본).")
+
+ASK_DATA_RULE = """이 개념은 학생이 '직접 해야 하는 데이터 분석'입니다. 정답 유출 금지:
+- 이 데이터의 분석 결과 값(계수·상관·p값·평균 차 등)과 결론을 쓰지 마세요. 학생이 직접 계산하게 하세요.
+- 분석 방법의 뜻, 고르는 이유, 가정을 확인하는 방법, 결과 값을 읽는 일반적인 방법은 설명해도 됩니다.
+- 결과를 알려 달라는 요청이면 정중히 거절하고, 다음에 할 분석 단계 하나만 안내하세요."""
+
+DATA_SUBMIT_NOTE = """[데이터 분석 점검] 아래 '계산 표'는 우리 코드가 데이터로 계산한 실제 결과입니다. 학생 답안의 수치·부호·유의성 판단이 계산 표와 맞는지 보세요.
+- 값이 다르면 issue로 "어느 값(예: 기울기, p값)을 다시 계산해 보라"고만 쓰세요. 계산 표의 값을 그대로 알려 주지 마세요(정답 유출).
+- 해석 오류를 확인: 상관·회귀 결과를 인과로 말함, p값을 '가설이 참일 확률'이나 '효과의 크기'로 읽음, 계수 부호를 반대로 해석,
+  유의하지 않은 결과를 '관계 없음 증명'으로 말함, 단위를 빠뜨림. 이런 오류가 있으면 verdict는 looks_correct가 아닙니다.
+- 체크리스트의 가정·한계 항목은 답안이 그것을 확인했다고 쓰거나 언급했으면 ok입니다(확인 결과를 자세히 보이라고 하지 마세요).
+  p값을 '0.001 미만'처럼 쓴 것, p값의 정의를 따로 쓰지 않은 것, 사소한 표현, 더 쓰면 좋을 점은 issue가 아니라 next_step에만 쓰세요.
+- 수치가 계산 표와 맞고 해석 오류가 없으면 verdict는 looks_correct입니다.
+- 각 issue에 "type": "number|interpretation|method|assumption" 중 하나를 붙이세요.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "number"}],
+ "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
+
+
+LAB_TASK_SYSTEM = f"""당신은 실험 보고서 과제를 돕는 튜터입니다. 학생이 아직 쓰지 않은 보고서(또는 보고서의 한 문항)를 스스로 쓸 수 있게 안내하는 레슨과,
+학생이 '보고서를 어떻게 쓸지(결과 처리, 이론값 비교, 오차 분석, 결론)' 설명하는 과제의 루브릭을 만듭니다.
+측정 데이터로 계산한 결과 값(평균·기울기·상대 오차 등)과 결론 문장은 절대 쓰지 마세요. 계산은 학생이 직접 합니다.
+
+레슨(lesson.blocks)은 이 순서로 쓰세요.
+1. {{"type": "requirement", "text": "보고서(문항)가 요구하는 것: 구할 물리량·비교할 이론값·써야 할 절 (마크다운, 2~4문장)"}}
+2. {{"type": "tools", "items": [{{"name": "쓸 식·오차 계산", "why": "어디에 쓰는지"}}]}}  — 예: 주기 공식, 평균과 표준오차, 상대 오차, 오차 전파
+3. {{"type": "approach", "steps": ["보고서 순서 1", "..."]}}  — 데이터 정리(표·단위) → 결과 계산 → 그래프(축·단위·추세) → 이론값 비교 → 오차 원인 → 결론, 3~6단계. 값은 쓰지 않음
+4. {{"type": "pitfall", "text": "흔한 실수"}}  — 1~2개 ("측정 오차"처럼 막연한 오차 원인, 단위 누락, 유효 숫자 과다, 이론값과 비교하지 않음)
+
+정답 유출 금지: 이 데이터로 계산한 값과 그 결론을 레슨·힌트에 쓰지 마세요. 실험 지침에 있는 이론값·장치 값은 인용해도 됩니다. 해요체 한국어로.
+
+루브릭(rubric):
+- task: "이 보고서(문항)를 어떻게 쓸지" 묻는 한 문장.
+- points: 4~6개. 각 {{"category": "structure|result|error|conclusion", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+  structure(지침이 요구하는 절·표·그래프를 갖춤), result(결과 계산과 이론값 비교, 단위·유효 숫자), error(구체적인 오차 원인과 크기·방향),
+  conclusion(목적에 맞는 결론과 개선 방안)이 각각 1개 이상. basis: "source" = 지침·데이터 줄(lines 필수), "general" = 일반 지식.
+- misconceptions: 흔한 오해 1~3개
+
+hints: 정확히 3개, 점점 구체적으로. [방향: 무엇을 구해 무엇과 비교하는지, 방법: 쓸 식·오차 계산, 보고서 순서: 단계 목록(값은 빼고)]
+
+출력 형식:
+{{"lesson": {{"title": "...", "blocks": [...]}},
+ "rubric": {{"task": "...", "points": [{{"category": "...", "text": "...", "basis": "source", "lines": [s, e]}}], "misconceptions": ["..."]}},
+ "hints": ["...", "...", "..."]}}
+
+줄 번호는 반드시 아래 원문에 표시된 번호만 쓰세요. 다른 개념의 내용은 다루지 마세요(목록 참고).
+{LANG_RULE}
+{INJECTION_RULE}
+{JSON_RULE}"""
+
+LAB_GRADE_NOTE = ("이 과제는 '실험 보고서 작성 계획 설명'입니다. 학생은 결과를 어떻게 처리하고 이론값과 어떻게 비교하며 오차를 어떻게 분석할지 설명합니다. "
+                  "아래 '계산 표'는 우리 코드가 측정 데이터로 계산한 실제 결과입니다. 학생이 값을 말했다면 계산 표와 맞는지 보세요. "
+                  "오차 원인을 '측정 오차'처럼 막연하게만 말하면 error 포인트는 met이 아닙니다(무엇이 어느 방향으로 결과를 바꿨는지가 있어야 함). "
+                  "포인트 범주: structure=절·표·그래프, result=결과와 이론값 비교, error=구체적 오차 원인, conclusion=결론·개선.")
+
+ASK_LAB_RULE = """이 개념은 학생이 '직접 써야 하는 실험 보고서'입니다. 정답 유출 금지:
+- 측정 데이터로 계산한 결과 값(평균, 기울기, 상대 오차 등)과 결론 문장을 쓰지 마세요.
+- 공식의 뜻, 오차 계산 방법, 보고서 절의 구성, 오차 원인을 찾는 방법은 설명해도 됩니다.
+- 보고서를 대신 써 달라는 요청이면 정중히 거절하고, 다음에 쓸 절 하나만 안내하세요."""
+
+LAB_SUBMIT_NOTE = """[실험 보고서 점검] 아래 '계산 표'는 우리 코드가 측정 데이터로 계산한 실제 결과입니다.
+- 결과 수치가 계산 표와 다르면 issue로 "어느 값을 다시 계산해 보라"고만 쓰세요. 계산 표의 값을 알려 주지 마세요(정답 유출).
+- 확인할 것: 지침이 요구한 절(목적·이론·방법·결과·고찰(오차)·결론), 이론값과의 비교, 단위, 유효 숫자, 그래프 설명(축·단위·추세),
+  오차 원인이 구체적인지("측정 오차", "인적 오차"만 쓰면 막연함: 무엇이 어느 방향으로 결과를 바꿨는지 있어야 함), 결론이 목적에 답하는지.
+- 오차 원인이 구체적이고 이론값과 비교했으며 결론이 목적에 답하면, 개선 방안이 짧거나 표가 본문에 없어도 issue가 아닙니다(next_step에만).
+- 각 issue에 "type": "number|structure|error|unit|conclusion" 중 하나를 붙이세요.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "error"}],
+ "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
+
+
+def calc_note(rubric: dict) -> str | None:
+    """B단계: 루브릭에 붙은 계산 표 → 채점·점검 프롬프트 문단 (없으면 None)."""
+    calc = rubric.get("calc") or []
+    if not calc:
+        return None
+    return "계산 표 (우리 코드가 데이터로 계산):\n" + "\n".join(f"- {c['text']}" for c in calc if c.get("text"))
+
 
 # ------------------------------------------------------------------ A단계: 외국어
 LANGUAGE_TASK_SYSTEM = f"""당신은 외국어 과제(작문·번역·문법 연습)를 돕는 튜터입니다. 학생이 아직 하지 않은 과제 하나를 스스로 할 수 있게 안내하는 레슨과,
@@ -650,6 +778,9 @@ LANGUAGE_SUBMIT_NOTE = """[외국어 점검] 목표 언어: {target}.
 - 번역이면 원문을 한 문장씩 학생 번역과 맞대어 보고, 빠진 말(부사·이유·조건 포함), 덧붙은 말, 뜻이 바뀐 말(접속어의 논리 관계가 바뀐 것 포함)을
   하나도 빼지 말고 type "meaning" 이슈로 짚으세요. 원문 전체의 번역은 쓰지 마세요.
 - 목표 언어가 아닌 언어로 썼으면 verdict는 incomplete입니다. 오류가 몇 개 있어도 과제 조건을 갖추었으면 needs_work.
+- 빈칸 채우기·한 문장 쓰기 과제는 그 빈칸이 요구하는 것만 봅니다. 아웃라인·예시 글에 있지만 빈칸이 요구하지 않은 내용(다음 절의 근거 등)을
+  더 쓰라고 하지 마세요. 'I think' 대신 'I believe'처럼 맞는 표현을 취향에 따라 바꾸라는 것은 issue가 아닙니다(next_step에만).
+- 문법·어휘·뜻 오류가 없고 과제가 요구한 것을 썼으면 verdict는 looks_correct입니다.
 - 오류는 issues에 최대 5개, 심각한 것부터. 오류가 없으면 issues는 [].
 출력 형식: {{"items": [{{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}}],
  "issues": [{{"quote": "...", "type": "grammar|vocabulary|spelling|meaning|style", "text": "..."}}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}}"""
@@ -726,5 +857,6 @@ def submission_check_user(concept: dict, rubric: dict, cited: str, text: str, de
         "과제 원문 (문제와 주변):\n" + wrap("source", cited),
         "결정적 점검:\n" + detl,
         *([note] if note else []),
+        *([cn] if (cn := calc_note(rubric)) else []),   # B단계
         "학생 답안:\n" + wrap("student", text),
     ])

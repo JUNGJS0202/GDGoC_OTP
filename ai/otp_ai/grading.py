@@ -581,7 +581,9 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
 
 # ------------------------------------------------------------------ v2-0-4: 제출물 점검 (코드가 아닌 유형)
 
-ISSUE_TYPES = {"grammar", "vocabulary", "spelling", "meaning", "style", "logic"}   # A단계: 이슈 종류 (외국어 오류 종류 등)
+ISSUE_TYPES = {"grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # A단계: 이슈 종류 (외국어 오류 종류 등)
+               "number", "interpretation", "method", "assumption",                  # B단계: 데이터 분석
+               "structure", "error", "unit", "conclusion"}                          # B단계: 실험 보고서
 SUBMIT_LEAK_HITS = 5     # 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 정답을 옮긴 것으로 봄
 _QUOTED = re.compile(r"(?:^|(?<=[\s(（:：,]))[\'‘\"“「]([^\'’\"”」]{12,})[\'’\"”」]")   # 여는 따옴표는 줄 처음·공백·괄호 뒤만
 
@@ -614,10 +616,15 @@ def scrub_leaks(text: str, ag: set[str], student: str, fallback: str, fix_words:
 async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> dict:
     """글 답안(초안) 점검: 결정적 점검(분량 등, 유형별 checker) + 루브릭 항목별 판정. 점수는 없고 정답은 주지 않는다.
     코드 과제(genre=code)는 check_implementation을 쓴다."""
-    from .checkers import _problem_text, proof_steps, run_checks
+    from .checkers import _problem_text, data_numbers, hide_calc, proof_steps, run_checks
     from .genres import LANG_NAME, target_lang
     g = genre_of(concept)
     det = run_checks(g.checker, src, concept, text)
+    calc = rubric.get("calc") or []
+    if g.checker in ("data_numbers", "lab_report") and text.strip():   # B단계: 학생 수치 ↔ 계산 표 (값은 보여 주지 않음)
+        from .validate import numbers_in
+        given = {x for d in src.documents if d.kind != "data" for ln in src.lines[d.start - 1:d.end] for x in numbers_in(ln)}
+        det += data_numbers(text, calc, given)   # 과제 글에 주어진 수(이론값 등)는 비교하지 않음
     note, shown = None, text
     steps_src: list[str] = []
     if g.submit_note:
@@ -699,10 +706,28 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
     if g.name == "proof" and verdict == "needs_work" and not steps and not any(d["ok"] is False for d in det) \
             and not any(x["status"] == "issue" and x.get("category") != "setup" for x in items):
         verdict = "looks_correct"   # 증명: 논리(단계·빠짐없음·결론)에 문제가 없고 가정·기호 서술만 지적됐으면 맞는 증명 (A1 실측 12/15 ← 8/15)
+    if g.name in ("data", "lab") and verdict == "needs_work" and not any(d["ok"] is False for d in det):
+        # B단계: 수치가 계산 표와 맞고(결정적 점검 통과) 해석·수치 이슈와 '결과 해석·결과·오차·결론' 항목 지적이 없으면
+        # 가정·방법 서술 트집만 남은 것 → 맞음 (B1 실측: 맞는 답안 2/12만 맞음, 틀린 답안 통과 0/24는 그대로)
+        hard_cat = {"data": ("interpret",), "lab": ("result", "error", "conclusion")}[g.name]
+        hard_type = {"data": ("number", "interpretation"), "lab": ("number", "error", "conclusion")}[g.name]
+        if not any(i.get("type") in hard_type or i.get("type") is None for i in issues) \
+                and not any(x["status"] == "issue" and x.get("category") in hard_cat for x in items):
+            verdict = "looks_correct"
+    if g.name == "language" and verdict == "needs_work" and not any(d["ok"] is False for d in det) \
+            and all(i.get("type") == "style" for i in issues):
+        verdict = "looks_correct"   # 외국어: 문법·어휘·철자·뜻 오류가 없고 문체 취향 지적만 (A 실제 과제: 'I think' → 'I believe')
     if any(d["id"] == "target_lang" and d["ok"] is False for d in det):   # 목표 언어로 쓰지 않음
         verdict = "incomplete"
     if not text.strip():
         verdict = "incomplete"
+    if calc:   # B단계: 점검 글에 계산 값이 새어 나가지 않게
+        for x in items:
+            x["comment"] = hide_calc(x["comment"], calc, text)
+        for x in issues:
+            x["text"] = hide_calc(x["text"], calc, text)
+        if obj.get("next_step"):
+            obj["next_step"] = hide_calc(str(obj["next_step"]), calc, text)
     return {"checker": g.name, "deterministic": det, "items": items, "issues": issues, "steps": steps, "verdict": verdict,
             "next_step": (scrub_leaks(str(obj.get("next_step") or ""), ag, text, "레슨의 풀이 방향을 다시 보고 빠진 항목을 채워 보세요.")[:300]
                           if obj.get("next_step") else None),

@@ -51,9 +51,9 @@ ai/
 │   ├── llm.py             [9] LLM 클라이언트 · 우선순위 잠금 · 호출 기록(log_hook)
 │   ├── fake.py            가짜 LLM
 │   └── config.py          설정(환경 변수), 통과 기준, 힌트 감점
-├── tests/                LLM 없이 도는 테스트 135개 (test_core.py, test_providers.py: 공급자 요청 변환·가짜 전송 계층, test_schema_contract.py: 출력이 schemas/ai_backend.py와 맞는지, test_langs.py: 다른 코드 언어)
+├── tests/                LLM 없이 도는 테스트 146개 (test_core.py, test_providers.py: 공급자 요청 변환·가짜 전송 계층, test_schema_contract.py: 출력이 schemas/ai_backend.py와 맞는지, test_langs.py: 다른 코드 언어, test_text.py: 지시문·여러 문서·글 문제)
 ├── eval/                  run_eval.py, one_job.py, check_probe.py, sets/*.json, results/*/report.md
-└── samples/               valset/(검증셋 8개), make_samples.py(비정상 입력 18개를 samples/edge/에 생성), valset_lang/(다른 언어 21개), edge_lang/(비정상 입력 3개), valset_big/(긴 과제 4개)
+└── samples/               valset/(검증셋 8개), make_samples.py(비정상 입력 18개를 samples/edge/에 생성), valset_lang/(다른 언어 21개), edge_lang/(비정상 입력 3개), valset_big/(긴 과제 4개), valset_text/(글 과제 4개 + 지시문)
 ```
 
 ---
@@ -684,5 +684,35 @@ v0(ai-0.2.0) 이후 바뀐 것. 백엔드는 지금 코드 그대로 돌아갑�
 ```bash
 python -m eval.run_eval --set lang --scope solve   # 언어별 검증셋 + 비정상 입력
 python -m eval.run_eval --set big --scope solve    # 긴 과제 4개
+```
+
+## v1 변경 사항 3: 지시문·여러 문서·글 문제 (ai-0.5.0)
+
+다음 단계 계획 2단계. 파일 하나에 안내문이 없는 job은 지금과 완전히 같습니다(목업에서 LLM 요청이 바이트 단위로 같음을 확인).
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 여러 문서 | `run_job(..., files=[(이름, 바이트)])` + `instructions` → `ingest_many`. 문서가 둘 이상이면 문서마다 머리줄 `# === 문서 N: 이름 ===`, 줄 번호는 이어 붙인 전역 번호. `raw=None`이면 안내문만으로 job (글 과제) | `Source.kind`에 `text`(글 하나)·`multi`(여러 문서), `Segment.subtype`에 `doc_head`·`problem`, `Chunk.kind`에 `text` |
+| 안내문 | 붙여 넣은 안내문은 첫 글 문서 "과제 안내문"이 되어 줄 번호로 인용 가능. 그래서 프롬프트에 따로 붙이지 않음 | 없음 |
+| 글 문서 | `.txt`·`.md`. 긴 줄은 문장 경계에서 약 120자로 나눔. 번호(`문제 N`, `Q1`, `1.`, `(1)`, 마크다운 제목)로 문제 분할, 못 찾으면 추출 호출에서 LLM이 문제를 찾음 | `TodoSite.kind`에 `question` |
+| 글 문제 | 코드 TODO가 없으면 문제마다 task (`kind: "question"`). 레슨 requirement → tools → approach → pitfall, 루브릭 범주 requirement / concept / steps / caution, 힌트 [방향 / 개념 / 풀이 단계] (`grading.hint_levels`), 질문하기에서 최종 답 금지. LLM이 문제 범위를 앞 안내까지 넓게 잡으면 규칙 문제 위치로 줄임 | `ConceptKind`에 `question`, `Category`에 `concept` |
+| 근거 종류 | 루브릭 포인트 `basis: "source" | "general"`. general은 원문 밖 일반 지식(줄은 문제 진술 범위에 묶어 둠). source 1개 이상, general 2/3 이하 | `RubricPoint.basis` 추가 |
+| 정답 유출 | 글 문제의 레슨·힌트 문장이 루브릭 포인트(답의 핵심)와 아주 비슷하면 반려 | 없음 |
+
+**백엔드·프론트 할 일:** ① 업로드에서 파일 여러 개(최대 `settings.max_files`=5)를 받아 `run_job(files=...)`로, 안내문만 있으면 `raw=None` ② **원문 저장 시 `documents`를 함께 저장하고 되살릴 때 넘김** — 지금 `source_from_dict`는 `documents`를 버리는데, 여러 문서(`kind: "multi"`)는 `kind`·`cells`로 다시 계산할 수 없음 ③ 원문 뷰어: `documents[].segments`의 `doc_head` 줄을 문서 경계로, 글 문서(`kind: "text"`)는 강조 없이 ④ 개념 `kind: "question"`은 "문제" 배지, 힌트 단계 이름은 `hint_levels(concept)`, 루브릭 포인트 `basis: "general"`은 줄 대신 "일반 지식" ⑤ 구현 점검은 `kind: "todo"`에만 (글 문제는 없음) ⑥ **백엔드 테스트 `test_ingest_failures`의 `wrong_ext.txt` → `wrong_ext.rtf`** (`.txt`가 지원 형식이 되어 샘플 이름을 바꿈. 이 한 줄이면 백엔드 테스트 15개 통과 확인).
+
+**평가** (로컬 LLM, 목업에서 실행):
+
+| 실행 | 결과 |
+| --- | --- |
+| [text1_solve](eval/results/20261120_092709_text1_solve/report.md) | 서술형·계산형·SQL 섞인 글 과제 3개 + 지시문·코드: 4/4 ready, 범위 판정 4/4, 최종 실패 0. 계산형에서 LLM이 문제 범위를 넓게 잡아 라벨 재현율 0.50 → 아래 수정 |
+| [text2_prob_solve](eval/results/20261120_095631_text2_prob_solve/report.md) | 위 수정(문제 범위 줄이기) 뒤 계산형 재실행: 재현율 1.00, 4/4 문제 정확 |
+| [text1_full](eval/results/20261120_094159_text1_full/report.md) | 4/4 ready, 재현율·정밀도 1.00, 반려 0. 글 문제 채점 정답 세트 8/9 (나머지 1개는 결론이 틀린 '부분' 설명의 기대 범위를 너무 넓게 잡았던 것 → 범위 조정) |
+| [text1_unnum](eval/results/20261120_095401_text1_unnum/report.md) | 번호 없는 글 과제: LLM이 질문 2개를 정확히 찾음(안내·참고 줄 제외), 최종 실패 0 |
+
+실제 API(GPT-6.1 Terra·Claude Sonnet 5.5 × 계산형 글 과제, GPT-6 Luna·Claude Haiku 5.5 × 지시문 + 코드) 4/4 통과(약 $0.20). 레슨·힌트에 최종 답이 나오지 않았고, 질문 답변이 지시문 줄(L51)을 인용했습니다.
+
+```bash
+python -m eval.run_eval --set text --scope solve   # 글 과제 + 지시문·코드 + 글 문제 채점 정답 세트
 ```
 

@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.4.0"
+SCHEMA_VERSION = "ai-0.5.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -50,10 +50,11 @@ JobStatus = Literal["queued", "validating", "parsing", "chunking", "extracting",
 BundleStatus = Literal["pending", "generating", "regenerating", "ok", "failed"]
 Goal = Literal["flow", "explain", "exam"]               # 학습 목표: 흐름만 이해(50점) / 설명할 수 있게(70점) / 시험 대비(85점)
 Scope = Literal["solve", "full"]                        # 학습 범위: 과제 해결에 필요한 것만 / 파일 전체
-ConceptKind = Literal["todo", "done", "theory"]         # 구현 필요 / 구현됨 / 이론(마크다운 등)
+ConceptKind = Literal["todo", "done", "theory", "question"]   # 구현 필요 / 구현됨 / 이론(마크다운 등) / 글 문제 (ai-0.5.0)
 Provider = Literal["local", "gpt", "claude", "fake"]   # LLM 공급자: 로컬(OpenAI 호환 서버) / OpenAI / Anthropic / 가짜(테스트)
 Role = Literal["task", "prereq"]                        # solve 모드만: 풀어야 할 TODO / 선행 개념
-Category = Literal["requirement", "io", "steps", "caution"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+Category = Literal["requirement", "io", "steps", "caution", "concept"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+                                                                         # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
     "E_EMPTY", "E_UNSUPPORTED_TYPE", "E_TOO_LARGE", "E_BINARY", "E_DECODE", "E_IPYNB_INVALID",   # 검증
@@ -91,7 +92,7 @@ class Cell(Model):
 class Chunk(Model):
     """원문을 나눈 조각 하나. 긴 파일의 개념 추출 분할과 번들 원문 범위 계산에 쓴다."""
 
-    kind: Literal["function", "class", "method", "module", "markdown", "window"]   # 조각 종류 (window: 큰 조각을 고정 크기로 자른 것)
+    kind: Literal["function", "class", "method", "module", "markdown", "window", "text"]   # 조각 종류 (window: 큰 조각을 고정 크기로 자른 것, text: 글 문서의 구역 ai-0.5.0)
     name: str                                    # 함수·클래스 이름 등
     start: Line                                  # 시작 줄
     end: Line                                    # 끝 줄
@@ -106,7 +107,8 @@ class Segment(Model):
     label: str = ""                              # 표시 이름 ("cell 3", 나중에 "p.4", "문제 1" …)
     index: int | None = None                     # ipynb 셀 번호 (아니면 None)
     head: bool = False                           # start 줄이 머리줄(`# %% [cell N: ...]`)인지. 내용은 start+1부터
-    subtype: str = ""                            # 원래 형식의 구역 종류 (ipynb: code | markdown | raw, py: code)
+    subtype: str = ""                            # 원래 형식의 구역 종류 (ipynb: code | markdown | raw, py: code,
+                                                 #  ai-0.5.0: doc_head = 여러 문서의 머리줄 `# === 문서 N: 이름 ===`, problem = 글 문서의 문제 하나)
 
 
 class Document(Model):
@@ -114,7 +116,7 @@ class Document(Model):
 
     id: Id                                       # "d1", "d2", …
     name: str                                    # 파일 이름
-    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(지시문 · PDF, 아직 없음)
+    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md, ai-0.5.0)
     lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄
@@ -125,7 +127,8 @@ class Source(Model):
     """업로드 파일을 정규화한 원문. 탭→공백 4칸, 줄 끝 공백·제어문자 제거, 2000자 넘는 줄 자름."""
 
     filename: str                                # 파일 이름 (붙여넣기면 pasted.py, 다른 언어로 추측되면 pasted.java 등)
-    kind: Literal["py", "ipynb", "code"]         # 원문 종류 (호환용). "code" = 파이썬 밖의 코드 언어 (ai-0.4.0, 언어는 documents[].lang)
+    kind: Literal["py", "ipynb", "code", "text", "multi"]   # 원문 종류 (호환용). "code" = 파이썬 밖의 코드 언어 (ai-0.4.0, 언어는 documents[].lang)
+                                                 # ai-0.5.0: "text" = 글 문서 하나, "multi" = 여러 문서 (documents에서만 되살릴 수 있음)
     lines: list[str]                             # 정규화된 줄 목록. 줄 번호 n = lines[n-1]
     cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None, 호환용)
     chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
@@ -148,7 +151,7 @@ class TodoSite(Model):
 
     start: Line                                  # 시작 줄
     end: Line                                    # 끝 줄
-    kind: Literal["region", "marker", "stub"]    # START/END 구역 / TODO 주석 / 빈 함수
+    kind: Literal["region", "marker", "stub", "question"]   # START/END 구역 / TODO 주석 / 빈 함수 / 글 문제 (ai-0.5.0, where="문제 N")
     where: str                                   # 감싸는 함수 이름 (예: "FCLayer.backward"), 없으면 "module code"
 
 
@@ -170,8 +173,8 @@ class Concept(Model):
     def _check(self) -> Concept:
         for r in self.ranges:
             _check_range(r)
-        if self.role == "task" and self.kind != "todo":
-            raise ValueError("task 개념의 kind는 todo여야 한다")
+        if self.role == "task" and self.kind not in ("todo", "question"):
+            raise ValueError("task 개념의 kind는 todo 또는 question이어야 한다")
         return self
 
 
@@ -295,6 +298,8 @@ class RubricPoint(Model):
     text: str                                    # 학생 설명에 들어 있어야 할 내용 한 문장
     lines: Range                                 # 근거 원문 줄 (누락 시 원문 위치를 보여 주는 데 씀)
     category: Category | None = None             # task 루브릭만
+    basis: Literal["source", "general"] | None = None   # ai-0.5.0 글 문제만: source = 원문 줄이 근거, general = 원문 밖 일반 지식
+                                                 # (general이면 lines는 문제 진술 범위에 묶어 둔 값. 화면은 "일반 지식"으로 표시)
 
 
 class Rubric(Model):

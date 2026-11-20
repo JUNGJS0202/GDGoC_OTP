@@ -185,7 +185,8 @@ def _looks_binary(raw: bytes) -> bool:
     return ctrl / len(head) > 0.05
 
 
-SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs 등"
+SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md 등"
+TEXT_EXTS = (".txt", ".md")
 
 
 def detect_kind(filename: str | None, raw: bytes) -> str:
@@ -197,6 +198,8 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
             return "ipynb"
         if ext in LG.EXT_LANG:
             return "code"
+        if ext in TEXT_EXTS:   # 2단계: 지시문(글) 문서
+            return "text"
         raise IngestError("E_UNSUPPORTED_TYPE", f"지원하지 않는 형식입니다: '{ext or filename}'. 현재는 {SUPPORTED_NOTE}를 받습니다.")
     # 붙여넣기: ipynb JSON이면 ipynb
     s = raw.lstrip()[:1]
@@ -214,6 +217,8 @@ def validate(raw: bytes, filename: str | None, pasted: bool) -> tuple[str, str]:
     """→ (kind, decoded_text). 실패 시 IngestError."""
     kind = detect_kind(filename, raw)
     limit = settings.max_ipynb_bytes if kind == "ipynb" else settings.max_py_bytes
+    if kind == "text":
+        limit = settings.max_py_bytes
     if len(raw) > limit:
         raise IngestError("E_TOO_LARGE", f"파일이 너무 큽니다 ({len(raw) / 1e6:.1f} MB > {limit / 1e6:.0f} MB).")
     if not raw.strip():
@@ -479,7 +484,10 @@ def chunk(source: Source) -> list[Chunk]:
     raw: list[Chunk] = []
     for seg in source.segments:
         body_s, body_e = seg.body_start, seg.end
-        if body_s > body_e:
+        if body_s > body_e or seg.subtype == "doc_head":   # 문서 머리줄(여러 문서)은 청크가 아님
+            continue
+        if seg.type == "text" and not seg.head:            # 2단계: 지시문 문서의 구역 (문제 1, 안내 …)
+            raw.append(Chunk("text", (seg.label or "text")[:80], seg.start, body_e))
             continue
         if seg.head:   # 노트북 셀: 셀마다 따로 나누고 첫 청크에 셀 머리줄 포함
             if seg.subtype == "markdown":
@@ -515,6 +523,8 @@ def chunk(source: Source) -> list[Chunk]:
 
 def ingest(raw: bytes, filename: str | None, pasted: bool = False) -> Source:
     kind, text = validate(raw, filename, pasted)
+    if kind == "text":   # 2단계: .txt / .md 글 문서 하나
+        return ingest_many([(filename, raw, pasted)])
     name = filename or ("pasted.ipynb" if kind == "ipynb" else "pasted.py")
     if not filename and kind == "py":   # 붙여넣기: 파이썬으로 파싱되지 않으면 언어를 추측
         g = LG.guess_lang(text)
@@ -530,5 +540,150 @@ def ingest(raw: bytes, filename: str | None, pasted: bool = False) -> Source:
     src = Source(filename=PurePath(name).name, kind=kind, lines=lines, cells=cells)
     src.chunks = chunk(src)
     src.meta["n_lines"] = len(lines)
+    src.meta["n_chunks"] = len(src.chunks)
+    return src
+
+
+
+# ---------------------------------------------------------------- 2단계: 지시문(글) 문서 · 여러 문서
+
+TEXT_WRAP = 120          # 붙여 넣은 문단은 한 줄이 아주 길 수 있어 인용 단위를 맞추려고 문장 경계에서 나눔
+_SENT_END = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*|(?<=요\.)\s*")
+DOC_HEAD = "# === 문서 {n}: {name} ==="
+
+
+def _wrap_text_line(line: str, width: int = TEXT_WRAP) -> list[str]:
+    """긴 줄을 문장 경계(없으면 공백)에서 width 근처로 나눈다. 들여쓰기는 이어지는 줄에도 유지."""
+    if len(line) <= width + width // 3:
+        return [line]
+    ind = line[:len(line) - len(line.lstrip())]
+    out, rest = [], line.strip()
+    while len(rest) > width + width // 3:
+        cut = -1
+        for m in _SENT_END.finditer(rest, 0, width + 1):
+            if m.end() >= width // 3:
+                cut = m.end()
+        if cut <= 0:
+            cut = rest.rfind(" ", width // 2, width + 1)
+        if cut <= 0:
+            cut = width
+        out.append(ind + rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        out.append(ind + rest)
+    return out
+
+
+# 문제 번호 머리: "문제 1", "Q1", "Problem 2", "Task 1-1", "1.", "1)", "(1)", 마크다운 제목 "## 1." 등
+_PROB = [
+    ("문제", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(?:문제|문항)\s*(\d+(?:[-.]\d+)?)")),
+    ("Q", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(?:Q|Question|Problem|Exercise|Task)\s*\.?\s*(\d+(?:[-.]\d+)?)", re.I)),
+    ("n.", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?(\d{1,2})\s*[.)]\s+\S")),
+    ("(n)", re.compile(r"^\s*(?:#{1,6}\s*)?\((\d{1,2})\)\s*\S")),
+]
+
+
+def split_problems(lines: list[str], offset: int = 1) -> list[tuple[int, int, str]]:
+    """글 문서의 문제 경계 (규칙). 같은 형식의 번호가 2개 이상, 첫 번호가 1(또는 1-1)이면 그 형식으로 나눈다.
+    → [(시작, 끝, 라벨)] (전역 번호). 첫 문제 앞의 글은 "안내", 문제가 안 잡히면 [(전체, "본문")]."""
+    n = len(lines)
+    for fam, rx in _PROB:
+        hits = [(i, m.group(1)) for i, ln in enumerate(lines) if (m := rx.match(ln))]
+        if len(hits) < 2 or hits[0][1].split("-")[0].split(".")[0] != "1":
+            continue
+        out: list[tuple[int, int, str]] = []
+        if hits[0][0] > 0 and any(x.strip() for x in lines[:hits[0][0]]):
+            out.append((offset, offset + hits[0][0] - 1, "안내"))
+        for k, (i, num) in enumerate(hits):
+            j = hits[k + 1][0] - 1 if k + 1 < len(hits) else n - 1
+            while j > i and not lines[j].strip():
+                j -= 1
+            out.append((offset + i, offset + j, f"문제 {num}"))
+        return out
+    return [(offset, offset + n - 1, "본문")] if n else []
+
+
+def text_lines(raw_text: str) -> tuple[list[str], int]:
+    """글을 줄로: 정규화 + 긴 줄 나누기. → (줄, 나눠서 늘어난 줄 수)"""
+    base = _trim_trailing_blank(_split_lines(raw_text))
+    while base and not base[0].strip():
+        base.pop(0)
+    out: list[str] = []
+    for ln in base:
+        out.extend(_wrap_text_line(ln))
+    return out, len(out) - len(base)
+
+
+@dataclass
+class _Part:
+    name: str
+    kind: str                     # code | text
+    lang: str | None
+    lines: list[str]
+    segments: list[Segment]       # 이 문서 안의 상대 번호(1부터)
+    meta: dict
+
+
+def _text_part(name: str, text: str) -> _Part:
+    lines, wrapped = text_lines(text)
+    if not any(x.strip() for x in lines):
+        raise IngestError("E_EMPTY", f"'{name}' 내용이 비어 있습니다.")
+    segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
+            for a, b, label in split_problems(lines, 1)]
+    return _Part(name, "text", None, lines, segs, {"wrapped": wrapped})
+
+
+def _part_of(raw: bytes, filename: str | None, pasted: bool) -> _Part:
+    kind, text = validate(raw, filename, pasted)
+    if kind == "text":
+        return _text_part(PurePath(filename or "pasted.txt").name, text)
+    src = ingest(raw, filename, pasted)
+    d = src.documents[0]
+    return _Part(src.filename, "code", d.lang, src.lines, d.segments, dict(src.meta))
+
+
+def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str | None = None) -> Source:
+    """여러 문서 (2단계): 지시문(붙여 넣은 글) + 업로드 파일들 → 문서 리스트 하나.
+
+    items: [(파일 이름, 원본 바이트, 붙여넣기 여부)]. 파일 하나에 지시문이 없으면 ingest()와 완전히 같다
+    (0단계와 같은 이유: 지시문 없는 과제의 LLM 요청이 바뀌면 안 됨).
+    문서가 둘 이상이면 문서마다 머리줄 `# === 문서 N: 이름 ===`을 넣고 줄 번호를 이어 붙인다.
+    """
+    items = [it for it in items if it[1] is not None]
+    if len(items) == 1 and not (instructions and instructions.strip()):
+        name, raw, pasted = items[0]
+        if not (name and PurePath(name).suffix.lower() in TEXT_EXTS):
+            return ingest(raw, name, pasted)
+    parts: list[_Part] = []
+    if instructions and instructions.strip():
+        parts.append(_text_part("과제 안내문", instructions))
+    for name, raw, pasted in items:
+        parts.append(_part_of(raw, name, pasted))
+    if not parts:
+        raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
+    if len(parts) == 1:   # 글 문서 하나 (.txt / .md 또는 지시문만)
+        p = parts[0]
+        doc = Document("d1", p.name, "text", None, 1, len(p.lines), p.segments)
+        src = Source(filename=p.name, kind="text", lines=p.lines, documents=[doc])
+    else:
+        lines: list[str] = []
+        docs: list[Document] = []
+        for i, p in enumerate(parts, 1):
+            start = len(lines) + 1
+            lines.append(DOC_HEAD.format(n=i, name=p.name))
+            off = start   # 문서 안 상대 줄 k → 전역 start + k
+            segs = [Segment("text", start, start, f"문서 {i}", subtype="doc_head")]
+            for sg in p.segments:
+                segs.append(Segment(sg.type, sg.start + off, sg.end + off, sg.label, sg.index, sg.head, sg.subtype))
+            lines.extend(p.lines)
+            docs.append(Document(f"d{i}", p.name, p.kind, p.lang, start, len(lines), segs))
+        code_names = [p.name for p in parts if p.kind == "code"]
+        src = Source(filename=code_names[0] if code_names else parts[0].name, kind="multi", lines=lines, documents=docs)
+        if any(p.meta.get("syntax_error") for p in parts):
+            src.meta["syntax_error"] = True
+    src.meta["documents"] = [{"name": p.name, "kind": p.kind, "lang": p.lang, **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {})}
+                             for p in parts]
+    src.chunks = chunk(src)
+    src.meta["n_lines"] = len(src.lines)
     src.meta["n_chunks"] = len(src.chunks)
     return src

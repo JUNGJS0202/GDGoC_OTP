@@ -30,7 +30,7 @@ def _samples():
 @pytest.mark.parametrize("name,code", [
     ("empty.py", "E_EMPTY"), ("whitespace.py", "E_EMPTY"), ("binary.py", "E_BINARY"), ("image.ipynb", "E_BINARY"),
     ("broken.ipynb", "E_IPYNB_INVALID"), ("not_notebook.ipynb", "E_IPYNB_INVALID"), ("empty_cells.ipynb", "E_EMPTY"),
-    ("wrong_ext.txt", "E_UNSUPPORTED_TYPE"), ("too_large.py", "E_TOO_LARGE"),
+    ("wrong_ext.rtf", "E_UNSUPPORTED_TYPE"), ("too_large.py", "E_TOO_LARGE"),
 ])
 def test_ingest_failures(name, code):
     with pytest.raises(IngestError) as e:
@@ -247,7 +247,7 @@ def test_run_job_flow_fake(fake_llm):
     assert asyncio.run(G.ask(llm, job.source, c1, b.lesson, "왜요?", job_id=job.job_id))
 
 
-@pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.txt", "E_UNSUPPORTED_TYPE"),
+@pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.rtf", "E_UNSUPPORTED_TYPE"),
                                        ("broken.ipynb", "E_IPYNB_INVALID")])
 def test_run_job_failures_fake(fake_llm, name, code):
     job = _run(fake_llm[0], name, EDGE)

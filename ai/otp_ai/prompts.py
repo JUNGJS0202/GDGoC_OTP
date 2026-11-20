@@ -227,11 +227,15 @@ GRADE_SYSTEM = f"""당신은 학생의 개념 설명을 루브릭 포인트별�
 
 def grade_user(concept: dict, rubric: dict, cited: str, goal: str, explanation: str,
                followup: dict | None = None, answer: str | None = None, plan: bool = False) -> str:
+    if plan and concept.get("kind") == "question":
+        plan_note = [QUESTION_GRADE_NOTE]
+    else:
+        plan_note = [PLAN_GRADE_NOTE] if plan else []
     pts = "\n".join(f"- {p['id']}{' [' + p['category'] + ']' if p.get('category') else ''}: {p['text']} "
-                    f"(근거 L{p['lines'][0]}-L{p['lines'][1]})" for p in rubric["points"])
+                    + ("(일반 지식)" if p.get("basis") == "general" else f"(근거 L{p['lines'][0]}-L{p['lines'][1]})") for p in rubric["points"])
     mis = "\n".join(f"- {m}" for m in rubric.get("misconceptions", [])) or "- (없음)"
     parts = [
-        *([PLAN_GRADE_NOTE] if plan else []),
+        *plan_note,
         f"채점 기준 엄격도: {STRICTNESS.get(goal, STRICTNESS['explain'])}",
         f"개념: {concept['name']} — {concept['summary']}",
         f"설명 과제: {rubric['task']}",
@@ -274,6 +278,11 @@ ASK_SYSTEM = f"""당신은 친절한 프로그래밍 튜터 펫입니다. 학생
 {INJECTION_RULE}"""
 
 # 학생이 아직 구현해야 하는 개념(kind=todo)에 대한 질문: 정답 줄을 인라인 코드로 나열하는 것도 막는다.
+ASK_QUESTION_RULE = """이 개념은 학생이 '직접 풀어야 하는 문제'입니다. 정답 유출 금지:
+- 문제의 최종 답(결론 문장, 계산 결과 수치, 완성된 답안)을 쓰지 마세요.
+- 필요한 개념·정의·공식의 이름과 의미는 설명해도 되지만, 이 문제에 적용한 결과는 학생이 내게 하세요.
+- 답을 달라는 요청이면 정중히 거절하고, 어디서 막혔는지 묻거나 다음 한 단계만 안내하세요."""
+
 ASK_TODO_RULE = """이 개념은 학생이 '직접 구현해야 하는 TODO'입니다. 정답 유출 금지:
 - 코드 블록(```)은 물론, 그대로 옮기면 정답이 되는 코드 줄(대입문, 호출 순서, 반복문 등)을 `인라인 코드`로 나열하지 마세요.
 - 쓸 함수·변수 이름(`np.exp`, `optimizer.step` 등)과 짧은 수식은 언급해도 되지만, 단계는 자연어로 설명하세요.
@@ -417,6 +426,72 @@ hints: 정확히 3개, 점점 구체적으로. [방향: 무엇부터 생각할�
 {LANG_RULE}
 {INJECTION_RULE}
 {JSON_RULE}"""
+
+
+
+# ================================================================== 2단계: 지시문(글) 문서 · 여러 문서 · 글 문제
+
+DOCS_NOTE = ("\n\n원문이 여러 문서로 되어 있습니다. 각 문서는 `# === 문서 N: 이름 ===` 줄로 시작하고 줄 번호는 문서를 이어 붙인 전역 번호입니다. "
+             "글 문서(과제 안내문·지시문)의 줄도 ranges와 근거(lines)로 인용할 수 있습니다. "
+             "지시문의 번호 목록이 코드의 TODO를 설명하는 것이면 따로 개념을 만들지 말고, 그 TODO 개념의 ranges에 지시문의 해당 줄을 함께 넣으세요.")
+
+QUESTION_EXTRACT_NOTE = ("\n\n이 과제는 글로 된 문제(서술형·계산형·짧은 코드 작성)입니다. 위 '규칙으로 찾은 TODO 위치'는 문제 하나하나의 줄 범위입니다. "
+                         "문제 하나가 role=\"task\", kind=\"question\" 개념 하나입니다(같은 문제의 소문항 (a)(b)는 한 개념). "
+                         "원문에 문제를 푸는 데 필요한 정의·공식·예시가 따로 있으면 role=\"prereq\"(kind=\"theory\")로 만들 수 있습니다. "
+                         "원문에 없는 배경 지식은 개념으로 만들지 마세요(레슨에서 다룹니다).")
+
+
+QUESTION_FIND_NOTE = ("\n\n원문에 코드 TODO가 없고, 글 문서에서 번호 붙은 문제를 규칙으로 찾지 못했습니다. "
+                      "글 문서를 읽고 학생이 답해야 하는 문제(질문·지시)를 직접 찾아, 문제 하나를 role=\"task\", kind=\"question\" 개념 하나로 만드세요. "
+                      "ranges는 그 문제를 말하는 줄 범위입니다. 과제 소개·제출 방법·채점 기준 같은 안내 글은 문제가 아닙니다. "
+                      "글 전체가 하나의 질문이면 task 하나만 만드세요.")
+
+def with_docs(system: str, src) -> str:
+    """여러 문서이거나 글 문서가 있으면 문서 안내를 붙인다 (코드 파일 하나면 그대로)."""
+    if len(src.documents) > 1 or any(d.kind == "text" for d in src.documents):
+        return system + DOCS_NOTE
+    return system
+
+
+QUESTION_TASK_SYSTEM = f"""당신은 과제를 돕는 튜터입니다. 학생이 아직 풀지 않은 '글로 된 문제' 하나를 스스로 풀 수 있게 안내하는 레슨과,
+학생이 '어떻게 풀지' 설명하는 과제의 루브릭을 만듭니다. 최종 답(정답 문장·수치·완성 코드)은 절대 주지 마세요.
+
+레슨(lesson.blocks)은 이 순서로 쓰세요.
+1. {{"type": "requirement", "text": "이 문제가 무엇을 묻는지 (마크다운, 2~4문장). 조건과 구하는 것을 구분"}}
+2. {{"type": "tools", "items": [{{"name": "필요한 개념·정의·공식 이름", "why": "어디에 쓰는지"}}]}}  — 풀이에 필요한 핵심 개념
+3. {{"type": "approach", "steps": ["1단계를 자연어로", "2단계", "..."]}}  — 풀이 방향 3~6단계 (답을 쓰지 말고 무엇을 할지)
+4. {{"type": "pitfall", "text": "흔한 실수"}}  — 1~2개
+필요하면 사이에 {{"type": "explain", "text": "배경 설명"}}, {{"type": "code_ref", "lines": [s, e], "note": "문제 진술·관련 줄"}},
+{{"type": "math", "latex": "..."}}, {{"type": "check", "text": "..."}}를 넣어도 됩니다.
+
+정답 유출 금지: 문제의 최종 답, 그대로 옮겨 적으면 되는 답 문장, 계산 결과 수치를 레슨·힌트에 쓰지 마세요.
+루브릭 포인트 문장(채점 기준)을 레슨·힌트에 그대로 옮기지 마세요. 해요체 한국어로 짧고 명확하게.
+
+루브릭(rubric):
+- task: "이 문제를 어떻게 풀 건지" 묻는 한 문장.
+- points: 4~6개. 각 {{"category": "requirement|concept|steps|caution", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+  requirement(무엇을 묻는지 파악), concept(핵심 개념·정의), steps(풀이 단계, 1~2개), caution(주의점)이 각각 1개 이상 있어야 합니다.
+  basis: "source" = 원문 줄이 근거(lines 필수, 문제 진술이나 레슨 code_ref 범위 안), "general" = 원문에 없는 일반 지식(lines 생략 가능).
+  문제 진술 줄을 인용하는 source 포인트가 1개 이상 있어야 하고, general 포인트는 전체의 2/3 이하.
+- misconceptions: 흔한 오해 1~3개
+
+hints: 정확히 3개, 점점 구체적으로. [방향: 무엇부터 생각할지, 개념: 쓸 개념·공식 이름, 풀이 단계: 자연어 단계(답은 빼고)]
+
+출력 형식:
+{{"lesson": {{"title": "...", "blocks": [...]}},
+ "rubric": {{"task": "...", "points": [{{"category": "...", "text": "...", "basis": "source", "lines": [s, e]}}], "misconceptions": ["..."]}},
+ "hints": ["...", "...", "..."]}}
+
+줄 번호는 반드시 아래 원문에 표시된 번호만 쓰세요. 다른 개념의 내용은 다루지 마세요(목록 참고).
+{LANG_RULE}
+{INJECTION_RULE}
+{JSON_RULE}"""
+
+
+QUESTION_GRADE_NOTE = ("이 과제는 '글로 된 문제의 풀이 계획 설명'입니다. 학생은 문제를 어떻게 풀지 설명합니다. "
+                       "최종 답이 없어도 풀이 방향과 근거가 포인트 내용을 맞게 담고 있으면 met입니다. "
+                       "basis=general 포인트는 원문 대신 일반 지식으로 판단하세요. "
+                       "포인트 범주: requirement=무엇을 묻는지, concept=핵심 개념, steps=풀이 단계, caution=주의점.")
 
 
 PREREQ_SYSTEM = f"""당신은 프로그래밍 과제를 돕는 튜터입니다. 학생이 TODO를 풀기 전에 알아야 할 '선행 개념' 하나를 짧게 가르칩니다.

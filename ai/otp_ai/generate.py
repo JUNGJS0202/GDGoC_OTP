@@ -9,7 +9,7 @@ from typing import Awaitable, Callable
 
 from .config import settings
 from .ingest.source import Source
-from .ingest.todos import TodoSite, _def_spans, covered, find_todos
+from .ingest.todos import TodoSite, _def_spans, covered, find_questions, find_todos
 from .llm import LLM, PRIORITY_GENERATE, LLMError
 from . import prompts as P
 from .jsonfix import JSONExtractError, extract_json
@@ -135,6 +135,8 @@ async def extract_concepts(llm: LLM, src: Source, instructions: str | None, job_
                            on_note: Callable[[str], Awaitable[None]] | None = None,
                            scope: str = "full") -> ExtractResult:
     sites = [t.as_dict() for t in find_todos(src)]
+    if not sites:   # 2단계: 코드 TODO가 없으면 글 문서의 문제들이 과제 위치
+        sites = [t.as_dict() for t in find_questions(src)]
     if scope == "solve":
         res = await _extract(llm, src, instructions, job_id, on_note, "solve", sites)
         if res.concepts:
@@ -160,7 +162,12 @@ async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
     maxc = settings.max_concepts
     fake_meta = {"chunks": [c.__dict__ for c in src.chunks], "n_lines": src.n_lines, "filename": src.filename,
                  "lines": src.lines, "scope": scope, "sites": sites}
-    system = P.with_lang(P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM, src.lang)
+    system = P.with_docs(P.with_lang(P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM, src.lang), src)
+    if solve and sites and all(x["kind"] == "question" for x in sites):
+        system += P.QUESTION_EXTRACT_NOTE
+    elif solve and not sites and any(d.kind == "text" for d in src.documents):
+        system += P.QUESTION_FIND_NOTE   # 2단계 LLM 대체: 번호 없는 글 과제는 문제 경계를 추출 호출에서 받음
+        fake_meta["find_questions"] = True
     no_todo_votes = 0
 
     async def one(part_idx: int, s: int, e: int, retry_note: str | None) -> tuple[list[dict], str | None, str | None]:
@@ -218,7 +225,7 @@ async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
         candidates = [{"name": c["name"], "summary": c["summary"], "kind": c["kind"],
                        "ranges": [list(r) for r in c["ranges"]],
                        **({"role": c.get("role"), "needs": c.get("needs", [])} if solve else {})} for c in all_cs]
-        res = await call_json(llm, P.with_lang(P.SOLVE_MERGE_SYSTEM if solve else P.MERGE_SYSTEM, src.lang),
+        res = await call_json(llm, P.with_docs(P.with_lang(P.SOLVE_MERGE_SYSTEM if solve else P.MERGE_SYSTEM, src.lang), src),
                               P.merge_user(candidates, outline(src), instructions, maxc),
                               purpose="extract_merge", schema_hint=CONCEPT_SCHEMA,
                               max_tokens=settings.max_tokens_extract, temperature=0.2,
@@ -314,11 +321,13 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
     """과제 해결 모드 후처리: 역할 정리 → TODO 누락 보충 → 선행 개념 연결·제한 → 순서·id."""
     for c in cs:
         if c.get("role") not in ("task", "prereq"):
-            c["role"] = "task" if c["kind"] == "todo" else "prereq"
+            c["role"] = "task" if c["kind"] in ("todo", "question") else "prereq"
         if c["role"] == "task":
-            c["kind"] = "todo"
+            c["kind"] = "question" if c["kind"] == "question" else "todo"
         elif c["kind"] == "todo":
             c["kind"] = "done"
+        elif c["kind"] == "question":
+            c["kind"] = "theory"
     tasks = [c for c in cs if c["role"] == "task"]
     prereqs = [c for c in cs if c["role"] == "prereq"]
 
@@ -332,9 +341,15 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
             continue
         promo = next((c for c in prereqs if covered(st, c["ranges"])), None)
         if promo:
-            promo["role"], promo["kind"] = "task", "todo"
+            promo["role"], promo["kind"] = "task", "question" if site["kind"] == "question" else "todo"
             prereqs.remove(promo)
             tasks.append(promo)
+            continue
+        if site["kind"] == "question":   # 2단계: 글 문제는 문제 범위 그대로 task 하나
+            c = {"name": site["where"], "summary": f"원문 L{site['start']}-L{site['end']}의 문제를 푸는 과제",
+                 "kind": "question", "role": "task", "ranges": [(site["start"], site["end"])], "needs": [], "origin": "rule"}
+            tasks.append(c)
+            added += 1
             continue
         span = _site_span(spans, site)
         key = _site_key(src, site, span)   # 같은 함수 안의 여러 구역, 또는 같은 셀의 함수 밖 코드는 하나로 묶음
@@ -357,9 +372,29 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
         pending[key] = c
         tasks.append(c)
         added += 1
+    # 1-a) 글 문제: LLM이 범위를 앞쪽 안내·이전 문제까지 넓게 잡는 경우가 있다 (prob_calc.md 실측: 문제 k의 범위가
+    #      [안내 시작, 문제 k 끝]). 규칙으로 찾은 문제 위치를 그것을 덮는 가장 좁은 task에 배정하고, 배정받은 task는
+    #      범위를 자기 문제로 줄인다. 배정받지 못한 task(문제 위치를 덮지 않는 것)는 그대로 둔다.
+    qsites = [x for x in sites if x["kind"] == "question"]
+    if qsites:
+        qtasks = [x for x in tasks if x["kind"] == "question"]
+        size = lambda c: sum(e - s + 1 for s, e in c["ranges"])
+        assigned: dict[int, list[dict]] = {}
+        for site in qsites:
+            st = TodoSite(site["start"], site["end"], site["kind"], site["where"])
+            cov = [x for x in qtasks if covered(st, x["ranges"])]
+            if cov:
+                assigned.setdefault(id(min(cov, key=size)), []).append(site)
+        for x in qtasks:
+            if id(x) in assigned:
+                x["ranges"] = [(s["start"], s["end"]) for s in assigned[id(x)]]
+
     # 1-b) 서로 다른 함수의 TODO를 한 task로 묶었으면 함수별로 나눈다 (TODO 하나 = 함수 하나, 결과를 일정하게)
     split_tasks: list[dict] = []
     for t in tasks:
+        if t["kind"] == "question":   # 글 문제는 함수 경계가 없으므로 나누지 않음
+            split_tasks.append(t)
+            continue
         groups: dict[str, list[dict]] = {}
         for site in sites:
             st = TodoSite(site["start"], site["end"], site["kind"], site["where"])
@@ -542,8 +577,14 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     rel = {c["id"] for c in needs + used_by}
     others = [c for c in all_concepts if c["id"] != concept["id"] and c["id"] not in rel]
     extra = [r for c in needs for r in c["ranges"]] if mode == "task" else []
+    # 2단계: 여러 문서면 짧은 글 문서(지시문)도 발췌에 넣어 레슨·루브릭이 요구 사항 줄을 인용할 수 있게
+    if len(src.documents) > 1:
+        extra = list(extra) + [(d.start + 1, d.end) for d in src.documents if d.kind == "text" and d.end - d.start <= 80]
     excerpt, note = bundle_excerpt(src, concept, instructions, extra)
     base_system = {"task": P.SOLVE_TASK_SYSTEM, "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
+    if mode == "task" and concept.get("kind") == "question":
+        base_system = P.QUESTION_TASK_SYSTEM
+    base_system = P.with_docs(base_system, src)
     lnote = P.lang_note(src.lang)
     # 루브릭 근거로 허용할 추가 범위: 앞의 마크다운 안내 셀 + (선행 개념이면) 그것을 쓰는 TODO 범위
     allowed_extra = context_ranges(src, concept) + [tuple(r) for c in used_by for r in c["ranges"]]

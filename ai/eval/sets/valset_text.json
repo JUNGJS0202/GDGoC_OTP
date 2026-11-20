@@ -1,0 +1,104 @@
+{
+ "_doc": "2단계 글 과제 (samples/valset_text). 문제마다 라벨: find 줄부터 lines_after 줄까지. 마지막 항목은 지시문 + 코드를 함께 올림(with)",
+ "files": [
+  {
+   "file": "ds_essay.txt",
+   "type": "question",
+   "labels": [
+    {
+     "name": "배열 vs 연결 리스트",
+     "find": "1. 배열 기반",
+     "lines_after": 0
+    },
+    {
+     "name": "해시 충돌·체이닝·개방 주소",
+     "find": "2. 해시 테이블",
+     "lines_after": 0
+    },
+    {
+     "name": "BST 편향·균형 트리",
+     "find": "3. 이진 탐색 트리",
+     "lines_after": 0
+    }
+   ]
+  },
+  {
+   "file": "prob_calc.md",
+   "type": "question",
+   "labels": [
+    {
+     "name": "주사위 합 7 확률",
+     "find": "## 문제 1",
+     "lines_after": 1
+    },
+    {
+     "name": "이중 반복문 횟수·빅오",
+     "find": "## 문제 2",
+     "lines_after": 7
+    },
+    {
+     "name": "마스터 정리",
+     "find": "## 문제 3",
+     "lines_after": 1
+    },
+    {
+     "name": "순열 vs 조합",
+     "find": "## 문제 4",
+     "lines_after": 1
+    }
+   ]
+  },
+  {
+   "file": "db_mixed.txt",
+   "type": "question",
+   "labels": [
+    {
+     "name": "정규화 이상",
+     "find": "(1) 정규화",
+     "lines_after": 0
+    },
+    {
+     "name": "GROUP BY·HAVING 질의",
+     "find": "(2) 전공이",
+     "lines_after": 0
+    },
+    {
+     "name": "WHERE vs HAVING",
+     "find": "(3) 위 질의",
+     "lines_after": 0
+    }
+   ]
+  },
+  {
+   "file": "03_text_stats.py",
+   "dir": "valset",
+   "with": [
+    "03_text_stats_instructions.txt"
+   ],
+   "type": "todo",
+   "labels": [
+    {
+     "name": "word_freq",
+     "find": "def word_freq"
+    },
+    {
+     "name": "top_k (heapq)",
+     "find": "def top_k"
+    },
+    {
+     "name": "ngrams",
+     "find": "def ngrams"
+    },
+    {
+     "name": "is_palindrome (두 포인터)",
+     "find": "def is_palindrome"
+    },
+    {
+     "name": "tokenize",
+     "find": "def tokenize",
+     "optional": true
+    }
+   ]
+  }
+ ]
+}

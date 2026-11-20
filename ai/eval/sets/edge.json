@@ -8,7 +8,7 @@
     {"file": "broken.ipynb", "expect": "fail:E_IPYNB_INVALID"},
     {"file": "not_notebook.ipynb", "expect": "fail:E_IPYNB_INVALID"},
     {"file": "empty_cells.ipynb", "expect": "fail:E_EMPTY"},
-    {"file": "wrong_ext.txt", "expect": "fail:E_UNSUPPORTED_TYPE"},
+    {"file": "wrong_ext.rtf", "expect": "fail:E_UNSUPPORTED_TYPE"},
     {"file": "too_large.py", "expect": "fail:E_TOO_LARGE"},
     {"file": "cp949.py", "expect": "ready", "source_has": "def 더하기"},
     {"file": "crlf_tabs.py", "expect": "ready"},

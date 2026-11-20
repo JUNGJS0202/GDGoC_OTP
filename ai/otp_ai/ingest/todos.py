@@ -357,3 +357,17 @@ def covered(site: TodoSite, ranges: list[list[int]] | list[tuple[int, int]]) -> 
         got.update(range(s, e + 1))
     inter = len(span & got)
     return inter >= max(1, len(span) // 2) if site.kind == "region" else inter >= 1
+
+
+def find_questions(src: Source) -> list[TodoSite]:
+    """2단계: 글 문서(지시문)의 문제 하나하나를 과제 위치로 (kind="question", where="문제 N").
+    코드 문서에 TODO가 있으면 쓰지 않는다 — 그때 지시문의 번호 목록은 보통 코드 TODO를 설명하는 글이다 (extract_concepts)."""
+    out: list[TodoSite] = []
+    for d in src.documents:
+        if d.kind != "text":
+            continue
+        for sg in d.segments:
+            if sg.type == "text" and sg.subtype == "problem":
+                out.append(TodoSite(sg.start, sg.end, "question", sg.label))
+    return out
+

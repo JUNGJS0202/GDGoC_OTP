@@ -32,7 +32,7 @@ def test_lang_detection():
         assert pasted.lang == lang, f
     assert ingest(b"def f(x):\n    return x\n", None, pasted=True).lang == "python"
     with pytest.raises(IngestError) as e:
-        ingest(b"hello", "notes.txt")
+        ingest(b"hello", "notes.rtf")
     assert e.value.code == "E_UNSUPPORTED_TYPE"
 
 

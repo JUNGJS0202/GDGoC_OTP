@@ -74,6 +74,7 @@ class Settings:
     max_py_bytes: int = 2 * 1024 * 1024
     max_ipynb_bytes: int = 20 * 1024 * 1024
     max_paste_chars: int = 300_000
+    max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
     max_instructions_chars: int = 20_000
     max_explain_chars: int = 2_000
     max_question_chars: int = 2_000

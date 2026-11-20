@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, generate_bundle
-from .ingest.source import IngestError, Source, ingest
+from .ingest.source import ingest_many, IngestError, Source, ingest
 from .llm import LLM, LLMError, active_provider, provider_model, use_provider
 from .validate import Verdict
 
@@ -67,8 +67,10 @@ async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = 
                   source: Source | None = None, concepts: list[dict] | None = None,
                   done: dict[str, BundleState] | None = None,
                   on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None,
-                  provider: str | None = None) -> JobResult:
+                  provider: str | None = None, files: list[tuple[str, bytes]] | None = None) -> JobResult:
     """provider: 이 job에 쓸 LLM 공급자 (local | gpt | claude | fake). None이면 settings.llm_provider.
+    files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] — 지시문 .txt/.md, 코드 여러 개. instructions(붙여 넣은 안내문)와
+    함께 문서 리스트가 된다(ingest_many). raw=None이면 첫 문서는 files[0] 또는 instructions.
     같은 job의 채점·질문도 같은 공급자로 부르려면 job.provider를 저장해 두고 `with use_provider(job.provider):` 안에서 부른다.
 
     콜백 (모두 async, 선택):
@@ -81,13 +83,13 @@ async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = 
         prov = active_provider()
         job = JobResult(job_id=job_id or uuid.uuid4().hex[:12], provider=prov, model=provider_model(prov))
         return await _run(job, llm, raw, filename, pasted, instructions, goal, scope, source, concepts, done,
-                          on_stage, on_concepts, on_bundle, on_attempt)
+                          on_stage, on_concepts, on_bundle, on_attempt, files)
 
 
 async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, pasted: bool, instructions: str | None,
                goal: str, scope: str, source: Source | None, concepts: list[dict] | None,
-               done: dict[str, BundleState] | None, on_stage: Cb, on_concepts: Cb, on_bundle: Cb, on_attempt: Cb
-               ) -> JobResult:
+               done: dict[str, BundleState] | None, on_stage: Cb, on_concepts: Cb, on_bundle: Cb, on_attempt: Cb,
+               files: list[tuple[str, bytes]] | None = None) -> JobResult:
     async def stage(s: str) -> None:
         job.status = s
         await _call(on_stage, job)
@@ -103,13 +105,18 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
         if source is None:
             await stage("validating")
             try:
-                source = ingest(raw, filename, pasted)
+                # 2단계: 안내문 + 파일 여러 개 → 문서 리스트. 파일 하나에 안내문이 없으면 ingest()와 같다
+                items = ([(filename, raw, pasted)] if raw is not None else []) + [(n, b, False) for n, b in files or []]
+                source = ingest_many(items, instructions)
             except IngestError as e:
                 return await fail(e.code, e.message)
             await stage("parsing")
             await stage("chunking")
         job.source = source
         job.title = source.filename
+        # 안내문이 원문의 글 문서가 됐으면 프롬프트에 따로 붙이지 않는다 (문서가 하나뿐인 예전 원문은 예전처럼)
+        if len(source.documents) > 1 or source.kind == "text":
+            instructions = None
 
         # [4] 개념 추출 (넘겨받은 목록이 있으면 그대로 → 재시작/재시도 시 목록 고정)
         if concepts:

@@ -76,7 +76,7 @@ async def grade(llm: LLM, src: Source, concept: dict, rubric: dict, goal: str, e
                         plan=concept.get("role") == "task")
     last = None
     for attempt in (1, 2):
-        res = await call_json(llm, P.with_lang(P.GRADE_SYSTEM, src.lang), user, purpose="grade2" if followup else "grade1",
+        res = await call_json(llm, P.with_docs(P.with_lang(P.GRADE_SYSTEM, src.lang), src), user, purpose="grade2" if followup else "grade1",
                               schema_hint=GRADE_SCHEMA, max_tokens=settings.max_tokens_grade,
                               temperature=settings.temp_grade, reasoning=settings.reasoning_grade,
                               priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"], attempt=attempt,
@@ -222,7 +222,8 @@ ASK_LEAK_LIMIT = 3   # TODO 개념 답변에서 코드 줄이 이만큼 이상�
 
 async def ask(llm: LLM, src: Source, concept: dict, lesson: dict, question: str, *, job_id: str) -> str:
     todo = concept.get("kind") == "todo"
-    system = P.with_lang(P.ASK_SYSTEM + ("\n" + P.ASK_TODO_RULE if todo else ""), src.lang)
+    rule = "\n" + P.ASK_TODO_RULE if todo else "\n" + P.ASK_QUESTION_RULE if concept.get("kind") == "question" else ""
+    system = P.with_docs(P.with_lang(P.ASK_SYSTEM + rule, src.lang), src)
     user = P.ask_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None), question)
     meta = {"question": question}
     ans = await _chat_text(llm, system, user, "ask", job_id, concept["id"], meta)
@@ -254,16 +255,23 @@ async def submit_feedback(llm: LLM, src: Source, concept: dict, rubric: dict, te
 
 
 HINT_LEVELS = ["방향", "도구", "의사코드"]
+HINT_LEVELS_Q = ["방향", "개념", "풀이 단계"]   # 2단계: 글 문제
+
+
+def hint_levels(concept: dict) -> list[str]:
+    return HINT_LEVELS_Q if concept.get("kind") == "question" else HINT_LEVELS
 
 
 def next_hint(concept: dict, bundle: dict, used: int) -> str | None:
     """todo → 생성된 단계별 힌트(과제 해결 모드는 방향/도구/의사코드 라벨). 그 외(또는 힌트 소진) → 루브릭 포인트를 하나씩 공개."""
     hints = bundle.get("hints") or []
-    if concept.get("kind") == "todo" and used < len(hints):
-        if concept.get("role") == "task" and used < len(HINT_LEVELS):
-            return f"[{HINT_LEVELS[used]}] {hints[used]}"
+    staged = concept.get("kind") in ("todo", "question")
+    if staged and used < len(hints):
+        levels = hint_levels(concept)
+        if concept.get("role") == "task" and used < len(levels):
+            return f"[{levels[used]}] {hints[used]}"
         return hints[used]
-    k = used - (len(hints) if concept.get("kind") == "todo" else 0)
+    k = used - (len(hints) if staged else 0)
     pts = bundle["rubric"]["points"]
     if 0 <= k < len(pts):
         return f"설명에 이 내용을 꼭 넣어 보세요: {pts[k]['text']}"
@@ -420,7 +428,7 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
     lang = src.lang
     ok, note = syntax_check(code) if lang == "python" else LG.syntax_check(lang, code)
     imp = import_check(src, code)
-    res = await call_json(llm, P.with_lang(P.IMPL_CHECK_SYSTEM, lang),
+    res = await call_json(llm, P.with_docs(P.with_lang(P.IMPL_CHECK_SYSTEM, lang), src),
                           P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note,
                                             file_imports=imp["file_imports"], name_note=import_note(imp)),
                           purpose="impl_check", schema_hint='{"items": [...], "issues": [...], "verdict": str, "next_step": str}',

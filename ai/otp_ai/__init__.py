@@ -9,8 +9,8 @@ from .config import GOAL_LABEL, HINT_PENALTY, PASS_THRESHOLD, PROVIDER_LABEL, PR
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, finalize_solve, generate_bundle
 from .grading import (GradeError, ask, check_implementation, compute_score, grade, make_feedback, make_followup, merge_rounds, next_hint,
                     passed, pick_followup_point, submit_feedback, syntax_check)
-from .ingest.source import Chunk, Document, IngestError, Segment, Source, ingest
-from .ingest.todos import TodoSite, find_todos
+from .ingest.source import Chunk, Document, IngestError, Segment, Source, ingest, ingest_many
+from .ingest.todos import TodoSite, find_questions, find_todos
 from .llm import (PRIORITY_GENERATE, PRIORITY_INTERACTIVE, LLM, LLMError, LLMResult, active_provider, provider_configured,
                   provider_model, use_provider)
 from .runner import BundleState, JobResult, run_job
@@ -24,7 +24,7 @@ __all__ = [
     "PROVIDERS", "PROVIDER_LABEL", "normalize_provider", "use_provider", "active_provider", "provider_model",
     "provider_configured",
     # [1]~[3] 입력 처리
-    "ingest", "IngestError", "Source", "Document", "Segment", "Chunk", "find_todos", "TodoSite",
+    "ingest", "ingest_many", "find_questions", "IngestError", "Source", "Document", "Segment", "Chunk", "find_todos", "TodoSite",
     # [4]~[7] 생성
     "extract_concepts", "finalize_solve", "generate_bundle", "ExtractResult", "ExtractError", "AttemptRecord",
     "run_job", "JobResult", "BundleState",

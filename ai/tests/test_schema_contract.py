@@ -56,7 +56,7 @@ def test_job_and_bundles_match_contract(llm_and_calls, name, scope):
         S.LLMCallRecord.model_validate(rec)
 
 
-@pytest.mark.parametrize("name", ["binary.py", "wrong_ext.txt", "broken.ipynb"])
+@pytest.mark.parametrize("name", ["binary.py", "wrong_ext.rtf", "broken.ipynb"])
 def test_failed_job_matches_contract(llm_and_calls, name):
     if not (EDGE / name).exists():
         import subprocess

@@ -469,7 +469,8 @@ class LLMCallRecord(Model):
     """LLM 호출 하나의 기록."""
 
     purpose: str                                 # extract, extract_merge, bundle, bundle_regen, lang_fix, grade1, grade2,
-                                                 # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json)
+                                                 # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json),
+                                                 # ocr, ocr_figure (ai-0.7.0, 받아쓰기)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None
@@ -500,7 +501,9 @@ class AIModule(Protocol):
                       job_id: str | None = None, source: Any = None, concepts: list[dict] | None = None,
                       done: dict | None = None, on_stage: Any = None, on_concepts: Any = None,
                       on_bundle: Any = None, on_attempt: Any = None,
-                      provider: Provider | None = None) -> Any: ...      # → JobResult. provider 없으면 설정 기본값
+                      provider: Provider | None = None,
+                      files: list[tuple[str, bytes]] | None = None) -> Any: ...      # → JobResult. provider 없으면 설정 기본값
+                      # files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] (지시문·코드·PDF·이미지, 최대 5개). raw=None이면 files만
 
     # 설명 제출 시점 (사용자가 기다림)
     async def grade(self, llm: Any, src: Any, concept: dict, rubric: dict, goal: Goal, explanation: str, *,

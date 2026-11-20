@@ -80,3 +80,16 @@ def test_mono_line_spacing_with_proportional_korean():
     cw = _mono_cell(words)
     assert 4.5 < cw < 6.5
     assert _group_lines(words, cw)[0].text == "raise <- 쓸 상수와."
+
+
+def test_words_split_by_font_subset_are_joined():
+    """실제 README PDF: 같은 글꼴의 부분 집합(AAAAAA+ / AAAAAB+)이 글자마다 바뀌어 pdfplumber가 단어를 나눔
+    ("대|역", 간격 2.0pt). 공백 글자가 없고 간격이 x_tolerance(3pt) 이하면 붙이고, 진짜 띄어쓰기(6.8pt)는 둔다.
+    공백 글자가 사이에 있으면 간격이 좁아도 띄운다."""
+    from otp_ai.ingest.pdf import _group_lines
+    W = lambda x0, x1, t, f: {"x0": x0, "x1": x1, "top": 100.0, "bottom": 108.0, "text": t, "fontname": f, "size": 7.6}
+    words = [W(131.2, 158.0, "주소는", "AAAAAA+AppleGothic"), W(164.8, 172.4, "대", "AAAAAA+AppleGothic"),
+             W(174.4, 182.0, "역", "AAAAAB+AppleGothic"), W(188.8, 206.0, "전체", "AAAAAB+AppleGothic"),
+             W(208.0, 225.2, "에서", "AAAAAA+AppleGothic")]
+    assert _group_lines(words)[0].text == "주소는 대역 전체에서"
+    assert _group_lines(words, spaces=[(100.0, 172.5, 174.3)])[0].text == "주소는 대 역 전체에서"

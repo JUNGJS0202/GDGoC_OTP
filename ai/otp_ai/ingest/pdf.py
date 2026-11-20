@@ -54,8 +54,19 @@ def _mono_cell(words: list[dict]) -> float | None:
     return (sum((w["x1"] - w["x0"]) / len(w["text"]) for w in ws) / len(ws)) if ws else None
 
 
-def _group_lines(words: list[dict], mono_cw: float | None = None) -> list[_Line]:
-    """같은 줄(top 차이가 글자 크기의 절반 이내)의 단어를 왼쪽부터 잇는다."""
+X_TOL = 3.0   # pdfplumber extract_words의 기본 x_tolerance: 이 간격 이하는 같은 단어로 본다
+
+
+def _space_between(a: dict, b: dict, spaces: list[tuple[float, float, float]]) -> bool:
+    return any(abs(top - a["top"]) <= 2 and x0 >= a["x1"] - 0.5 and x1 <= b["x0"] + 0.5 for top, x0, x1 in spaces)
+
+
+def _group_lines(words: list[dict], mono_cw: float | None = None,
+                 spaces: list[tuple[float, float, float]] | None = None) -> list[_Line]:
+    """같은 줄(top 차이가 글자 크기의 절반 이내)의 단어를 왼쪽부터 잇는다.
+    spaces: 페이지의 공백 글자 위치 (top, x0, x1). 공백 글자가 없고 간격이 X_TOL 이하면 원래 한 단어였는데
+    글꼴 이름이 달라서(같은 글꼴의 부분 집합 AAAAAA+ / AAAAAB+, 또는 한글 대체 글꼴) 나뉜 것이므로 붙인다."""
+    spaces = spaces or []
     out: list[_Line] = []
     rows: list[list[dict]] = []
     for w in sorted(words, key=lambda w: (round(w["top"], 1), w["x0"])):
@@ -75,7 +86,8 @@ def _group_lines(words: list[dict], mono_cw: float | None = None) -> list[_Line]
                 cw = mono_cw or max(1.0, (a["x1"] - a["x0"]) / max(1, len(a["text"])))
                 parts.append(" " * round(gap / cw) + b["text"])
             else:
-                parts.append((" " if gap > 0.15 * size else "") + b["text"])
+                glued = gap <= 0.15 * size or (gap <= X_TOL and not _space_between(a, b, spaces))
+                parts.append(("" if glued else " ") + b["text"])
         text = "".join(parts)
         if not mono:   # 문장 부호 앞 공백 ("입니다 ." → "입니다."): PDF가 마침표를 따로 찍은 경우
             text = re.sub(r"(?<=[가-힣A-Za-z0-9)\]])\s+([.,!?;:)\]])(?=\s|$)", r"\1", text)
@@ -113,9 +125,10 @@ def _page_lines(page) -> tuple[list[_Line], int]:
     n_chars = sum(len(w["text"]) for w in words)
     out: list[_Line] = []
     mono_cw = _mono_cell(words)
+    spaces = [(float(c["top"]), float(c["x0"]), float(c["x1"])) for c in page.chars if c["text"].isspace()]
     for col in _columns(words, float(page.width)):
         if col:
-            out.extend(_group_lines(col, mono_cw))
+            out.extend(_group_lines(col, mono_cw, spaces))
     # 고정폭(코드) 줄의 들여쓰기: 그 페이지 코드 줄 중 가장 왼쪽을 0칸으로 보고 글자 폭만큼 공백
     mono = [ln for ln in out if ln.mono]
     if mono:

@@ -685,7 +685,12 @@ def _ocr_part(name: str, doc) -> _Part:
             for a, b, label in split_problems(lines, 1)]
     return _Part(name, "text", None, lines, segs, {"source": "ocr", "pages": len(doc.pages), "page_lines": page_map,
                                                    "running_lines_removed": 0, "hyphen_joined": 0,
-                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed, "ocr_duplicates": doc.duplicates})
+                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed, "ocr_duplicates": doc.duplicates,
+                                                   # v2-1: 돌린 각도, 교차 확인 일치율·다시 받아쓴 쪽·확인 필요 쪽
+                                                   "ocr_rotations": getattr(doc, "rotations", []),
+                                                   "ocr_agreement": getattr(doc, "agreement", []),
+                                                   "ocr_retried": getattr(doc, "retried", 0),
+                                                   "ocr_suspect": getattr(doc, "suspect", [])})
 
 
 def _with_figures(lines: list[str], pages: list[tuple[int, int, int]], figures: dict) -> tuple[list[str], list[tuple[int, int, int]], int]:
@@ -835,7 +840,7 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
                               **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {}),
                               **({"source": p.meta["source"], "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
                                   "hyphen_joined": p.meta["hyphen_joined"],
-                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed", "ocr_duplicates") if k in p.meta}}
+                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed", "ocr_duplicates", "ocr_rotations", "ocr_agreement", "ocr_retried", "ocr_suspect") if k in p.meta}}
                                  if p.meta.get("source") in ("pdf", "ocr") else {}),
                               # v2-0-3: 데이터·오피스 문서
                               **({k: p.meta[k] for k in ("source", "rows", "cols", "columns", "sheet", "delimiter", "tables", "slides",

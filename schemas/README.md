@@ -41,6 +41,7 @@ v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.
 |---|---|---|
 | 0.9.0 | 0·1·2·5·7 | `Genre`(code·question·proof·lab·data·reading·case·design·language·proposal), `Concept.genre`(solve 모드 task). `Document.kind`에 `data`(csv·tsv·xlsx), `.docx`·`.pptx`·`.tex`는 `text`(슬라이드 `meta.pages[].unit == "slide"`). 오류 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID`. `SubmissionCheck`(+`CheckItem`, `SubmissionIssue`)와 `AIModule.check_submission`. `JobResult.input_note`는 로컬 전환이 없어져 항상 `None` |
 | 0.10.0 | 0·3·5 | 증명·외국어(A단계). `Category`에 `setup`·`completeness`·`conclusion`(증명 루브릭), 레슨 블록 `strategy`(글)·`goals`(`ApproachBlock`과 같은 모양). `SubmissionCheck.steps`(+`ProofStep{n, quote, status: gap\|wrong, comment}`, 증명만), `SubmissionIssue.type`(grammar·vocabulary·spelling·meaning·style·logic). `CheckItem.id`에 `proof_*`·`target_lang` |
+| 0.11.0 | 1·6 | 실제 사진 받아쓰기(v2-1). 필드는 그대로이고 값만 늘어남: 받아쓴 쪽의 첫 줄이 `"[확인 필요] …"`일 수 있음(교차 확인에 걸린 쪽), `Source.meta.documents[]`에 `ocr_rotations`·`ocr_agreement`·`ocr_retried`·`ocr_suspect`. `LLMCallRecord.purpose`에 `ocr_orient` |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 

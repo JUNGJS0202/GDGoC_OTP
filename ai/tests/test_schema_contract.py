@@ -184,3 +184,24 @@ def test_proof_submission_check_matches_contract(llm_and_calls):
     m = S.SubmissionCheck.model_validate(r)
     assert m.steps and m.verdict != "looks_correct" and m.issues[0].type == "logic"
     assert any(x.id.startswith("proof_") and x.ok is False for x in m.deterministic)   # 귀납 틀이 없음
+
+
+def test_photo_job_matches_contract(llm_and_calls):
+    """ai-0.11.0: 사진 한 장 job — 방향 판별(ocr_orient)·교차 확인 호출 기록과 받아쓰기 정보(ocr_rotations 등)가 규약에 맞음."""
+    import io
+    from PIL import Image
+    from otp_ai.runner import run_job
+    llm, calls = llm_and_calls
+    buf = io.BytesIO()
+    ex = Image.Exif()
+    ex[274] = 6   # 휴대폰 사진의 EXIF 회전 태그
+    Image.new("RGB", (400, 300), "white").save(buf, "JPEG", exif=ex)
+    job = asyncio.run(run_job(llm, buf.getvalue(), "page.jpg", scope="full"))
+    S.JobResult.model_validate(dataclasses.asdict(job))
+    S.Source.model_validate(dataclasses.asdict(job.source))
+    doc = job.source.meta["documents"][0]
+    assert doc["ocr_rotations"] == [0] and doc["ocr_suspect"] == [] and doc["ocr_retried"] == 0
+    purposes = [rec["purpose"] for rec in calls]
+    assert "ocr_orient" in purposes and purposes.count("ocr") == 2   # 받아쓰기 + 교차 확인 띠
+    for rec in calls:
+        S.LLMCallRecord.model_validate(rec)

@@ -90,8 +90,57 @@ def image_file_pages(raw: bytes) -> list[PageImage]:
         im.load()
     except Exception as e:
         raise ValueError(f"이미지를 열 수 없습니다: {type(e).__name__}") from e
+    from PIL import ImageOps
+    try:   # v2-1: 휴대폰 사진은 EXIF 회전 태그(6·8 등)로 방향을 적는다. 무시하면 옆으로 누운 그림이 된다
+        im = ImageOps.exif_transpose(im)
+    except Exception:
+        pass
     png, w, h = _to_png(im)
     return [PageImage(1, png, 0, w, h)]
+
+
+# v2-1: 사진 방향 판별용 격자. 같은 조각을 네 방향(반시계 0·90·180·270도)으로 돌려 2×2로 붙인다.
+# 실측(실제 촬영 59장): 모델에게 방향을 말로 물으면 바로 선 사진만 맞히고, 격자에서 '바로 선 칸'을 고르게 하면 대부분 맞힌다.
+# 한 조각만 보면 수식이 많은 쪽의 0°/180°를 헷갈려서 세 군데(가운데 작게, 왼쪽 위, 오른쪽 아래)를 잘라 다수결한다.
+ORIENT_ROTS = (0, 90, 180, 270)
+ORIENT_CROPS = ((0.5, 0.5, 0.30), (0.3, 0.3, 0.35), (0.7, 0.7, 0.35))   # (가운데 x, 가운데 y, 짧은 변 대비 크기)
+ORIENT_TILE = 512
+
+
+def orientation_grid(png: bytes, crop: tuple[float, float, float]) -> bytes:
+    """페이지 PNG의 한 조각을 네 방향으로 돌려 번호(1~4)를 붙인 격자 JPEG."""
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    cx, cy, frac = crop
+    w, h = im.size
+    s = max(1, int(min(w, h) * frac))
+    x0 = min(max(0, int(cx * w - s / 2)), w - s)
+    y0 = min(max(0, int(cy * h - s / 2)), h - s)
+    t = ORIENT_TILE
+    c = im.crop((x0, y0, x0 + s, y0 + s)).resize((t, t))
+    g = Image.new("RGB", (t * 2 + 30, t * 2 + 30), "white")
+    d = ImageDraw.Draw(g)
+    try:
+        font = ImageFont.load_default(size=36)
+    except TypeError:   # 오래된 Pillow
+        font = ImageFont.load_default()
+    for i, r in enumerate(ORIENT_ROTS):
+        x, y = (i % 2) * (t + 30), (i // 2) * (t + 30)
+        g.paste(c.rotate(r), (x, y))
+        d.rectangle((x, y, x + 50, y + 50), fill="black")
+        d.text((x + 12, y + 4), str(i + 1), fill="white", font=font)
+    buf = io.BytesIO()
+    g.save(buf, "JPEG", quality=85)
+    return buf.getvalue()
+
+
+def rotate_png(png: bytes, degrees: int) -> tuple[bytes, int, int]:
+    """반시계 degrees도 돌린 PNG (0이면 그대로)."""
+    from PIL import Image
+    im = Image.open(io.BytesIO(png))
+    if degrees % 360 == 0:
+        return png, im.size[0], im.size[1]
+    return _to_png(im.rotate(degrees, expand=True))
 
 
 def pdf_page_images(raw: bytes, max_pages: int, dpi: int = RENDER_DPI) -> list[PageImage]:

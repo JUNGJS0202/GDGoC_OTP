@@ -121,6 +121,8 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     base = purpose.split(":")[0]
     if base == "ocr":   # 4단계: 페이지 받아쓰기 (글 과제처럼 문제 두 개)
         return "```\n가짜 받아쓰기 과제\n\n문제 1\n첫째 문제를 설명하세요.\n\n문제 2\n둘째 문제를 풀어 보세요.\n```"
+    if base == "ocr_orient":   # v2-1: 방향 격자 → 1번 칸(그대로)
+        return "1"
     if base == "ocr_figure":
         return "$ python3 run.py\nResult: 42\n[그림 설명] 터미널에서 프로그램을 실행한 화면"
     if base == "extract" and meta.get("scope") == "solve":

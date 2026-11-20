@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.10.0"
+SCHEMA_VERSION = "ai-0.11.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -126,6 +126,9 @@ class Document(Model):
     kind: Literal["code", "text", "data"]        # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0,
                                                  #  ai-0.7.0: 이미지·스캔 PDF 받아쓰기 — meta.documents[].source == "ocr", 텍스트 PDF 속 그림은 "[그림 p.N-k]" 줄,
                                                  #  ai-0.9.0: .docx .pptx .tex — source "docx"·"pptx", 슬라이드 머리줄 "[s.N]", 그림 "[그림 k]"·"[그림 s.N-k]")
+                                                 #  ai-0.11.0: 받아쓴 쪽(스캔 PDF·이미지)의 교차 확인 — 다시 받아써도 원본과 다를 수 있는 쪽은
+                                                 #  "[p.N]" 다음 첫 줄이 "[확인 필요] …" 안내. meta.documents[] 에 ocr_rotations(쪽마다 돌린 각도, 반시계 0·90·180·270),
+                                                 #  ocr_agreement(쪽마다 교차 확인 일치율 0~1 또는 null), ocr_retried(다시 받아쓴 쪽 수), ocr_suspect(확인 필요 쪽 번호)
                                                  # / data (ai-0.9.0): .csv .tsv .xlsx(시트마다 문서). 줄은 요약(열·형식·결측·통계)과 앞 20행만.
                                                  #  meta.documents[] 에 source "data", rows, cols, columns[{name, type 수|글|-, missing}], sheet
     lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
@@ -519,6 +522,7 @@ class LLMCallRecord(Model):
     purpose: str                                 # extract, extract_merge, bundle, bundle_regen, lang_fix, grade1, grade2,
                                                  # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json),
                                                  # ocr, ocr_figure (ai-0.7.0, 받아쓰기), submission_check (ai-0.9.0, 글 답안 점검)
+                                                 # ocr_orient (ai-0.11.0, 사진 방향 판별)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None

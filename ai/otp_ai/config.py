@@ -87,6 +87,10 @@ class Settings:
     max_tokens_ocr: int = field(default_factory=lambda: int(_env("OTP_MAX_TOKENS_OCR", "4096")))
     # 4단계: 텍스트 PDF 속 큰 그림(스크린샷·도표)도 받아쓸지 (그림마다 LLM 호출 1번, 문서당 최대 20개)
     ocr_figures: bool = field(default_factory=lambda: _env("OTP_OCR_FIGURES", "1").lower() not in ("0", "false", "no"))
+    # v2-1: 이미지 파일을 받아쓰기 전에 방향(0·90·180·270)을 판별해 바로 세울지 (사진마다 작은 호출 2~3번)
+    ocr_orient: bool = field(default_factory=lambda: _env("OTP_OCR_ORIENT", "1").lower() not in ("0", "false", "no"))
+    # v2-1: 스캔·사진 쪽마다 가운데 띠를 한 번 더 받아써서 지어낸 글·번역을 잡을지 (쪽마다 호출 1번, 걸리면 1번 더)
+    ocr_xcheck: bool = field(default_factory=lambda: _env("OTP_OCR_XCHECK", "1").lower() not in ("0", "false", "no"))
     max_paste_chars: int = 300_000
     max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
     max_instructions_chars: int = 20_000

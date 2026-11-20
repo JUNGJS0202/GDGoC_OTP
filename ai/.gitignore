@@ -26,3 +26,7 @@ eval/sets/valset_algo.json
 eval/sets/grading_gold_algo.json
 # 실제 과제 PDF의 받아쓰기 원문 (저작권): 올리지 않음
 eval/results/**/real_*.txt
+# v2-1 실제 사진 받아쓰기 평가: 사용자 교재 촬영본·정답·받아쓴 글 (저작권·개인 자료): 올리지 않음
+samples/real_ocr/
+eval/results/**/gold_*.txt
+eval/results/**/xcrop_*.txt

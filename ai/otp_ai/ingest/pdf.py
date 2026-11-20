@@ -69,7 +69,10 @@ def _group_lines(words: list[dict]) -> list[_Line]:
                 parts.append(" " * max(1, round(gap / cw)) + b["text"])
             else:
                 parts.append((" " if gap > 0.15 * size else "") + b["text"])
-        out.append(_Line(min(w["top"] for w in r), max(w["bottom"] for w in r), r[0]["x0"], "".join(parts), mono, size))
+        text = "".join(parts)
+        if not mono:   # 문장 부호 앞 공백 ("입니다 ." → "입니다."): PDF가 마침표를 따로 찍은 경우
+            text = re.sub(r"(?<=[가-힣A-Za-z0-9)\]])\s+([.,!?;:)\]])(?=\s|$)", r"\1", text)
+        out.append(_Line(min(w["top"] for w in r), max(w["bottom"] for w in r), r[0]["x0"], text, mono, size))
     return out
 
 
@@ -128,13 +131,20 @@ def _strip_running(pages: list[list[_Line]]) -> int:
         cand = Counter(_norm(ln.text) for p in pages for ln in (p[:2] + p[-2:]) if ln.text.strip())
     rep = {t for t, c in cand.items() if c >= max(2, (len(pages) + 1) // 2) and len(t) <= 120}
     removed = 0
+    seen: set[str] = set()   # 반복되는 글도 처음 나온 쪽에는 남긴다 (슬라이드 제목 "Coding assignment #1" 같은 정보)
     for p in pages:
         keep = []
         for i, ln in enumerate(p):
             edge = i < 2 or i >= len(p) - 2
-            if edge and (_norm(ln.text) in rep or _PAGE_NO.match(ln.text)):
+            key = _norm(ln.text)
+            if edge and _PAGE_NO.match(ln.text):
                 removed += 1
                 continue
+            if edge and key in rep:
+                if key in seen:
+                    removed += 1
+                    continue
+                seen.add(key)
             keep.append(ln)
         p[:] = keep
     return removed

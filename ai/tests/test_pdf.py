@@ -20,7 +20,8 @@ def test_pdf_lines_pages_code_and_running_text():
     assert src.kind == "text" and src.documents[0].kind == "text"
     assert src.lines[0] == "[p.1]" and "[p.2]" in src.lines
     assert [p["page"] for p in src.meta["pages"]] == [1, 2] and src.meta["pages"][1]["start"] == src.lines.index("[p.2]") + 1
-    assert not any("배포 금지" in ln or "2026 가을 학기" in ln for ln in src.lines)          # 꼬리말·머리말 지움
+    # 꼬리말·머리말: 처음 나온 쪽에만 남기고 반복은 지움 (슬라이드 제목 같은 정보를 잃지 않게)
+    assert sum("배포 금지" in ln for ln in src.lines) <= 1 and sum("2026 가을 학기" in ln for ln in src.lines) <= 1
     assert "def bfs_dist(graph, start):" in src.lines and "    dist[start] = 0" in src.lines  # 코드 들여쓰기
     assert any(ln.startswith("    # TODO") for ln in src.lines)
     assert [s.label for s in src.documents[0].segments] == ["안내", "문제 1", "문제 2", "문제 3", "문제 4"]
@@ -60,5 +61,4 @@ def test_run_job_pdf_question_flow_fake(monkeypatch):
     job = asyncio.run(run_job(LLM(), (VP / "hw_graph.pdf").read_bytes(), "hw_graph.pdf", scope="solve"))
     assert job.status == "ready" and len(job.extract.todo_sites) == 4
     assert all(c["kind"] == "question" for c in job.concepts if c["role"] == "task")
-    bad = asyncio.run(run_job(LLM(), (EP / "scanned.pdf").read_bytes(), "scanned.pdf"))
-    assert bad.status == "failed" and bad.error_code == "E_PDF_NO_TEXT"
+    # 스캔 PDF는 4단계부터 받아쓰기로 처리 (tests/test_ocr.py). ingest만 부르면 여전히 E_PDF_NO_TEXT

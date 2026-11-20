@@ -121,14 +121,60 @@ _CLAUDE_STOP = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "leng
                 "model_context_window_exceeded": "length", "refusal": "refusal", "pause_turn": "length"}
 
 
+# 4단계: 이미지가 든 메시지. 우리 형식(공급자 중립)은 content = [{"type": "text", "text": ...},
+# {"type": "image", "media_type": "image/png", "data": <base64>}]. 공급자마다 아래에서 바꾼다.
+def text_of(content: Any) -> str:
+    """content(문자열 또는 조각 목록)의 글자 부분만."""
+    if isinstance(content, str):
+        return content
+    return "".join(p.get("text", "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
+
+
+def _openai_content(content: Any) -> Any:
+    if isinstance(content, str):
+        return content
+    out = []
+    for p in content or []:
+        if p.get("type") == "image":
+            out.append({"type": "image_url", "image_url": {"url": f"data:{p.get('media_type', 'image/png')};base64,{p['data']}"}})
+        else:
+            out.append({"type": "text", "text": p.get("text", "")})
+    return out
+
+
+def _claude_content(content: Any) -> Any:
+    if isinstance(content, str):
+        return content
+    out = []
+    for p in content or []:
+        if p.get("type") == "image":
+            out.append({"type": "image", "source": {"type": "base64", "media_type": p.get("media_type", "image/png"),
+                                                    "data": p["data"]}})
+        else:
+            out.append({"type": "text", "text": p.get("text", "")})
+    return out
+
+
+def loggable(messages: list[dict]) -> list[dict]:
+    """호출 기록용: 이미지 데이터는 크기만 남긴다 (페이지 하나에 수백 KB)."""
+    out = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            c = [{"type": "image", "media_type": p.get("media_type"), "bytes": len(p.get("data", "")) * 3 // 4}
+                 if p.get("type") == "image" else p for p in c]
+        out.append({**m, "content": c})
+    return out
+
+
 def split_system(messages: list[dict]) -> tuple[str, list[dict]]:
     """OpenAI 형식 messages → (system 문자열, user/assistant 목록). Claude는 system을 따로 받는다."""
     system, rest = [], []
     for m in messages:
         if m.get("role") == "system":
-            system.append(m.get("content") or "")
+            system.append(text_of(m.get("content")) or "")
         else:
-            rest.append({"role": m["role"], "content": m.get("content") or ""})
+            rest.append({"role": m["role"], "content": _claude_content(m.get("content")) or ""})
     if not rest:
         rest = [{"role": "user", "content": ""}]
     return "\n\n".join(s for s in system if s), rest
@@ -175,7 +221,7 @@ def claude_result(msg: Any) -> LLMResult:
 def openai_body(provider: str, messages: list[dict], *, model: str, max_tokens: int, temperature: float,
                 reasoning: str, dropped: set[str]) -> dict:
     """Chat Completions 요청 본문. 로컬과 OpenAI가 받는 인자가 달라 공급자별로 만든다."""
-    body: dict[str, Any] = {"model": model, "messages": messages}
+    body: dict[str, Any] = {"model": model, "messages": [{**m, "content": _openai_content(m.get("content"))} for m in messages]}
     if provider == "gpt":
         # OpenAI 추론 모델: max_tokens 대신 max_completion_tokens(생각 포함), temperature는 기본값만 허용.
         body["max_completion_tokens"] = max(16000, max_tokens * 2)
@@ -307,7 +353,7 @@ class LLM:
     async def _chat_locked(self, provider, messages, purpose, max_tokens, temperature, reasoning,
                            job_id, concept_id, attempt, fake_meta) -> LLMResult:
         model = provider_model(provider)
-        log_body: dict[str, Any] = {"provider": provider, "model": model, "messages": messages, "max_tokens": max_tokens,
+        log_body: dict[str, Any] = {"provider": provider, "model": model, "messages": loggable(messages), "max_tokens": max_tokens,
                                     "temperature": temperature, "reasoning_effort": reasoning}
         t0 = time.monotonic()
         last_err: Exception | None = None
@@ -403,7 +449,7 @@ class LLM:
             from .fake import fake_handler
             self.fake_handler = fake_handler
         out = self.fake_handler(purpose, messages, meta)
-        ptoks = sum(len(m.get("content", "")) for m in messages) // 3
+        ptoks = sum(len(text_of(m.get("content", ""))) for m in messages) // 3
         return LLMResult(out, "", ptoks, len(out) // 3, "stop", 0)
 
     async def _log(self, purpose, job_id, concept_id, attempt, model, body, res: LLMResult | None, latency, error) -> int:

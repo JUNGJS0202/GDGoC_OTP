@@ -738,3 +738,20 @@ python -m eval.run_eval --set text --scope solve   # 글 과제 + 지시문·코
 
 **평가** (로컬 LLM): [pdf1_solve](eval/results/20261120_124052_pdf1_solve/report.md) — 헤드리스 Chromium으로 만든 PDF 2개(한글 2쪽: 머리말·꼬리말·코드·표, 영문 2단·하이픈): 문제 4/4·4/4, 재현율 1.00, 최종 실패 0, 비정상 PDF 3/3, 채점 정답 세트 2/2. 원본 HTML은 `samples/valset_pdf/src`.
 
+## v1 변경 사항 5: 이미지·스캔 PDF 받아쓰기 (ai-0.7.0)
+
+다음 단계 계획 4단계로 확장 v1(P~4단계)이 끝났습니다.
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 입력 | 이미지 파일(.png .jpg .jpeg .webp .bmp .gif, 10 MB), 텍스트 레이어 없는 PDF, 텍스트 PDF 속 큰 그림(스크린샷·도표) | 없음 |
+| 받아쓰기 | `run_job`이 원문 읽기 단계에서 비전 모델로 받아씀([ocr.py](otp_ai/ocr.py) `transcribe_inputs`). 스캔·이미지는 글 문서(`[p.N]` + 받아쓴 줄), PDF 속 그림은 그 쪽 끝에 `[그림 p.N-k]` + 받아쓴 줄. job에 고른 공급자 그대로 | `meta.documents[].source == "ocr"`, `figures`, `ocr_calls` |
+| 이미지 메시지 | `llm.chat`의 content에 `{"type": "image", "media_type", "data"}` → 로컬·GPT `image_url`, Claude `image` 블록. 호출 기록(`log_hook`)에는 이미지 크기만 | `LLMCallRecord.purpose`에 `ocr`, `ocr_figure` |
+| 실패 | 받아쓰기 결과가 없는 이미지 `E_OCR_REQUIRED`(내부용). 3단계의 스캔 PDF `E_PDF_NO_TEXT`는 이제 받아쓰기로 처리(ingest만 부르면 그대로) | `ErrorCode`에 `E_OCR_REQUIRED` |
+| 설정 | `OTP_OCR_FIGURES`(기본 1), `OTP_MAX_TOKENS_OCR`(4096) | 없음 |
+| 3단계 보강 | 반복 글도 처음 나온 쪽에는 남김(슬라이드 제목), 목차 줄은 문제 제목이 아님, 문장 부호 앞 공백 제거 (실제 과제 PDF로 확인) | 없음 |
+
+**백엔드·프론트 할 일:** ① 업로드 `accept`에 이미지 확장자 ② "원문 읽기" 단계가 받아쓰기 때문에 길어질 수 있음(로컬 쪽당 약 10초, API 2~5초) ③ 원문 뷰어에 받아쓴 글 안내("원본과 다를 수 있어요")와 `[그림 p.N-k]` 머리 ④ 외부 API를 고르면 이미지(스캔본에 개인 정보가 있을 수 있음)도 그쪽으로 보낸다는 업로드 안내.
+
+**평가** ([eval/ocr_eval.py](eval/ocr_eval.py), 정답 글이 있는 샘플 `samples/valset_ocr` 4개): [ocr1_samples](eval/results/20261120_131520_ocr1_samples/report.md) — CER(서식 차이 제외) 로컬 0~1.5%, GPT-6 Luna 0~0.4%(스캔 속 코드 들여쓰기는 잃음), Claude Haiku 5.5 0%. [ocr1_real](eval/results/20261120_131625_ocr1_real/report.md) — 실제 과제 PDF 속 그림 25개를 로컬 모델로(외부로 보내지 않음) 실패 없이 받아씀. 받아쓴 원문은 저작권 때문에 올리지 않음.
+

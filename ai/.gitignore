@@ -24,3 +24,5 @@ samples/valset_algo/
 samples/valset_algo_real/
 eval/sets/valset_algo.json
 eval/sets/grading_gold_algo.json
+# 실제 과제 PDF의 받아쓰기 원문 (저작권): 올리지 않음
+eval/results/**/real_*.txt

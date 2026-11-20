@@ -185,7 +185,7 @@ def _looks_binary(raw: bytes) -> bool:
     return ctrl / len(head) > 0.05
 
 
-SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md, .pdf 등"
+SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md, .pdf, .png, .jpg 등"
 TEXT_EXTS = (".txt", ".md")
 
 
@@ -202,6 +202,8 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
             return "text"
         if ext == ".pdf":      # 3단계: PDF (텍스트 레이어)
             return "pdf"
+        if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):   # 4단계: 이미지 (받아쓰기)
+            return "image"
         raise IngestError("E_UNSUPPORTED_TYPE", f"지원하지 않는 형식입니다: '{ext or filename}'. 현재는 {SUPPORTED_NOTE}를 받습니다.")
     # 붙여넣기: ipynb JSON이면 ipynb
     s = raw.lstrip()[:1]
@@ -218,9 +220,10 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
 def validate(raw: bytes, filename: str | None, pasted: bool) -> tuple[str, str]:
     """→ (kind, decoded_text). 실패 시 IngestError."""
     kind = detect_kind(filename, raw)
-    if kind == "pdf":   # 바이너리라 글자 검사·디코딩은 하지 않음 (pdf.py가 연다)
-        if len(raw) > settings.max_pdf_bytes:
-            raise IngestError("E_TOO_LARGE", f"파일이 너무 큽니다 ({len(raw) / 1e6:.1f} MB > {settings.max_pdf_bytes / 1e6:.0f} MB).")
+    if kind in ("pdf", "image"):   # 바이너리라 글자 검사·디코딩은 하지 않음 (pdf.py · images.py가 연다)
+        limit = settings.max_pdf_bytes if kind == "pdf" else settings.max_image_bytes
+        if len(raw) > limit:
+            raise IngestError("E_TOO_LARGE", f"파일이 너무 큽니다 ({len(raw) / 1e6:.1f} MB > {limit / 1e6:.0f} MB).")
         if not raw.strip():
             raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
         return kind, ""
@@ -531,7 +534,7 @@ def chunk(source: Source) -> list[Chunk]:
 
 def ingest(raw: bytes, filename: str | None, pasted: bool = False) -> Source:
     kind, text = validate(raw, filename, pasted)
-    if kind in ("text", "pdf"):   # 2단계: .txt / .md 글 문서 하나, 3단계: PDF
+    if kind in ("text", "pdf", "image"):   # 2단계: .txt / .md 글 문서 하나, 3단계: PDF, 4단계: 이미지(받아쓰기 결과 필요)
         return ingest_many([(filename, raw, pasted)])
     name = filename or ("pasted.ipynb" if kind == "ipynb" else "pasted.py")
     if not filename and kind == "py":   # 붙여넣기: 파이썬으로 파싱되지 않으면 언어를 추측
@@ -592,12 +595,16 @@ _PROB = [
 ]
 
 
+_TOC_ITEM = re.compile(r"(?:^|\s)(?:문제\s*)?\d{1,2}[.)]\s+\S")
+
+
 def split_problems(lines: list[str], offset: int = 1) -> list[tuple[int, int, str]]:
     """글 문서의 문제 경계 (규칙). 같은 형식의 번호가 2개 이상, 첫 번호가 1(또는 1-1)이면 그 형식으로 나눈다.
     → [(시작, 끝, 라벨)] (전역 번호). 첫 문제 앞의 글은 "안내", 문제가 안 잡히면 [(전체, "본문")]."""
     n = len(lines)
     for fam, rx in _PROB:
-        hits = [(i, m.group(1)) for i, ln in enumerate(lines) if (m := rx.match(ln))]
+        # 한 줄에 번호 항목이 3개 이상이면 목차("1. 시작  2. 순서  3. …")이지 제목이 아니다 (실제 README PDF)
+        hits = [(i, m.group(1)) for i, ln in enumerate(lines) if (m := rx.match(ln)) and len(_TOC_ITEM.findall(ln)) < 3]
         # 번호가 앞 번호보다 작거나 같으면 본문 속 언급으로 보고 버린다 (예: 문제 4 아래의 "문제 3. …을 다시 보면")
         mono_hits: list[tuple[int, str]] = []
         for i, num in hits:
@@ -649,31 +656,76 @@ def _text_part(name: str, text: str) -> _Part:
     return _Part(name, "text", None, lines, segs, {"wrapped": wrapped})
 
 
-def _pdf_part(name: str, raw: bytes) -> _Part:
-    """3단계: PDF → 글 문서. 줄은 pdf.pdf_lines (페이지 머리줄 [p.N] 포함), 구역은 글 문서처럼 문제 분할."""
+def _ocr_part(name: str, doc) -> _Part:
+    """4단계: 받아쓴 페이지(스캔 PDF·이미지) → 글 문서. 페이지 머리줄 [p.N], 긴 줄 나누기, 문제 분할은 글 문서와 같음."""
+    lines: list[str] = []
+    page_map: list[tuple[int, int, int]] = []
+    for no, page in enumerate(doc.pages, 1):
+        start = len(lines) + 1
+        lines.append(f"[p.{no}]")
+        for ln in page:
+            lines.extend(_wrap_text_line(_clean_line(ln)))
+        page_map.append((no, start, len(lines)))
+    segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
+            for a, b, label in split_problems(lines, 1)]
+    return _Part(name, "text", None, lines, segs, {"source": "ocr", "pages": len(doc.pages), "page_lines": page_map,
+                                                   "running_lines_removed": 0, "hyphen_joined": 0,
+                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed})
+
+
+def _with_figures(lines: list[str], pages: list[tuple[int, int, int]], figures: dict) -> tuple[list[str], list[tuple[int, int, int]], int]:
+    """텍스트 PDF의 각 쪽 끝에 그 쪽 그림의 받아쓰기를 붙인다: 머리줄 `[그림 p.N-k]` + 옮긴 줄."""
+    out: list[str] = []
+    new_pages: list[tuple[int, int, int]] = []
+    n = 0
+    for no, a, b in pages:
+        start = len(out) + 1
+        out.extend(lines[a - 1:b])
+        for idx, fl in figures.get(no, []):
+            out.extend(["", f"[그림 p.{no}-{idx}]"])
+            out.extend(_clean_line(x) for x in fl)
+            n += 1
+        new_pages.append((no, start, len(out)))
+    return out, new_pages, n
+
+
+def _pdf_part(name: str, raw: bytes, ocr=None) -> _Part:
+    """3단계: PDF → 글 문서. 줄은 pdf.pdf_lines (페이지 머리줄 [p.N] 포함), 구역은 글 문서처럼 문제 분할.
+    4단계: 텍스트 레이어가 없으면(스캔본) 받아쓰기 결과로, 텍스트 PDF 속 그림의 받아쓰기는 그 쪽 끝에 붙인다."""
     from .pdf import PdfError, pdf_lines
     try:
         lines, pages, meta = pdf_lines(raw, settings.max_pdf_pages)
     except PdfError as e:
+        if e.code == "E_PDF_NO_TEXT" and ocr is not None and ocr.kind == "scan":
+            return _ocr_part(name, ocr)
         raise IngestError(e.code, e.message) from e
+    if ocr is not None and ocr.kind == "figures" and ocr.figures:
+        lines, pages, nf = _with_figures(lines, pages, ocr.figures)
+        meta = {**meta, "figures": nf, "ocr_calls": ocr.calls, "ocr_failed": ocr.failed}
     lines = [_clean_line(x) for x in lines]
     segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
             for a, b, label in split_problems(lines, 1)]
     return _Part(name, "text", None, lines, segs, {**meta, "page_lines": pages})
 
 
-def _part_of(raw: bytes, filename: str | None, pasted: bool) -> _Part:
+def _part_of(raw: bytes, filename: str | None, pasted: bool, ocr: dict | None = None) -> _Part:
     kind, text = validate(raw, filename, pasted)
+    name = PurePath(filename or "upload").name
     if kind == "text":
         return _text_part(PurePath(filename or "pasted.txt").name, text)
     if kind == "pdf":
-        return _pdf_part(PurePath(filename or "upload.pdf").name, raw)
+        return _pdf_part(name, raw, (ocr or {}).get(filename))
+    if kind == "image":
+        doc = (ocr or {}).get(filename)
+        if doc is None or not doc.pages:
+            raise IngestError("E_OCR_REQUIRED", "이미지는 받아쓰기(OCR)를 거쳐야 읽을 수 있습니다.")
+        return _ocr_part(name, doc)
     src = ingest(raw, filename, pasted)
     d = src.documents[0]
     return _Part(src.filename, "code", d.lang, src.lines, d.segments, dict(src.meta))
 
 
-def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str | None = None) -> Source:
+def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str | None = None, ocr: dict | None = None) -> Source:
     """여러 문서 (2단계): 지시문(붙여 넣은 글) + 업로드 파일들 → 문서 리스트 하나.
 
     items: [(파일 이름, 원본 바이트, 붙여넣기 여부)]. 파일 하나에 지시문이 없으면 ingest()와 완전히 같다
@@ -683,13 +735,13 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
     items = [it for it in items if it[1] is not None]
     if len(items) == 1 and not (instructions and instructions.strip()):
         name, raw, pasted = items[0]
-        if not (name and PurePath(name).suffix.lower() in TEXT_EXTS + (".pdf",)):
+        if not (name and PurePath(name).suffix.lower() in TEXT_EXTS + (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")):
             return ingest(raw, name, pasted)
     parts: list[_Part] = []
     if instructions and instructions.strip():
         parts.append(_text_part("과제 안내문", instructions))
     for name, raw, pasted in items:
-        parts.append(_part_of(raw, name, pasted))
+        parts.append(_part_of(raw, name, pasted, ocr))
     if not parts:
         raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
     if len(parts) == 1:   # 글 문서 하나 (.txt / .md 또는 지시문만)
@@ -714,8 +766,10 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
             src.meta["syntax_error"] = True
     src.meta["documents"] = [{"name": p.name, "kind": p.kind, "lang": p.lang,
                               **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {}),
-                              **({"source": "pdf", "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
-                                  "hyphen_joined": p.meta["hyphen_joined"]} if p.meta.get("source") == "pdf" else {})}
+                              **({"source": p.meta["source"], "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
+                                  "hyphen_joined": p.meta["hyphen_joined"],
+                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed") if k in p.meta}}
+                                 if p.meta.get("source") in ("pdf", "ocr") else {})}
                              for p in parts]
     # 3단계: PDF 페이지 → 전역 줄 범위 [{doc, page, start, end}] (원문 뷰어의 페이지 경계·인용 위치)
     pages = []

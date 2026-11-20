@@ -17,7 +17,9 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, generate_bundle
+from .ingest.images import is_image_name
 from .ingest.source import ingest_many, IngestError, Source, ingest
+from .ocr import transcribe_inputs
 from .llm import LLM, LLMError, active_provider, provider_model, use_provider
 from .validate import Verdict
 
@@ -107,7 +109,15 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
             try:
                 # 2단계: 안내문 + 파일 여러 개 → 문서 리스트. 파일 하나에 안내문이 없으면 ingest()와 같다
                 items = ([(filename, raw, pasted)] if raw is not None else []) + [(n, b, False) for n, b in files or []]
-                source = ingest_many(items, instructions)
+                ocr = None
+                if any(n and (n.lower().endswith(".pdf") or is_image_name(n)) for n, _, _ in items):
+                    # 4단계: 스캔 PDF·이미지는 페이지 전체, 텍스트 PDF 속 큰 그림은 그 영역을 받아쓴다 (LLM)
+                    await stage("parsing")
+                    try:
+                        ocr = await transcribe_inputs(llm, items, job_id=job.job_id)
+                    except LLMError as e:
+                        return await fail("E_LLM_UNAVAILABLE", str(e)[:500])
+                source = ingest_many(items, instructions, ocr=ocr)
             except IngestError as e:
                 return await fail(e.code, e.message)
             await stage("parsing")

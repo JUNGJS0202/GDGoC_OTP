@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.6.0"
+SCHEMA_VERSION = "ai-0.7.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -59,6 +59,7 @@ PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5
 ErrorCode = Literal[
     "E_EMPTY", "E_UNSUPPORTED_TYPE", "E_TOO_LARGE", "E_BINARY", "E_DECODE", "E_IPYNB_INVALID",   # 검증
     "E_PDF_NO_TEXT", "E_PDF_INVALID",                                                       # 검증: PDF (ai-0.6.0)
+    "E_OCR_REQUIRED",                                                                       # 검증: 이미지인데 받아쓰기 결과 없음 (ai-0.7.0)
     "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
     "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
     "E_INTERNAL",                                                                                 # 예상 못 한 오류
@@ -117,7 +118,8 @@ class Document(Model):
 
     id: Id                                       # "d1", "d2", …
     name: str                                    # 파일 이름
-    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0)
+    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0,
+                                                 #  ai-0.7.0: 이미지·스캔 PDF 받아쓰기 — meta.documents[].source == "ocr", 텍스트 PDF 속 그림은 "[그림 p.N-k]" 줄)
     lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄

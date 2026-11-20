@@ -75,6 +75,10 @@ class Settings:
     max_ipynb_bytes: int = 20 * 1024 * 1024
     max_pdf_bytes: int = 20 * 1024 * 1024          # 3단계: PDF (텍스트 레이어)
     max_pdf_pages: int = 30
+    max_image_bytes: int = 10 * 1024 * 1024        # 4단계: 이미지 파일
+    max_tokens_ocr: int = field(default_factory=lambda: int(_env("OTP_MAX_TOKENS_OCR", "4096")))
+    # 4단계: 텍스트 PDF 속 큰 그림(스크린샷·도표)도 받아쓸지 (그림마다 LLM 호출 1번, 문서당 최대 20개)
+    ocr_figures: bool = field(default_factory=lambda: _env("OTP_OCR_FIGURES", "1").lower() not in ("0", "false", "no"))
     max_paste_chars: int = 300_000
     max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
     max_instructions_chars: int = 20_000

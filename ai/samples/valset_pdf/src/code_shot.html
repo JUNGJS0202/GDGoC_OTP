@@ -1,0 +1,22 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin: 24px; background: #fff; }
+pre { font-family: "DejaVu Sans Mono", monospace; font-size: 17px; line-height: 1.45; color: #111; }
+</style></head><body><pre>#include &lt;stdio.h&gt;
+
+/* 큐가 비었는지 확인하고 하나를 꺼낸다 */
+int dequeue(Queue *q, int *out) {
+    if (q-&gt;count == 0)
+        return 0;
+    *out = q-&gt;items[q-&gt;head];
+    q-&gt;head = (q-&gt;head + 1) % CAP;
+    q-&gt;count--;
+    return 1;
+}
+
+int main(void) {
+    Queue q = {0};
+    for (int i = 0; i &lt; 5; i++) enqueue(&amp;q, i * i);
+    int x;
+    while (dequeue(&amp;q, &amp;x)) printf("%d ", x);
+    return 0;
+}</pre></body></html>

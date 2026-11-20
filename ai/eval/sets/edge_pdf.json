@@ -3,7 +3,8 @@
  "files": [
   {
    "file": "scanned.pdf",
-   "expect": "fail:E_PDF_NO_TEXT"
+   "expect": "ready",
+   "note": "4단계부터 받아쓰기(OCR)로 읽음. 3단계에서는 E_PDF_NO_TEXT"
   },
   {
    "file": "broken.pdf",

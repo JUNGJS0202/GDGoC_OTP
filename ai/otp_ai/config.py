@@ -73,6 +73,8 @@ class Settings:
     # 입력 제한. ingest()가 검사하고, 백엔드는 요청 검증에 같은 값을 쓴다.
     max_py_bytes: int = 2 * 1024 * 1024
     max_ipynb_bytes: int = 20 * 1024 * 1024
+    max_pdf_bytes: int = 20 * 1024 * 1024          # 3단계: PDF (텍스트 레이어)
+    max_pdf_pages: int = 30
     max_paste_chars: int = 300_000
     max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
     max_instructions_chars: int = 20_000

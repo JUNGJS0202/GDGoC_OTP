@@ -1,0 +1,17 @@
+{
+ "_doc": "3단계 비정상 PDF",
+ "files": [
+  {
+   "file": "scanned.pdf",
+   "expect": "fail:E_PDF_NO_TEXT"
+  },
+  {
+   "file": "broken.pdf",
+   "expect": "fail:E_PDF_INVALID"
+  },
+  {
+   "file": "long_35p.pdf",
+   "expect": "fail:E_TOO_LARGE"
+  }
+ ]
+}

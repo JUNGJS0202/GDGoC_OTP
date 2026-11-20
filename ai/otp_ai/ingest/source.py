@@ -185,7 +185,7 @@ def _looks_binary(raw: bytes) -> bool:
     return ctrl / len(head) > 0.05
 
 
-SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md 등"
+SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md, .pdf 등"
 TEXT_EXTS = (".txt", ".md")
 
 
@@ -200,6 +200,8 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
             return "code"
         if ext in TEXT_EXTS:   # 2단계: 지시문(글) 문서
             return "text"
+        if ext == ".pdf":      # 3단계: PDF (텍스트 레이어)
+            return "pdf"
         raise IngestError("E_UNSUPPORTED_TYPE", f"지원하지 않는 형식입니다: '{ext or filename}'. 현재는 {SUPPORTED_NOTE}를 받습니다.")
     # 붙여넣기: ipynb JSON이면 ipynb
     s = raw.lstrip()[:1]
@@ -216,6 +218,12 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
 def validate(raw: bytes, filename: str | None, pasted: bool) -> tuple[str, str]:
     """→ (kind, decoded_text). 실패 시 IngestError."""
     kind = detect_kind(filename, raw)
+    if kind == "pdf":   # 바이너리라 글자 검사·디코딩은 하지 않음 (pdf.py가 연다)
+        if len(raw) > settings.max_pdf_bytes:
+            raise IngestError("E_TOO_LARGE", f"파일이 너무 큽니다 ({len(raw) / 1e6:.1f} MB > {settings.max_pdf_bytes / 1e6:.0f} MB).")
+        if not raw.strip():
+            raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
+        return kind, ""
     limit = settings.max_ipynb_bytes if kind == "ipynb" else settings.max_py_bytes
     if kind == "text":
         limit = settings.max_py_bytes
@@ -523,7 +531,7 @@ def chunk(source: Source) -> list[Chunk]:
 
 def ingest(raw: bytes, filename: str | None, pasted: bool = False) -> Source:
     kind, text = validate(raw, filename, pasted)
-    if kind == "text":   # 2단계: .txt / .md 글 문서 하나
+    if kind in ("text", "pdf"):   # 2단계: .txt / .md 글 문서 하나, 3단계: PDF
         return ingest_many([(filename, raw, pasted)])
     name = filename or ("pasted.ipynb" if kind == "ipynb" else "pasted.py")
     if not filename and kind == "py":   # 붙여넣기: 파이썬으로 파싱되지 않으면 언어를 추측
@@ -576,8 +584,9 @@ def _wrap_text_line(line: str, width: int = TEXT_WRAP) -> list[str]:
 
 # 문제 번호 머리: "문제 1", "Q1", "Problem 2", "Task 1-1", "1.", "1)", "(1)", 마크다운 제목 "## 1." 등
 _PROB = [
-    ("문제", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(?:문제|문항)\s*(\d+(?:[-.]\d+)?)")),
-    ("Q", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(?:Q|Question|Problem|Exercise|Task)\s*\.?\s*(\d+(?:[-.]\d+)?)", re.I)),
+    # 번호 바로 뒤에 한글·영문이 붙으면("문제 3의 그래프") 제목이 아니라 본문 속 언급이다
+    ("문제", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(?:문제|문항)\s*(\d+(?:[-.]\d+)?)(?![\d가-힣A-Za-z])")),
+    ("Q", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(?:Q|Question|Problem|Exercise|Task)\s*\.?\s*(\d+(?:[-.]\d+)?)(?![\d가-힣A-Za-z])", re.I)),
     ("n.", re.compile(r"^\s*(?:#{1,6}\s*)?(?:\*\*)?(\d{1,2})\s*[.)]\s+\S")),
     ("(n)", re.compile(r"^\s*(?:#{1,6}\s*)?\((\d{1,2})\)\s*\S")),
 ]
@@ -589,6 +598,13 @@ def split_problems(lines: list[str], offset: int = 1) -> list[tuple[int, int, st
     n = len(lines)
     for fam, rx in _PROB:
         hits = [(i, m.group(1)) for i, ln in enumerate(lines) if (m := rx.match(ln))]
+        # 번호가 앞 번호보다 작거나 같으면 본문 속 언급으로 보고 버린다 (예: 문제 4 아래의 "문제 3. …을 다시 보면")
+        mono_hits: list[tuple[int, str]] = []
+        for i, num in hits:
+            key = tuple(int(x) for x in re.split(r"[-.]", num) if x)
+            if not mono_hits or key > tuple(int(x) for x in re.split(r"[-.]", mono_hits[-1][1]) if x):
+                mono_hits.append((i, num))
+        hits = mono_hits
         if len(hits) < 2 or hits[0][1].split("-")[0].split(".")[0] != "1":
             continue
         out: list[tuple[int, int, str]] = []
@@ -633,10 +649,25 @@ def _text_part(name: str, text: str) -> _Part:
     return _Part(name, "text", None, lines, segs, {"wrapped": wrapped})
 
 
+def _pdf_part(name: str, raw: bytes) -> _Part:
+    """3단계: PDF → 글 문서. 줄은 pdf.pdf_lines (페이지 머리줄 [p.N] 포함), 구역은 글 문서처럼 문제 분할."""
+    from .pdf import PdfError, pdf_lines
+    try:
+        lines, pages, meta = pdf_lines(raw, settings.max_pdf_pages)
+    except PdfError as e:
+        raise IngestError(e.code, e.message) from e
+    lines = [_clean_line(x) for x in lines]
+    segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
+            for a, b, label in split_problems(lines, 1)]
+    return _Part(name, "text", None, lines, segs, {**meta, "page_lines": pages})
+
+
 def _part_of(raw: bytes, filename: str | None, pasted: bool) -> _Part:
     kind, text = validate(raw, filename, pasted)
     if kind == "text":
         return _text_part(PurePath(filename or "pasted.txt").name, text)
+    if kind == "pdf":
+        return _pdf_part(PurePath(filename or "upload.pdf").name, raw)
     src = ingest(raw, filename, pasted)
     d = src.documents[0]
     return _Part(src.filename, "code", d.lang, src.lines, d.segments, dict(src.meta))
@@ -652,7 +683,7 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
     items = [it for it in items if it[1] is not None]
     if len(items) == 1 and not (instructions and instructions.strip()):
         name, raw, pasted = items[0]
-        if not (name and PurePath(name).suffix.lower() in TEXT_EXTS):
+        if not (name and PurePath(name).suffix.lower() in TEXT_EXTS + (".pdf",)):
             return ingest(raw, name, pasted)
     parts: list[_Part] = []
     if instructions and instructions.strip():
@@ -681,8 +712,19 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
         src = Source(filename=code_names[0] if code_names else parts[0].name, kind="multi", lines=lines, documents=docs)
         if any(p.meta.get("syntax_error") for p in parts):
             src.meta["syntax_error"] = True
-    src.meta["documents"] = [{"name": p.name, "kind": p.kind, "lang": p.lang, **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {})}
+    src.meta["documents"] = [{"name": p.name, "kind": p.kind, "lang": p.lang,
+                              **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {}),
+                              **({"source": "pdf", "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
+                                  "hyphen_joined": p.meta["hyphen_joined"]} if p.meta.get("source") == "pdf" else {})}
                              for p in parts]
+    # 3단계: PDF 페이지 → 전역 줄 범위 [{doc, page, start, end}] (원문 뷰어의 페이지 경계·인용 위치)
+    pages = []
+    for d, p in zip(src.documents, parts):
+        off = d.start if len(parts) > 1 else 0   # 여러 문서면 문서 머리줄 다음부터
+        for no, a, b in p.meta.get("page_lines") or []:
+            pages.append({"doc": d.id, "page": no, "start": a + off, "end": b + off})
+    if pages:
+        src.meta["pages"] = pages
     src.chunks = chunk(src)
     src.meta["n_lines"] = len(src.lines)
     src.meta["n_chunks"] = len(src.chunks)

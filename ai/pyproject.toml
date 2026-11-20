@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "otp-ai"
-version = "0.3.0"
+version = "0.4.0"
 description = "OTP AI 모듈: 개념 추출, 레슨·루브릭 생성과 검증, 설명 채점"
 requires-python = ">=3.11"
 dependencies = [
@@ -18,6 +18,8 @@ dependencies = [
     "tree-sitter-typescript>=0.23",
     "tree-sitter-go>=0.25",
     "tree-sitter-rust>=0.24",
+    # 3단계: PDF 텍스트 추출 (MIT, pdfminer.six·pypdfium2 기반. pymupdf는 AGPL이라 쓰지 않음)
+    "pdfplumber>=0.11",
 ]
 
 [project.optional-dependencies]

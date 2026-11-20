@@ -5,6 +5,7 @@
   python -m eval.run_eval --set big --scope solve   # 1단계: 긴 과제 4개 (valset_big)
   python -m eval.run_eval --set text --scope solve  # 2단계: 글 과제·지시문+코드 (valset_text) + 글 문제 채점 정답 세트
   python -m eval.run_eval --set algo --scope solve  # 2단계: 알고리즘 문제 9개 (valset_algo)
+  python -m eval.run_eval --set pdf --scope solve   # 3단계: PDF (valset_pdf + edge_pdf)
   python -m eval.run_eval --set valset --files 01_fc_layer.py 03_text_stats.py
   python -m eval.run_eval --set valset --opt json_mode=two_stage --tag twostage --repeat 3
 
@@ -40,6 +41,8 @@ VAL_LANG = ROOT / "samples" / "valset_lang"
 EDGE_LANG = ROOT / "samples" / "edge_lang"
 VAL_BIG = ROOT / "samples" / "valset_big"
 VAL_TEXT = ROOT / "samples" / "valset_text"
+VAL_PDF = ROOT / "samples" / "valset_pdf"
+EDGE_PDF = ROOT / "samples" / "edge_pdf"
 VAL_ALGO = ROOT / "samples" / "valset_algo"
 SECONDS_PER_CONCEPT = 180  # 대기 시뮬레이션: 학습자가 개념 하나에 쓰는 시간 가정
 
@@ -578,7 +581,7 @@ def report_md(summary: dict, val: list[dict], edge: list[dict], grading: list[di
 async def main() -> None:
     ap = argparse.ArgumentParser()
     # regression = all (valset 8 + edge 18 + 채점 정답 세트, solve면 구현 점검 정답 세트까지)
-    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "lang", "big", "text", "algo", "none"])
+    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "lang", "big", "text", "algo", "pdf", "none"])
     ap.add_argument("--scope", default="full", choices=["full", "solve"])
     ap.add_argument("--observe", nargs="*", default=[], help="라벨 없는 관찰용 파일 (튜닝에 쓰지 않음)")
     ap.add_argument("--files", nargs="*")
@@ -623,6 +626,11 @@ async def main() -> None:
             av = await eval_valset(rt, a.files, a.scope, "valset_algo.json", VAL_ALGO)
             all_val += av
             all_grade += await eval_grading(rt, av, a.grade_repeat, a.scope, spec_name="grading_gold_algo.json")
+        if a.set == "pdf":    # 3단계: PDF 2개 + 비정상 PDF 3개 + 채점 정답 세트
+            pv = await eval_valset(rt, a.files, a.scope, "valset_pdf.json", VAL_PDF)
+            all_val += pv
+            all_edge += await eval_edge(rt, a.files, a.scope, "edge_pdf.json", EDGE_PDF)
+            all_grade += await eval_grading(rt, pv, a.grade_repeat, a.scope, spec_name="grading_gold_pdf.json")
         if a.set in ("all", "edge"):
             all_edge += await eval_edge(rt, a.files, a.scope)
         if a.set in ("all", "grading"):

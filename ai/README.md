@@ -722,3 +722,19 @@ python -m eval.run_eval --set text --scope solve   # 글 과제 + 지시문·코
 - **고친 것:** 글 문서 속 함수 틀(예: 문제 글의 C++ `find`)을 구현 점검할 때 늘 파이썬 문법 검사를 해서 맞는 C++ 코드를 "문법 오류"로 냈음 → `grading.task_lang`이 언어를 정함: ① 문제 글에 언어 제약("C++로만 제출", "사용 가능한 언어: C, C++", "Allowed languages: Java" 등, `ingest.langs.allowed_langs`)이 있으면 **그 언어들로만** 검사 ② 제약이 없을 때만 범위와 그 위의 ` ``` ` 언어 표시나 `Code (C++)` 머리를 후보로, 그것도 없으면 제출 코드로 추측. 문법 검사 설명(`syntax`)에 "(문제에서 정한 언어 C·C++ 중 C++ 기준)" / "(C++로 봄)" / "(Python으로 추측)"이 붙음. 이때 이름 검사는 하지 않음(원문 import가 없어 `List` 같은 이름을 오탐하므로).
 - 평가(로컬 LLM): [algo2_solve](eval/results/20261120_115130_algo2_solve/report.md) 9/9 ready, 문제 재현율 1.00, 최종 실패 0, 채점 정답 세트 5개 기대 범위 안(부분 설명 1개는 기대 범위 조정). [algo1_full](eval/results/20261120_113442_algo1_full/report.md)은 문제를 알고리즘 개념(다익스트라, 경로 복원, 1차원 DP 역순 등)으로 나눔 — full 모드의 의도대로라 문제 단위 라벨과는 비교하지 않음. 실제 API(Claude Haiku 5.5)로 C++ `find` 구현 점검 → "문법 오류 없음 (C++로 봄)", `looks_correct`.
 
+## v1 변경 사항 4: PDF (텍스트 레이어) (ai-0.6.0)
+
+다음 단계 계획 3단계. `.pdf`를 글 문서로 받습니다(2단계의 문제 분할·글 문제 흐름 그대로).
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 추출 | `pdfplumber`(MIT)로 단어·위치·글꼴 → 줄 ([ingest/pdf.py](otp_ai/ingest/pdf.py)). 페이지마다 머리줄 `[p.N]` | `Source.meta.pages = [{doc, page, start, end}]` |
+| 정리 | 반복되는 머리말·꼬리말과 쪽 번호 줄 제거, 2단 편집은 왼쪽 단 → 오른쪽 단, 줄 끝 하이픈 연결, 고정폭(코드) 줄 들여쓰기 복원 | 없음 |
+| 실패 | 텍스트 레이어 없음(스캔본) `E_PDF_NO_TEXT`, 열 수 없음(깨짐·암호) `E_PDF_INVALID`, 30쪽·20 MB 초과 `E_TOO_LARGE` | `ErrorCode`에 `E_PDF_NO_TEXT`, `E_PDF_INVALID` |
+| 문제 분할 보강 | "문제 3의 그래프에…"처럼 번호 바로 뒤에 글자가 붙거나 번호가 되돌아가면 문제 제목이 아님 (글 문서 전체) | 없음 |
+| 의존성 | `pdfplumber>=0.11` (`pip install -e ai`에 포함) | 없음 |
+
+**백엔드·프론트 할 일:** ① 업로드 `accept`에 `.pdf`, 업로드 크기 20 MB ② 원문 뷰어에서 `[p.N]` 줄을 쪽 경계로 (또는 `meta.pages`) ③ 오류 안내 `E_PDF_NO_TEXT`(스캔본은 4단계), `E_PDF_INVALID`.
+
+**평가** (로컬 LLM): [pdf1_solve](eval/results/20261120_124052_pdf1_solve/report.md) — 헤드리스 Chromium으로 만든 PDF 2개(한글 2쪽: 머리말·꼬리말·코드·표, 영문 2단·하이픈): 문제 4/4·4/4, 재현율 1.00, 최종 실패 0, 비정상 PDF 3/3, 채점 정답 세트 2/2. 원본 HTML은 `samples/valset_pdf/src`.
+

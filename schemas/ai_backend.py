@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.5.0"
+SCHEMA_VERSION = "ai-0.6.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -58,6 +58,7 @@ Category = Literal["requirement", "io", "steps", "caution", "concept"]   # task 
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
     "E_EMPTY", "E_UNSUPPORTED_TYPE", "E_TOO_LARGE", "E_BINARY", "E_DECODE", "E_IPYNB_INVALID",   # 검증
+    "E_PDF_NO_TEXT", "E_PDF_INVALID",                                                       # 검증: PDF (ai-0.6.0)
     "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
     "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
     "E_INTERNAL",                                                                                 # 예상 못 한 오류
@@ -116,7 +117,7 @@ class Document(Model):
 
     id: Id                                       # "d1", "d2", …
     name: str                                    # 파일 이름
-    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md, ai-0.5.0)
+    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0)
     lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄
@@ -132,7 +133,8 @@ class Source(Model):
     lines: list[str]                             # 정규화된 줄 목록. 줄 번호 n = lines[n-1]
     cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None, 호환용)
     chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
-    meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …)
+    meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …).
+                                                 # ai-0.6.0 PDF: meta.pages = [{doc, page, start, end}] (전역 줄 번호, 각 쪽 첫 줄은 머리줄 "[p.N]")
     documents: list[Document] = Field(default_factory=list)   # ai-0.3.0. 예전에 저장한 원문엔 없을 수 있음
                                                  # (otp_ai.Source 로 되살리면 kind·cells 에서 다시 계산)
 

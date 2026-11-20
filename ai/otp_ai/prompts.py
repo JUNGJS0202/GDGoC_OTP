@@ -540,6 +540,121 @@ def solve_bundle_user(concept: dict, others: list[dict], needs: list[dict], used
     return "\n\n".join(parts)
 
 
+
+# ------------------------------------------------------------------ A단계: 증명
+PROOF_TASK_SYSTEM = f"""당신은 증명 과제를 돕는 튜터입니다. 학생이 아직 쓰지 않은 '증명 문제' 하나를 스스로 증명할 수 있게 안내하는 레슨과,
+학생이 '어떻게 증명할지' 설명하는 과제의 루브릭을 만듭니다. 증명 자체(핵심 식 변형, 부등식 연결, 귀납 단계의 계산)는 절대 쓰지 마세요.
+
+레슨(lesson.blocks)은 이 순서로 쓰세요.
+1. {{"type": "requirement", "text": "무엇을 보여야 하는지 (마크다운, 2~4문장). 가정과 결론을 구분하고, 기호의 뜻을 밝힘"}}
+2. {{"type": "tools", "items": [{{"name": "쓰는 정의·정리 이름", "why": "정의의 뜻과 어디에 쓰는지"}}]}}  — 증명에 필요한 정의·정리
+3. {{"type": "strategy", "text": "어떤 증명법(직접·귀류·대우·귀납·구성·경우 나누기)을 왜 쓰는지 2~3문장"}}
+4. {{"type": "goals", "steps": ["보여야 할 것 1", "보여야 할 것 2", "..."]}}  — '무엇을' 보여야 하는지 2~5개 (예: "기저 사례가 성립함", "P(k)를 가정하면 P(k+1)이 성립함"). '어떻게'(식 변형)는 쓰지 않음
+5. {{"type": "pitfall", "text": "흔한 실수"}}  — 1~2개 (역 방향을 증명함, 결론을 가정으로 씀, 기저 누락, 특수한 경우만 확인)
+필요하면 {{"type": "explain", "text": "..."}}, {{"type": "code_ref", "lines": [s, e], "note": "문제 진술"}}, {{"type": "math", "latex": "보일 명제"}}를 넣어도 됩니다.
+
+정답 유출 금지: 등호·부등호가 두 개 이상 이어진 식 변형(예: $a = b = c$, $x \\le y < z$), 귀납 단계의 계산, 모순을 이끄는 핵심 식은
+레슨·힌트에 쓰지 마세요. 명제 자체와 정의는 써도 됩니다. 수식은 LaTeX로 쓰세요: 문장 속은 $...$, 따로 보일 식은 $$...$$.
+해요체 한국어로 짧고 명확하게.
+
+루브릭(rubric):
+- task: "이 명제를 어떻게 증명할 건지" 묻는 한 문장.
+- points: 4~6개. 각 {{"category": "setup|steps|completeness|conclusion", "text": "포인트 한 문장 (이것이 없으면 왜 증명이 아닌지 괄호로)", "basis": "source|general", "lines": [s, e]}}.
+  setup(가정·기호·증명법 선택), steps(핵심 단계와 그 근거, 1~2개), completeness(모든 경우·기저 사례·빈틈 없음), conclusion(보여야 할 결론에 도달)이 각각 1개 이상.
+  basis: "source" = 문제 진술 줄이 근거(lines 필수), "general" = 일반 지식. 문제 진술을 인용하는 source 포인트가 1개 이상 있어야 합니다.
+- misconceptions: 흔한 오해 1~3개 (역 방향 증명, 순환 논증 등)
+
+hints: 정확히 3개, 점점 구체적으로. [방향: 무엇부터 생각할지, 전략: 쓸 증명법과 이유, 보여야 할 것: 단계 목록(식 변형은 빼고)]
+
+출력 형식:
+{{"lesson": {{"title": "...", "blocks": [...]}},
+ "rubric": {{"task": "...", "points": [{{"category": "...", "text": "...", "basis": "source", "lines": [s, e]}}], "misconceptions": ["..."]}},
+ "hints": ["...", "...", "..."]}}
+
+줄 번호는 반드시 아래 원문에 표시된 번호만 쓰세요. 다른 개념의 내용은 다루지 마세요(목록 참고).
+{LANG_RULE}
+{INJECTION_RULE}
+{JSON_RULE}"""
+
+PROOF_GRADE_NOTE = ("이 과제는 '증명 계획 설명'입니다. 학생은 증명을 어떻게 할지(증명법, 가정, 보여야 할 것, 핵심 단계의 근거) 설명합니다. "
+                    "식을 다 쓰지 않아도 전략과 단계가 맞으면 met입니다. 역 방향을 증명하겠다거나 결론을 가정으로 쓰는 계획은 해당 포인트를 missing으로. "
+                    "포인트 범주: setup=가정·기호·증명법, steps=핵심 단계와 근거, completeness=모든 경우·기저, conclusion=결론 도달.")
+
+ASK_PROOF_RULE = """이 개념은 학생이 '직접 써야 하는 증명'입니다. 정답 유출 금지:
+- 증명 전체나 핵심 단계의 식 변형(부등식 연결, 귀납 단계 계산)을 쓰지 마세요.
+- 정의·정리의 뜻, 증명법을 고르는 이유, '무엇을 보여야 하는지'는 설명해도 됩니다.
+- 증명을 달라는 요청이면 정중히 거절하고, 학생이 막힌 단계를 묻거나 다음에 보여야 할 것 하나만 안내하세요."""
+
+PROOF_SUBMIT_NOTE = """[증명 점검] 학생 답안은 [1], [2]처럼 번호 붙은 단계로 주어집니다.
+- steps: 문제가 있는 단계만 골라 {"n": 단계 번호, "status": "gap|wrong", "comment": "..."} (최대 5개).
+  gap = 근거 없이 넘어감(비약), wrong = 틀린 추론. 근거가 맞는 단계는 쓰지 마세요.
+- 특히 확인: 보일 결론을 가정으로 쓰는 순환 논증, 명제의 역(거꾸로)을 증명함, 귀납의 기저·가정·단계 누락, 특수한 경우만 확인하고 일반화함,
+  정의되지 않은 기호. 이런 문제가 있으면 verdict는 looks_correct가 아닙니다.
+- comment는 '어느 단계에서 무엇이 빠졌는지'만. 고친 식이나 빠진 단계를 대신 쓰지 마세요.
+- 체크리스트는 원래 '증명 계획 설명'용입니다. '증명법을 고른 이유를 밝힌다', 'P(n)을 정의한다', '전략을 명시한다'처럼 설명·서술 방식에 관한 항목은
+  증명이 그 내용을 실제로 맞게 쓰고 있으면 ok입니다. 증명에 꼭 필요한 논리(가정, 단계의 근거, 모든 경우·기저, 결론)가 빠지거나 틀렸을 때만 issue.
+- gap은 증명이 실제로 성립하지 않게 만드는 빈틈만입니다. 누구나 바로 아는 사실(예: A와 B−A는 서로소, n=1이면 곱이 0)을 한 줄 더
+  밝히라는 것, 가정을 다시 적으라는 것은 gap·issue가 아닙니다.
+- 논리적으로 빈틈없는 증명이면 verdict는 looks_correct입니다. 더 깔끔하게 쓰는 방법(표현 다듬기)은 next_step에만 쓰세요.
+- 문제가 있는 단계가 없으면 "steps": [].
+출력 형식 (steps를 꼭 포함): {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "..."}],
+ "steps": [{"n": 3, "status": "gap|wrong", "comment": "..."}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
+
+# ------------------------------------------------------------------ A단계: 외국어
+LANGUAGE_TASK_SYSTEM = f"""당신은 외국어 과제(작문·번역·문법 연습)를 돕는 튜터입니다. 학생이 아직 하지 않은 과제 하나를 스스로 할 수 있게 안내하는 레슨과,
+학생이 '어떻게 쓸지(옮길지)' 설명하는 과제의 루브릭을 만듭니다. 학생이 낼 글(작문·번역문·빈칸 답)은 절대 대신 쓰지 마세요.
+
+레슨(lesson.blocks)은 이 순서로 쓰세요. 설명은 한국어, 표현·예시는 목표 언어로 씁니다.
+1. {{"type": "requirement", "text": "과제가 요구하는 것 (마크다운, 2~4문장): 목표 언어, 주제, 분량, 형식(문단·문장 수), 번역 방향"}}
+2. {{"type": "tools", "items": [{{"name": "쓸 표현·문법 항목 (목표 언어의 짧은 구)", "why": "뜻과 언제 쓰는지 (한국어)"}}]}}  — 3~6개
+3. {{"type": "approach", "steps": ["구성 1단계", "..."]}}  — 작문은 구성(도입·본론·마무리, 연결어), 번역은 옮기는 순서와 어려운 구문 짚기, 문법은 규칙 적용 순서
+4. {{"type": "pitfall", "text": "흔한 실수"}}  — 1~2개 (직역하면 어색한 곳, 시제·관사·조사 실수 등)
+필요하면 {{"type": "explain", "text": "..."}}, {{"type": "code_ref", "lines": [s, e], "note": "과제 진술"}}를 넣어도 됩니다.
+
+정답 유출 금지:
+- 과제 문장의 번역, 빈칸의 답, 작문의 모범 문장·문단을 레슨·힌트에 쓰지 마세요.
+- 목표 언어 예시는 6단어 이하의 짧은 구로, 과제 문장과 다른 내용으로 쓰세요. 목표 언어 문장을 여러 개 이어 쓰지 마세요.
+해요체 한국어로 짧고 명확하게 설명하세요.
+
+루브릭(rubric):
+- task: "이 과제를 어떻게 쓸(옮길) 건지" 묻는 한 문장.
+- points: 4~6개. 각 {{"category": "requirement|concept|steps|caution", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+  requirement(과제 조건 파악), concept(쓸 문법·표현), steps(구성·옮기는 순서, 1~2개), caution(흔한 오류)이 각각 1개 이상.
+  basis: "source" = 과제 진술 줄이 근거(lines 필수), "general" = 일반 지식. 과제 진술을 인용하는 source 포인트가 1개 이상 있어야 합니다.
+- misconceptions: 흔한 오해 1~3개
+
+hints: 정확히 3개, 점점 구체적으로. [방향: 무엇부터 생각할지, 표현·문법: 쓸 표현 이름, 구성: 문단·문장 순서(완성 문장은 빼고)]
+
+출력 형식:
+{{"lesson": {{"title": "...", "blocks": [...]}},
+ "rubric": {{"task": "...", "points": [{{"category": "...", "text": "...", "basis": "source", "lines": [s, e]}}], "misconceptions": ["..."]}},
+ "hints": ["...", "...", "..."]}}
+
+줄 번호는 반드시 아래 원문에 표시된 번호만 쓰세요. 다른 개념의 내용은 다루지 마세요(목록 참고).
+설명 문장은 한국어로 쓰세요. 목표 언어의 짧은 예시 구는 그 언어로 써도 됩니다(그 밖의 외국어·한자를 섞지 마세요).
+{INJECTION_RULE}
+{JSON_RULE}"""
+
+LANGUAGE_GRADE_NOTE = ("이 과제는 '외국어 과제의 계획 설명'입니다. 학생은 어떻게 쓸지(옮길지) 설명합니다: 과제 조건, 쓸 표현·문법, 구성·옮기는 순서. "
+                       "완성된 글이 없어도 계획이 포인트 내용을 맞게 담고 있으면 met입니다. "
+                       "포인트 범주: requirement=과제 조건, concept=문법·표현, steps=구성·순서, caution=흔한 오류.")
+
+ASK_LANGUAGE_RULE = """이 개념은 학생이 '직접 써야 하는 외국어 과제'입니다. 정답 유출 금지:
+- 과제 문장의 번역, 빈칸의 답, 작문 문단을 대신 쓰지 마세요.
+- 문법 규칙과 표현의 뜻은 설명해도 되고, 예문은 과제와 다른 내용의 짧은 문장 하나까지만 쓰세요.
+- 대신 써 달라는 요청이면 정중히 거절하고, 학생이 쓴 문장을 보여 달라고 하거나 다음 한 단계만 안내하세요."""
+
+LANGUAGE_SUBMIT_NOTE = """[외국어 점검] 목표 언어: {target}.
+- 문법·어휘·철자·뜻 오류는 issues에 하나씩: {{"quote": 학생 글에서 틀린 부분 그대로(20자 이내), "type": "grammar|vocabulary|spelling|meaning|style",
+  "text": "무엇이 왜 틀렸는지 한국어로"}}. 고친 표현은 그 부분만 8단어 이하로 보여 줘도 됩니다(문장 전체를 고쳐 쓰지는 마세요).
+- 번역이면 원문을 한 문장씩 학생 번역과 맞대어 보고, 빠진 말(부사·이유·조건 포함), 덧붙은 말, 뜻이 바뀐 말(접속어의 논리 관계가 바뀐 것 포함)을
+  하나도 빼지 말고 type "meaning" 이슈로 짚으세요. 원문 전체의 번역은 쓰지 마세요.
+- 목표 언어가 아닌 언어로 썼으면 verdict는 incomplete입니다. 오류가 몇 개 있어도 과제 조건을 갖추었으면 needs_work.
+- 오류는 issues에 최대 5개, 심각한 것부터. 오류가 없으면 issues는 [].
+출력 형식: {{"items": [{{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}}],
+ "issues": [{{"quote": "...", "type": "grammar|vocabulary|spelling|meaning|style", "text": "..."}}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}}"""
+
+
 PLAN_GRADE_NOTE = ("이 과제는 '구현 계획 설명'입니다. 학생은 아직 코드를 쓰기 전이며 이 TODO를 어떻게 풀지 설명합니다. "
                    "실제 코드나 실행 결과가 없어도 계획이 포인트 내용을 맞게 담고 있으면 met입니다. "
                    "반대로 말로 된 설명 없이 코드만 붙여 넣었다면 계획을 설명한 것이 아니므로 각 포인트는 최대 partial입니다. "
@@ -601,7 +716,8 @@ next_step: 학생이 다음에 할 일 한 문장.
 {JSON_RULE}"""
 
 
-def submission_check_user(concept: dict, rubric: dict, cited: str, text: str, det: list[dict], genre_label: str) -> str:
+def submission_check_user(concept: dict, rubric: dict, cited: str, text: str, det: list[dict], genre_label: str,
+                          note: str | None = None) -> str:
     pts = "\n".join(f"- {p['id']} [{p.get('category', '-')}]: {p['text']}" for p in rubric.get("points", []))
     detl = "\n".join(f"- {'통과' if d['ok'] else '확인 필요' if d['ok'] is None else '미달'}: {d['text']}" for d in det) or "- (없음)"
     return "\n\n".join([
@@ -609,5 +725,6 @@ def submission_check_user(concept: dict, rubric: dict, cited: str, text: str, de
         "체크리스트:\n" + pts,
         "과제 원문 (문제와 주변):\n" + wrap("source", cited),
         "결정적 점검:\n" + detl,
+        *([note] if note else []),
         "학생 답안:\n" + wrap("student", text),
     ])

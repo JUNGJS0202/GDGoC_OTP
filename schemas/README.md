@@ -13,7 +13,7 @@
 | 0. 공통 | 상태 값(`JobStatus`, `BundleStatus`), 원인 코드(`ErrorCode`), 줄 범위(`Range`) | |
 | 1. 원문 | `Source` (`Cell`, `Chunk`) | 업로드 직후 `ingest()`. 원문 뷰어와 모든 줄 번호의 기준 |
 | 2. 개념 목록 | `ExtractResult` (`Concept`, `TodoSite`) | 업로드 후 백그라운드 |
-| 3. 번들 | `Bundle` (`Lesson`, 블록 10종, `Rubric`), `BundleState`, `AttemptRecord`, `JobResult` | 개념마다 순서대로. `ok`가 되면 바로 공개 |
+| 3. 번들 | `Bundle` (`Lesson`, 블록 12종, `Rubric`), `BundleState`, `AttemptRecord`, `JobResult` | 개념마다 순서대로. `ok`가 되면 바로 공개 |
 | 4. 채점 | `GradeOutput` (`PointGrade`) | 설명 제출 시. 점수 0~100, 피드백·추가 질문은 문자열 |
 | 5. 구현 점검 | `ImplCheck` | solve 모드 구현 점검 |
 | 6. LLM 호출 기록 | `LLMCallRecord` | `LLM(log_hook=...)`이 호출마다 넘김. 저장은 백엔드 |
@@ -40,13 +40,14 @@ v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.
 | 버전 | 구역 | 바뀐 것 |
 |---|---|---|
 | 0.9.0 | 0·1·2·5·7 | `Genre`(code·question·proof·lab·data·reading·case·design·language·proposal), `Concept.genre`(solve 모드 task). `Document.kind`에 `data`(csv·tsv·xlsx), `.docx`·`.pptx`·`.tex`는 `text`(슬라이드 `meta.pages[].unit == "slide"`). 오류 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID`. `SubmissionCheck`(+`CheckItem`, `SubmissionIssue`)와 `AIModule.check_submission`. `JobResult.input_note`는 로컬 전환이 없어져 항상 `None` |
+| 0.10.0 | 0·3·5 | 증명·외국어(A단계). `Category`에 `setup`·`completeness`·`conclusion`(증명 루브릭), 레슨 블록 `strategy`(글)·`goals`(`ApproachBlock`과 같은 모양). `SubmissionCheck.steps`(+`ProofStep{n, quote, status: gap\|wrong, comment}`, 증명만), `SubmissionIssue.type`(grammar·vocabulary·spelling·meaning·style·logic). `CheckItem.id`에 `proof_*`·`target_lang` |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 
 | `models.py` | `ai_backend.py` |
 |---|---|
 | `ConceptDraft.concept_id`, `title` | `Concept.id`, `name` |
-| `lesson_steps[{text, source_index}]` | `Lesson.blocks` (블록 10종, 줄 범위로 원문 가리킴) |
+| `lesson_steps[{text, source_index}]` | `Lesson.blocks` (블록 12종, 줄 범위로 원문 가리킴) |
 | `QuoteRef{chunk_id, quote}` (문자열 인용) | `Range` `[시작, 끝]` 줄 범위 (LLM은 코드를 옮겨 쓰지 않음) |
 | `ExplainTask.prompt`, `key_points` | `Rubric.task`, `points` |
 | `PointJudgment.status` `covered/partial/missing`, `evidence` | `PointGrade.result` `met/partial/missing`, `reason` |

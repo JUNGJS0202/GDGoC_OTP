@@ -25,11 +25,17 @@ class Genre:
     cat_remap: dict[str, str] = field(default_factory=dict)   # 이 유형에 없는 범주 → 가까운 범주 (없으면 steps)
     hint_levels: tuple[str, ...] = ()             # task 힌트 단계 이름
     general_basis: bool = False                   # 원문 밖 일반 지식 포인트(basis=general) 허용
+    general_max: float = 2 / 3                    # general 포인트 상한 비율 (증명·외국어는 일반 지식이 대부분이라 높음)
     leak_rules: tuple[str, ...] = ()              # 정답 유출 검사: answer_sentence(채점 포인트와 같은 문장) …
+    leak_cats: tuple[str, ...] | None = None      # answer_sentence가 비교할 루브릭 범주 (None = requirement 빼고 전부)
     ask_rule: str | None = None                   # 질문 답변 시스템 프롬프트에 붙는 규칙 (prompts의 이름)
     ask_code_leak: bool = False                   # 질문 답변에 코드가 많으면 다시 생성
     grade_note: str = "PLAN_GRADE_NOTE"           # 과제 해결 모드 채점 안내 (prompts의 이름)
     checker: str | None = None                    # 결정적 제출물 점검 (v2-0-4)
+    submit_note: str | None = None                # 답안 점검 시스템 프롬프트에 붙는 유형 안내 (prompts의 이름)
+    fix_words: int = 0                            # 답안 점검 댓글에 허용하는 '고친 표현' 길이(단어). 0이면 고친 문장 금지
+    submit_leak_hits: int = 5                     # 답안 점검 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 뺌
+    block_labels: dict[str, str] = field(default_factory=dict)   # 화면의 레슨 블록 제목 (유형마다 다른 것만)
 
 
 GENRES: dict[str, Genre] = {g.name: g for g in (
@@ -42,6 +48,24 @@ GENRES: dict[str, Genre] = {g.name: g for g in (
           ("requirement", "concept", "steps", "caution"), {"io": "concept"},
           ("방향", "개념", "풀이 단계"), general_basis=True, leak_rules=("answer_sentence",),
           ask_rule="ASK_QUESTION_RULE", grade_note="QUESTION_GRADE_NOTE"),
+    # A단계: 증명. 레슨 = 보일 명제(requirement) → 쓰는 정의(tools) → 증명 전략(strategy) → 보여야 할 것(goals) → 흔한 실수
+    Genre("proof", "증명", "question", "PROOF_TASK_SYSTEM",
+          "증명 레슨", ("requirement", "strategy", "goals"), "requirement → tools(정의) → strategy → goals → pitfall",
+          ("setup", "steps", "completeness", "conclusion"),
+          {"requirement": "setup", "concept": "setup", "io": "setup", "caution": "completeness"},
+          ("방향", "전략", "보여야 할 것"), general_basis=True, general_max=0.8,
+          leak_rules=("proof_steps", "answer_sentence"), leak_cats=("steps",),
+          ask_rule="ASK_PROOF_RULE", grade_note="PROOF_GRADE_NOTE", checker="proof_shape",
+          submit_note="PROOF_SUBMIT_NOTE", block_labels={"tools": "쓰는 정의·정리"}),
+    # A단계: 외국어 (작문·번역·문법). 설명은 한국어, 예문은 목표 언어의 짧은 구
+    Genre("language", "외국어", "question", "LANGUAGE_TASK_SYSTEM",
+          "외국어 레슨", ("requirement", "tools", "approach"), "requirement → tools(표현·문법) → approach(구성) → pitfall",
+          ("requirement", "concept", "steps", "caution"), {"io": "concept"},
+          ("방향", "표현·문법", "구성"), general_basis=True, general_max=0.8,
+          leak_rules=("answer_sentence", "target_text"),
+          ask_rule="ASK_LANGUAGE_RULE", grade_note="LANGUAGE_GRADE_NOTE", checker="target_lang",
+          submit_note="LANGUAGE_SUBMIT_NOTE", fix_words=8, submit_leak_hits=15,   # 번역 루브릭은 원문 구절을 담아 댓글과 겹침 (A1: 댓글 과다 삭제)
+          block_labels={"tools": "쓸 표현·문법", "approach": "구성"}),
 )}
 
 
@@ -104,3 +128,61 @@ def rule_genre(text: str) -> str | None:
 
 def catalog_note() -> str:
     return "\n".join(f"  - {k}: {v}" for k, v in CATALOG.items())
+
+
+
+# ------------------------------------------------------------------ A단계: 외국어 과제의 목표 언어
+LANG_NAME = {"en": "영어", "ja": "일본어", "es": "스페인어", "zh": "중국어", "de": "독일어", "fr": "프랑스어", "ko": "한국어"}
+_TARGET_PATS: list[tuple[str, re.Pattern]] = [   # "~로 쓰시오/옮기시오" (목표 언어). 앞에서부터 처음 맞는 것
+    ("ko", re.compile(r"한국어로|우리말로|into Korean|in Korean", re.I)),
+    ("ja", re.compile(r"일본어로|日本語で|in Japanese|into Japanese|일작", re.I)),
+    ("es", re.compile(r"스페인어로|in Spanish|into Spanish|en español", re.I)),
+    ("zh", re.compile(r"중국어로|in Chinese|into Chinese|用中文", re.I)),
+    ("de", re.compile(r"독일어로|in German|into German|auf Deutsch", re.I)),
+    ("fr", re.compile(r"프랑스어로|in French|into French|en français", re.I)),
+    ("en", re.compile(r"영어로|영작|in English|into English|영문으로", re.I)),
+]
+_KANA = re.compile(r"[\u3040-\u30ff]")
+_HANGUL = re.compile(r"[가-힣]")
+_LATIN = re.compile(r"[A-Za-zÀ-ÿñÑ]")
+STOPWORDS = {
+    "en": {"the", "and", "is", "are", "of", "to", "in", "it", "that", "was", "for", "with", "i", "my", "have", "this", "be", "not"},
+    "es": {"el", "la", "los", "las", "de", "que", "y", "en", "es", "un", "una", "por", "con", "para", "no", "se", "del", "mi", "yo", "está"},
+    "de": {"der", "die", "das", "und", "ist", "nicht", "ich", "zu", "mit", "ein", "eine", "den", "auf", "für"},
+    "fr": {"le", "la", "les", "et", "est", "de", "des", "un", "une", "je", "pas", "que", "pour", "dans", "avec"},
+}
+
+
+def text_lang(text: str) -> str | None:
+    """글의 주 언어 (ko·ja·zh·en·es·de·fr). 글자 수 기준, 라틴 문자면 짧은 단어 목록으로 가른다."""
+    t = text or ""
+    n_ko, n_kana = len(_HANGUL.findall(t)), len(_KANA.findall(t))
+    n_han = sum(1 for ch in t if 0x4E00 <= ord(ch) <= 0x9FFF)
+    n_lat = len(_LATIN.findall(_LATEX_FREE.sub("", t)))
+    best = max((n_ko, "ko"), (n_kana + n_han, "cjk"), (n_lat, "latin"))
+    if best[0] == 0:
+        return None
+    if best[1] == "cjk":
+        return "ja" if n_kana else "zh"
+    if best[1] == "latin":
+        words = re.findall(r"[a-zà-ÿñ]+", t.lower())
+        score = {k: sum(w in v for w in words) for k, v in STOPWORDS.items()}
+        k = max(score, key=score.get)
+        return k if score[k] > score["en"] else "en"
+    return best[1]
+
+
+_LATEX_FREE = re.compile(r"\$[^$]*\$|`[^`]*`")
+
+
+def target_lang(problem: str) -> str:
+    """외국어 과제의 목표 언어. 지시('영어로 쓰시오', '한국어로 옮기시오')가 있으면 그것, 없으면 문제 글이 외국어면 그 언어
+    (영어로 쓴 작문 과제), 그래도 없으면 영어."""
+    for code, pat in _TARGET_PATS:
+        if pat.search(problem or ""):
+            return code
+    lang = text_lang(problem)
+    return lang if lang and lang != "ko" else "en"
+
+
+TRANSLATE_PAT = re.compile(r"번역|옮기|옮겨|해석하|translate|translation", re.I)

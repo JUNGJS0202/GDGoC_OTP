@@ -13,7 +13,7 @@ from .ingest.todos import TodoSite, _def_spans, covered, find_questions, find_to
 from .llm import LLM, PRIORITY_GENERATE, LLMError
 from . import prompts as P
 from .jsonfix import JSONExtractError, extract_json
-from .validate import (LANG_REASON_PREFIX, Verdict, _is_cjk_ideograph, _merge_ranges, normalize_concepts, similarity,
+from .validate import (LANG_REASON_PREFIX, PROOF_LEAK_PREFIX, redact_derivations, Verdict, _is_cjk_ideograph, _merge_ranges, normalize_concepts, similarity,
                        text_slots, validate_bundle)
 from .genres import genre_of, rule_genre
 
@@ -616,6 +616,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     total = 1 + max(0, settings.max_regen)
     fake_meta = {"concept": concept, "n_lines": src.n_lines, "lines": src.lines}
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
+    problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
     for attempt in range(1, total + 1):
         if attempt > 1 and on_regen:
             await on_regen(attempt)
@@ -646,15 +647,22 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode, settings.hint_leak_limit)
+                            allowed_extra, mode, settings.hint_leak_limit, problem)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode, settings.hint_leak_limit)
+                                     allowed_extra, mode, settings.hint_leak_limit, problem)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2
+        if not v.ok and attempt == total and v.bundle and v.reasons and all(x.startswith(PROOF_LEAK_PREFIX) for x in v.reasons):
+            # A단계: 마지막 시도까지 증명 식 변형 유출로만 반려 → 그 식을 지우고 다시 검증 (A2 실측: p3 '2^{k+1} = 2·2^k'를 매번 씀)
+            v2 = validate_bundle(redact_derivations(v.bundle, problem), concept, src.n_lines, settings.validation, ok_bundles, keep,
+                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem)
+            if v2.ok:
+                v2.absorbed = v.absorbed + ["proof_redact"]
+                v = v2
         if not v.ok and any(f.startswith("truncated") for f in res.fixes) and res.finish_reason != "length":
             # 잘리지 않았는데 괄호 닫기로만 읽힌 출력이 검증에서 떨어짐 → 중간이 깨진 JSON. 엉뚱한 사유 대신 정확한 사유로 반려
             v.reasons = [JSON_SYNTAX_REASON]

@@ -27,7 +27,8 @@ from otp_ai.llm import LLM, use_provider  # noqa: E402
 from eval.run_eval import match, resolve_label  # noqa: E402
 
 _ASSIGN = G.assign_genres
-SETS = [("valset_genre.json", "valset_genre"), ("valset_text.json", "valset_text"), ("valset_pdf.json", "valset_pdf")]
+SETS = [("valset_genre.json", "valset_genre"), ("valset_text.json", "valset_text"), ("valset_pdf.json", "valset_pdf"),
+        ("valset_proof.json", "valset_proof"), ("valset_language.json", "valset_language")]   # A단계 세트 추가
 
 
 async def run_once(provider: str) -> list[dict]:

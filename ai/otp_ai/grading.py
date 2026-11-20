@@ -196,6 +196,8 @@ def lesson_plaintext(lesson: dict) -> str:
             out.append("[도구] " + "; ".join(f"{i.get('name')}: {i.get('why', '')}" for i in b.get("items") or [] if isinstance(i, dict)))
         elif t == "approach":
             out.append("[풀이 방향] " + " → ".join(str(s) for s in b.get("steps") or []))
+        elif t == "goals":
+            out.append("[보여야 할 것] " + " → ".join(str(s) for s in b.get("steps") or []))
         else:
             out.append(f"[{t}] {b.get('text', '')}")
     return "\n".join(out)[:6000]
@@ -235,6 +237,11 @@ async def ask(llm: LLM, src: Source, concept: dict, lesson: dict, question: str,
         ans = ans2 if code_leak_lines(ans2) < code_leak_lines(ans) else ans
         if code_leak_lines(ans) >= ASK_LEAK_LIMIT:   # 그래도 많으면 코드 블록만이라도 지운다
             ans = _nocode(ans)
+    if g.name == "language":   # 일본어·중국어 과제는 예문의 한자·가나를 고치지 않는다
+        from .checkers import _problem_text
+        from .genres import target_lang
+        if target_lang(_problem_text(src, concept)) in ("ja", "zh"):
+            return ans
     return await fix_language(llm, ans, src, job_id=job_id, concept_id=concept["id"])
 
 
@@ -571,8 +578,10 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
             "llm_ok": res.obj is not None}
 
 
+
 # ------------------------------------------------------------------ v2-0-4: 제출물 점검 (코드가 아닌 유형)
 
+ISSUE_TYPES = {"grammar", "vocabulary", "spelling", "meaning", "style", "logic"}   # A단계: 이슈 종류 (외국어 오류 종류 등)
 SUBMIT_LEAK_HITS = 5     # 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 정답을 옮긴 것으로 봄
 _QUOTED = re.compile(r"(?:^|(?<=[\s(（:：,]))[\'‘\"“「]([^\'’\"”」]{12,})[\'’\"”」]")   # 여는 따옴표는 줄 처음·공백·괄호 뒤만
 
@@ -588,32 +597,45 @@ def _answer_grams(rubric: dict, problem: str, student: str) -> set[str]:
     return ag - _grams(problem) - _grams(student)
 
 
-def scrub_leaks(text: str, ag: set[str], student: str, fallback: str) -> str:
+def scrub_leaks(text: str, ag: set[str], student: str, fallback: str, fix_words: int = 0, hits: int = SUBMIT_LEAK_HITS) -> str:
     """점검 댓글에서 정답을 옮긴 문장과, 학생 글에 없는 고쳐 쓴 문장·예시 문장(따옴표 속 4단어 이상)을 뺀다.
-    다 빠지면 fallback."""
+    fix_words: 외국어처럼 '고친 표현'을 짧게 허용하는 유형은 그 단어 수까지 둔다. 다 빠지면 fallback."""
     from .validate import _SENT_SPLIT, _grams
     st = re.sub(r"\s+", " ", student)
 
     def quote(m: re.Match) -> str:   # 학생 글에 없는 4단어 이상 인용 = 고쳐 쓴 문장·예시 → 문장을 나누기 전에 지움 ("2 a.m." 같은 마침표)
         q = re.sub(r"\s+", " ", m.group(1)).strip()
-        return "[예시 생략]" if len(q.split()) >= 4 and q not in st else m.group(0)
+        return "[예시 생략]" if len(q.split()) >= max(4, fix_words + 1) and q not in st else m.group(0)
     text = _QUOTED.sub(quote, text or "")
-    keep = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip() and len(_grams(s) & ag) < SUBMIT_LEAK_HITS]
+    keep = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip() and len(_grams(s) & ag) < hits]
     return " ".join(keep) or fallback
 
 
 async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> dict:
     """글 답안(초안) 점검: 결정적 점검(분량 등, 유형별 checker) + 루브릭 항목별 판정. 점수는 없고 정답은 주지 않는다.
     코드 과제(genre=code)는 check_implementation을 쓴다."""
-    from .checkers import run_checks
+    from .checkers import _problem_text, proof_steps, run_checks
+    from .genres import LANG_NAME, target_lang
     g = genre_of(concept)
     det = run_checks(g.checker, src, concept, text)
-    res = await call_json(llm, P.with_docs(P.with_lang(P.SUBMISSION_CHECK_SYSTEM, src.lang), src),
-                          P.submission_check_user(concept, rubric, cited_text(src, concept, rubric), text, det, g.label),
-                          purpose="submission_check", schema_hint='{"items": [...], "issues": [...], "verdict": str, "next_step": str}',
+    note, shown = None, text
+    steps_src: list[str] = []
+    if g.submit_note:
+        note = getattr(P, g.submit_note)
+        if g.name == "language":
+            note = note.format(target=LANG_NAME.get(target_lang(_problem_text(src, concept)), "영어"))
+        if g.name == "proof":   # 증명은 단계 번호를 붙여 보여 주고 단계별 판정을 받는다
+            steps_src = proof_steps(text)
+            shown = "\n".join(f"[{i}] {t}" for i, t in enumerate(steps_src, 1))
+    # 유형 안내는 시스템 프롬프트 끝에 (출력 형식에 steps·type을 더하므로 사용자 메시지에 두면 모델이 무시함 — A1 실측 steps 0건)
+    system = P.SUBMISSION_CHECK_SYSTEM + ("\n\n" + note if note else "")
+    res = await call_json(llm, P.with_docs(P.with_lang(system, src.lang), src),
+                          P.submission_check_user(concept, rubric, cited_text(src, concept, rubric), shown, det, g.label),
+                          purpose="submission_check",
+                          schema_hint='{"items": [...], "issues": [...], ' + ('"steps": [...], ' if steps_src else "") + '"verdict": str, "next_step": str}',
                           max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
                           reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
-                          concept_id=concept["id"], fake_meta={"rubric": rubric, "text": text})
+                          concept_id=concept["id"], fake_meta={"rubric": rubric, "text": text, "genre": g.name})
     obj = res.obj or {}
     ids = {p["id"]: p for p in rubric.get("points", [])}
     items = []
@@ -635,32 +657,53 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
     items.sort(key=lambda x: list(ids).index(x["id"]))
     # 정답 보호: 루브릭 포인트 문장은 답의 핵심이라 보여 주지 않고 "범주 n" 이름만. 아직 못 갖춘 항목의 댓글·이슈·다음 할 일에서
     # 답을 옮긴 문장, 고쳐 쓴 문장·예시 문장을 뺀다 (갖춘 항목은 학생이 이미 쓴 내용이라 그대로)
-    from .checkers import _problem_text
     from .validate import CATEGORY_LABEL
     ag = _answer_grams(rubric, _problem_text(src, concept), text)
     for n, x in enumerate(items, 1):
         x["text"] = f"{CATEGORY_LABEL.get(x.get('category') or '', '항목')} {n}"
         if x["status"] != "ok":
-            x["comment"] = scrub_leaks(x["comment"], ag, text, "이 항목이 빠졌거나 정확하지 않아요. 레슨의 해당 부분을 다시 보세요.")
+            x["comment"] = scrub_leaks(x["comment"], ag, text, "이 항목이 빠졌거나 정확하지 않아요. 레슨의 해당 부분을 다시 보세요.",
+                                       g.fix_words, g.submit_leak_hits)
     issues = []
     for it in (obj.get("issues") if isinstance(obj.get("issues"), list) else [])[:5]:
         if isinstance(it, dict) and str(it.get("text") or "").strip():
             q = it.get("quote")
-            body = scrub_leaks(str(it["text"]), ag, text, "")
+            body = scrub_leaks(str(it["text"]), ag, text, "", g.fix_words, g.submit_leak_hits)
             if body:
+                typ = str(it.get("type") or "").strip().lower()
                 issues.append({"quote": str(q)[:40] if isinstance(q, str) and q.strip() and q.strip() in text else None,
-                               "text": body[:400]})
+                               "text": body[:400], "type": typ if typ in ISSUE_TYPES else None})
         elif isinstance(it, str) and it.strip() and (body := scrub_leaks(it, ag, text, "")):
-            issues.append({"quote": None, "text": body[:400]})
+            issues.append({"quote": None, "text": body[:400], "type": None})
     verdict = str(obj.get("verdict") or "").strip()
     if verdict not in VERDICTS:
         st = [x["status"] for x in items]
         verdict = "looks_correct" if st and all(x == "ok" for x in st) else "needs_work" if "issue" in st or "ok" in st else "incomplete"
-    if any(d["ok"] is False for d in det) and verdict == "looks_correct":   # 결정적 점검 미달은 LLM이 뒤집지 못함
+    # A단계: 증명의 단계별 판정 (근거 있는 단계는 받지 않음 → 문제 있는 단계만)
+    steps = []
+    for it in (obj.get("steps") if isinstance(obj.get("steps"), list) else []) if steps_src else []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            n = int(str(it.get("n") or it.get("step") or "").strip("[] "))
+        except ValueError:
+            continue
+        st = str(it.get("status") or "").lower().strip()
+        st = {"비약": "gap", "틀림": "wrong", "error": "wrong", "missing": "gap"}.get(st, st)
+        if 1 <= n <= len(steps_src) and st in ("gap", "wrong") and not any(x["n"] == n for x in steps):
+            steps.append({"n": n, "quote": steps_src[n - 1][:60], "status": st,
+                          "comment": scrub_leaks(str(it.get("comment") or ""), ag, text, "이 단계의 근거를 다시 보세요.")[:300]})
+    steps = sorted(steps, key=lambda x: x["n"])[:5]
+    if (steps or any(d["ok"] is False for d in det)) and verdict == "looks_correct":   # 결정적 점검 미달·틀린 단계는 LLM이 뒤집지 못함
         verdict = "needs_work"
+    if g.name == "proof" and verdict == "needs_work" and not steps and not any(d["ok"] is False for d in det) \
+            and not any(x["status"] == "issue" and x.get("category") != "setup" for x in items):
+        verdict = "looks_correct"   # 증명: 논리(단계·빠짐없음·결론)에 문제가 없고 가정·기호 서술만 지적됐으면 맞는 증명 (A1 실측 12/15 ← 8/15)
+    if any(d["id"] == "target_lang" and d["ok"] is False for d in det):   # 목표 언어로 쓰지 않음
+        verdict = "incomplete"
     if not text.strip():
         verdict = "incomplete"
-    return {"checker": g.name, "deterministic": det, "items": items, "issues": issues, "verdict": verdict,
+    return {"checker": g.name, "deterministic": det, "items": items, "issues": issues, "steps": steps, "verdict": verdict,
             "next_step": (scrub_leaks(str(obj.get("next_step") or ""), ag, text, "레슨의 풀이 방향을 다시 보고 빠진 항목을 채워 보세요.")[:300]
                           if obj.get("next_step") else None),
             "llm_ok": res.obj is not None}

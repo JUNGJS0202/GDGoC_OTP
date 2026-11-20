@@ -72,6 +72,29 @@ def _question_bundle(c: dict) -> dict:
     }
 
 
+def _proof_bundle(c: dict) -> dict:
+    """A단계: 증명 유형 가짜 번들 (requirement → tools → strategy → goals → pitfall, 범주 setup·steps·completeness·conclusion)."""
+    s, e = c["ranges"][0]
+    return {
+        "lesson": {"title": c["name"], "blocks": [
+            {"type": "requirement", "text": f"{c['name']}: 가정과 보여야 할 결론을 나눠 봐요."},
+            {"type": "tools", "items": [{"name": "쓰는 정의", "why": "가정을 식으로 옮길 때"}]},
+            {"type": "strategy", "text": "자연수 전체에 대한 명제라 수학적 귀납법이 자연스러워요."},
+            {"type": "goals", "steps": ["기저 사례가 성립함", "P(k)를 가정하면 P(k+1)이 성립함"]},
+            {"type": "pitfall", "text": "기저 사례를 빠뜨리기 쉬워요."},
+            {"type": "code_ref", "lines": [s, e], "note": "명제"},
+        ]},
+        "rubric": {"task": f"{c['name']}을(를) 어떻게 증명할지 설명해 보세요",
+                   "points": [{"category": "setup", "basis": "source", "text": "보일 명제와 증명법을 밝힌다", "lines": [s, e]},
+                              {"category": "steps", "basis": "general", "text": "귀납 가정을 써서 다음 경우로 넘어간다"},
+                              {"category": "completeness", "basis": "general", "text": "기저 사례를 확인한다 (없으면 귀납이 시작되지 않음)"},
+                              {"category": "conclusion", "basis": "general", "text": "모든 자연수에서 성립함을 결론짓는다"}],
+                   "misconceptions": ["결론을 가정으로 씀"]},
+        "hints": ["무엇을 보여야 하는지 한 문장으로 적어 보세요.", "자연수 전체에 대한 명제면 귀납법을 생각해 보세요.",
+                  "기저 사례 → 귀납 가정 → 다음 경우 순서로 보여야 해요."],
+    }
+
+
 def _task_bundle(c: dict) -> dict:
     s, e = c["ranges"][0]
     return {
@@ -112,10 +135,13 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     if base == "submission_check":   # v2-0-4: 글 답안 점검 (답안이 40자 넘으면 ok)
         st = "ok" if len(meta.get("text") or "") > 40 else "issue"
         return json.dumps({"items": [{"id": p["id"], "status": st, "comment": "가짜 점검"} for p in meta["rubric"]["points"]],
-                           "issues": [] if st == "ok" else [{"quote": None, "text": "설명이 너무 짧아요."}],
+                           "issues": [] if st == "ok" else [{"quote": None, "text": "설명이 너무 짧아요.", "type": "logic"}],
+                           "steps": [] if st == "ok" or meta.get("genre") != "proof" else [{"n": 1, "status": "gap", "comment": "근거가 없어요."}],
                            "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 문제로 넘어가세요."},
                           ensure_ascii=False)
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
+        if meta["concept"].get("genre") == "proof":
+            return json.dumps(_proof_bundle(meta["concept"]), ensure_ascii=False)
         if meta["concept"].get("kind") == "question":
             return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)
         return json.dumps(_task_bundle(meta["concept"]), ensure_ascii=False)

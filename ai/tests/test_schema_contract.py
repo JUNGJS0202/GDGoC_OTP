@@ -148,3 +148,39 @@ def test_submission_check_matches_contract(llm_and_calls):
     r = asyncio.run(check_submission(llm, src, c, rub, "I want to change my habit. However it is hard.", job_id="j"))
     S.SubmissionCheck.model_validate(r)
     assert any(x["id"] == "length_words" and x["ok"] is False for x in r["deterministic"]) and r["verdict"] != "looks_correct"
+
+
+@pytest.mark.parametrize("folder,name", [("valset_proof", "proofs.md"), ("valset_language", "english.md")])
+def test_genre_a_job_matches_contract(llm_and_calls, folder, name):
+    """ai-0.10.0: 증명(strategy·goals 블록, setup·completeness·conclusion 범주)·외국어 프로파일의 번들이 규약에 맞음."""
+    llm, _ = llm_and_calls
+    job = _run(llm, ROOT / "samples" / folder / name, "solve")
+    d = dataclasses.asdict(job)
+    S.JobResult.model_validate(d)
+    assert job.status == "ready"
+    want = "proof" if folder == "valset_proof" else "language"
+    tasks = [c for c in d["extract"]["concepts"] if c.get("role") == "task"]
+    assert tasks and any(c["genre"] == want for c in tasks)   # 가짜 LLM은 규칙만 ("Write a paragraph"는 question으로 남음)
+    for b in job.bundles.values():
+        S.BundleState.model_validate(dataclasses.asdict(b))
+        if b.status == "ok":
+            S.Bundle.model_validate({"lesson": b.lesson, "rubric": b.rubric, "hints": b.hints})
+    if want == "proof":
+        b = next(b for b in job.bundles.values() if b.status == "ok")
+        assert {"strategy", "goals"} <= {x["type"] for x in b.lesson["blocks"]}
+        assert {p["category"] for p in b.rubric["points"]} == {"setup", "steps", "completeness", "conclusion"}
+
+
+def test_proof_submission_check_matches_contract(llm_and_calls):
+    """ai-0.10.0: 증명 답안 점검의 steps(문제 있는 단계)와 증명 모양 결정적 점검, 외국어 이슈 type."""
+    from otp_ai import check_submission
+    from otp_ai.ingest.source import ingest
+    llm, _ = llm_and_calls
+    src = ingest((ROOT / "samples" / "valset_proof" / "proofs.md").read_bytes(), "proofs.md")
+    i = next(k for k, ln in enumerate(src.lines, 1) if ln == "## 문제 1")
+    c = {"id": "c1", "name": "합 공식", "summary": "s", "kind": "question", "role": "task", "ranges": [[i, i + 1]], "genre": "proof"}
+    rub = {"task": "t", "points": [{"id": "p1", "text": "기저 사례를 확인한다", "lines": [i, i + 1], "category": "completeness"}]}
+    r = asyncio.run(check_submission(llm, src, c, rub, "k에서 성립하면 k+1에서도 성립한다.", job_id="j"))
+    m = S.SubmissionCheck.model_validate(r)
+    assert m.steps and m.verdict != "looks_correct" and m.issues[0].type == "logic"
+    assert any(x.id.startswith("proof_") and x.ok is False for x in m.deterministic)   # 귀납 틀이 없음

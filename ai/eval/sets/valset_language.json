@@ -1,0 +1,115 @@
+{
+ "_doc": "A단계 외국어 검증셋 (samples/valset_language, 직접 작성). answers: samples/valset_language/answers.py 키",
+ "files": [
+  {
+   "file": "english.md",
+   "type": "question",
+   "labels": [
+    {
+     "name": "캠퍼스 장소 묘사",
+     "find": "## 문제 1",
+     "lines_after": 1,
+     "genre": "language",
+     "answers": "w1"
+    },
+    {
+     "name": "아르바이트 의견 글",
+     "find": "## 문제 2",
+     "lines_after": 2,
+     "genre": "language",
+     "answers": "w2"
+    },
+    {
+     "name": "연장 요청 이메일",
+     "find": "## 문제 3",
+     "lines_after": 1,
+     "genre": "language",
+     "answers": "w3"
+    },
+    {
+     "name": "여행 묘사(과거 시제)",
+     "find": "## 문제 4",
+     "lines_after": 1,
+     "genre": "language",
+     "answers": "w4"
+    },
+    {
+     "name": "제품 리뷰(비교급)",
+     "find": "## 문제 5",
+     "lines_after": 1,
+     "genre": "language",
+     "answers": "w5"
+    },
+    {
+     "name": "생활 문장 영작",
+     "find": "## 문제 6",
+     "lines_after": 2,
+     "genre": "language",
+     "answers": "t6"
+    },
+    {
+     "name": "도서관 글 영작",
+     "find": "## 문제 7",
+     "lines_after": 2,
+     "genre": "language",
+     "answers": "t7"
+    },
+    {
+     "name": "시험 글 영작",
+     "find": "## 문제 8",
+     "lines_after": 2,
+     "genre": "language",
+     "answers": "t8"
+    },
+    {
+     "name": "실험 문장 한국어 번역",
+     "find": "## 문제 9",
+     "lines_after": 2,
+     "genre": "language",
+     "answers": "t9"
+    },
+    {
+     "name": "멀티태스킹 글 한국어 번역",
+     "find": "## 문제 10",
+     "lines_after": 2,
+     "genre": "language",
+     "answers": "t10"
+    },
+    {
+     "name": "동사 형태 바꾸기",
+     "find": "## 문제 11",
+     "lines_after": 11,
+     "genre": "language",
+     "answers": "g11"
+    },
+    {
+     "name": "틀린 곳 고치기",
+     "find": "## 문제 12",
+     "lines_after": 11,
+     "genre": "language",
+     "answers": "g12"
+    }
+   ]
+  },
+  {
+   "file": "smoke_ja_es.md",
+   "type": "question",
+   "labels": [
+    {
+     "name": "일본어 자기소개",
+     "find": "## 문제 1",
+     "lines_after": 1,
+     "genre": "language",
+     "answers": "ja1"
+    },
+    {
+     "name": "스페인어 가족 소개",
+     "find": "## 문제 2",
+     "lines_after": 1,
+     "genre": "language",
+     "answers": "es1"
+    }
+   ]
+  }
+ ]
+}

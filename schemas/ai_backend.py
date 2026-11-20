@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.9.0"
+SCHEMA_VERSION = "ai-0.10.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -56,7 +56,8 @@ Genre = Literal["code", "question", "proof", "lab", "data", "reading", "case", "
 # 설계(DB·논리회로·시스템) / 외국어 / 기획서·발표. 가르치는 방식(레슨·루브릭·힌트·점검)이 유형마다 다르다 (otp_ai/genres.py)
 Provider = Literal["local", "gpt", "claude", "fake"]   # LLM 공급자: 로컬(OpenAI 호환 서버) / OpenAI / Anthropic / 가짜(테스트)
 Role = Literal["task", "prereq"]                        # solve 모드만: 풀어야 할 TODO / 선행 개념
-Category = Literal["requirement", "io", "steps", "caution", "concept"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+Category = Literal["requirement", "io", "steps", "caution", "concept",
+                   "setup", "completeness", "conclusion"]   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
                                                                          # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
@@ -219,7 +220,7 @@ class ExtractResult(Model):
 #
 #   Bundle
 #   ├── lesson: Lesson
-#   │   └── blocks: Block[]          블록 타입별 모양은 아래 10종
+#   │   └── blocks: Block[]          블록 타입별 모양은 아래 12종 (ai-0.10.0: strategy·goals 추가)
 #   ├── rubric: Rubric
 #   │   └── points: RubricPoint[]    채점 기준 (채점 전까지 화면에 숨김)
 #   └── hints: str[]
@@ -229,9 +230,10 @@ class ExtractResult(Model):
 class TextBlock(Model):
     """글 하나로 된 블록. LLM이 만든 글이므로 화면에는 textContent(마크다운은 정화 후)로 넣는다."""
 
-    type: Literal["explain", "pitfall", "check", "requirement", "link"]
+    type: Literal["explain", "pitfall", "check", "requirement", "link", "strategy"]
     # explain: 설명 문단(마크다운, 수식 $…$) / pitfall: 주의할 점 / check: 스스로 확인할 질문
     # requirement: (task) TODO가 요구하는 것 / link: (prereq) 어느 TODO에서 어떻게 쓰이는지
+    # strategy (ai-0.10.0, 증명): 어떤 증명법을 왜 쓰는지
     text: str
 
 
@@ -285,9 +287,9 @@ class ToolsBlock(Model):
 
 
 class ApproachBlock(Model):
-    """(task) 풀이 방향 단계 (자연어, 코드 없음)."""
+    """(task) 풀이 방향 단계 (자연어, 코드 없음). goals (ai-0.10.0, 증명): '무엇을' 보여야 하는지 목록 (식 변형 없음)."""
 
-    type: Literal["approach"]
+    type: Literal["approach", "goals"]
     steps: list[str] = Field(min_length=1, max_length=8)
 
 
@@ -469,9 +471,10 @@ class ImplCheck(Model):
 
 
 class CheckItem(Model):
-    """제출물의 결정적 점검 하나 (LLM 없이, ai-0.9.0). 예: 분량 요구, (예정) DDL 파싱·데이터 수치·증명 형식."""
+    """제출물의 결정적 점검 하나 (LLM 없이, ai-0.9.0). 예: 분량 요구, 증명 형식·목표 언어 (ai-0.10.0), (예정) DDL 파싱·데이터 수치."""
 
-    id: str                                      # nonempty, length_chars, length_words, length_sentences, …
+    id: str                                      # nonempty, length_chars, length_words, length_sentences, … / ai-0.10.0: proof_method,
+                                                 # proof_base, proof_hyp, proof_step, proof_contra, proof_contrapos, proof_conclusion, target_lang
     ok: bool | None                              # None = 확인할 수 없음
     text: str
 
@@ -479,6 +482,16 @@ class CheckItem(Model):
 class SubmissionIssue(Model):
     quote: str | None = None                     # 학생 답안에서 문제가 있는 부분 (답안에 실제로 있는 글만)
     text: str
+    type: Literal["grammar", "vocabulary", "spelling", "meaning", "style", "logic"] | None = None   # ai-0.10.0 (외국어 오류 종류 등)
+
+
+class ProofStep(Model):
+    """(ai-0.10.0, 증명) 문제가 있는 단계 하나. 학생 답안을 줄(줄이 2개 이하면 문장)로 나눈 번호."""
+
+    n: int = Field(ge=1)                         # 단계 번호 (1부터)
+    quote: str                                   # 그 단계의 학생 글 (앞 60자)
+    status: Literal["gap", "wrong"]              # 비약(근거 없이 넘어감) / 틀린 추론
+    comment: str
 
 
 class SubmissionCheck(Model):
@@ -489,7 +502,8 @@ class SubmissionCheck(Model):
     items: list[ImplItem]                        # 루브릭 포인트별 판정 (구현 점검과 같은 모양). text는 포인트 문장이 아니라 "핵심 개념 2" 같은 이름
                                                  #  (루브릭 = 답의 핵심이라 보여 주지 않음). 못 갖춘 항목의 comment·issues·next_step은 답을 옮긴 문장을 걸러 냄
     issues: list[SubmissionIssue] = Field(default_factory=list, max_length=5)
-    verdict: Literal["looks_correct", "needs_work", "incomplete"]
+    steps: list[ProofStep] = Field(default_factory=list, max_length=5)   # ai-0.10.0 증명만. 있으면 verdict는 looks_correct가 될 수 없음
+    verdict: Literal["looks_correct", "needs_work", "incomplete"]       # 외국어: 목표 언어로 쓰지 않았으면(target_lang 미달) incomplete
     next_step: str | None = None
     llm_ok: bool
 

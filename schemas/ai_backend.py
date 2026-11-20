@@ -378,8 +378,8 @@ class JobResult(Model):
     bundles: dict[str, BundleState] = Field(default_factory=dict)
     attempt_log: list[AttemptRecord] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)   # 개념 추출 중 안내
-    input_note: str | None = None                # ai-0.8.0. 긴 입력(30쪽 또는 약 30k토큰 초과)이라 외부 API 대신 로컬로
-                                                 #  바꿔 처리했으면 그 안내. 이때 provider·model도 "local"로 바뀐다 (채점·질문도 job.provider로)
+    input_note: str | None = None                # ai-0.8.0. 긴 입력을 외부 API 대신 로컬로 바꿔 처리했다는 안내였으나,
+                                                 #  v2(ai_v2)에서 로컬 전환을 없애 항상 None. 호환 때문에 남김
     started_at: float
     finished_at: float | None = None
 

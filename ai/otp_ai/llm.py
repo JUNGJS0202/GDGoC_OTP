@@ -28,11 +28,6 @@ PRIORITY_GENERATE = 1
 _provider_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("otp_llm_provider", default=None)
 
 
-def set_provider(provider: str | None) -> None:
-    """지금 태스크의 공급자를 바꾼다 (바깥 use_provider 블록이 끝나면 원래대로). 긴 입력을 로컬로 돌릴 때 runner가 씀."""
-    _provider_var.set(normalize_provider(provider) if provider else None)
-
-
 @contextmanager
 def use_provider(provider: str | None) -> Iterator[None]:
     """이 블록 안의 LLM 호출(같은 asyncio 태스크와 그 자식)은 provider를 쓴다. None이면 기본값."""

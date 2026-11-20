@@ -514,9 +514,8 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `OTP_CLAUDE_MODEL` / `OTP_CLAUDE_CONCURRENCY` | `claude-opus-5-5` / `4` | Claude 모델 / 동시 호출 수 |
 | `OTP_CLAUDE_FALLBACKS` | `1` | 과부하 때 서버 쪽 대체 모델 사용 (지원 모델만) |
 | `OTP_CONTEXT_TOKENS` | `131072` | 로컬 모델로 원문을 한 번에 넣을 수 있는 예산 (서버 컨텍스트 196k) |
-| `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 예산 (비용 때문에 작게) |
-| `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`) |
-| `OTP_API_MAX_INPUT_TOKENS` | `30000` | 외부 API인데 넘으면 로컬로만 처리 |
+| `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 호출당 예산. 크레딧 충전 후 `131072`로 올릴 예정, 그 전까지 긴 원문은 나눠 추출 |
+| `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`, 모든 공급자) |
 | `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
 | `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
 | `OTP_REGEN_SCOPE` | `bundle` | 재생성 시 `bundle`(전체) / `component`(실패한 lesson 또는 rubric만) |

@@ -1,4 +1,4 @@
-"""입력 길이 제한: 70쪽·예상 120k토큰을 넘으면 거부, 외부 API는 30쪽·30k토큰을 넘으면 로컬로만."""
+"""입력 길이 제한: 70쪽·예상 120k토큰을 넘으면 거부. 모든 공급자 같음 (v2: 로컬 전환 없앰)."""
 import asyncio
 import sys
 from pathlib import Path
@@ -15,13 +15,10 @@ VP = ROOT / "samples" / "valset_pdf"
 
 
 def test_check_limits_matrix():
-    assert check_limits(10, 5_000, "gpt") == ("ok", "")
-    assert check_limits(71, None, "local")[0] == "reject"
-    assert check_limits(10, settings.max_input_tokens + 1, "local")[0] == "reject"
-    v, msg = check_limits(35, None, "claude")
-    assert v == "to_local" and "35쪽" in msg and "로컬" in msg
-    assert check_limits(5, settings.api_max_input_tokens + 1, "gpt")[0] == "to_local"
-    assert check_limits(35, 50_000, "local") == ("ok", "")       # 로컬은 70쪽·120k까지 그대로
+    assert check_limits(10, 5_000) is None
+    assert check_limits(35, 50_000) is None                      # 예전엔 API면 로컬 전환, 이제 그대로 처리
+    assert "71쪽" in check_limits(71, None)
+    assert "토큰" in check_limits(10, settings.max_input_tokens + 1)
 
 
 def test_count_pages_and_tokens():
@@ -37,18 +34,13 @@ def test_context_budget_per_provider():
     assert context_budget("gpt") == context_budget("fake") == settings.api_context_tokens == 32768
 
 
-def test_api_job_switches_to_local_for_long_pdf(monkeypatch):
-    """외부 API 공급자로 긴 PDF를 올리면 job이 로컬로 바뀌고 안내가 붙는다.
-    (테스트는 'fake'를 외부 API처럼 다루고, 실제 로컬을 부르지 않게 공급자 전환만 막는다)"""
-    from otp_ai import limits, runner
+def test_long_pdf_keeps_provider(monkeypatch):
+    """긴 PDF도 고른 공급자 그대로 처리하고(로컬로 바꾸지 않음), 70쪽을 넘으면 거부."""
+    from otp_ai import runner
     from otp_ai.llm import LLM
     monkeypatch.setattr(settings, "llm_provider", "fake")
-    monkeypatch.setattr(limits, "API_PROVIDERS", ("fake",))
-    monkeypatch.setattr(limits, "provider_configured", lambda p: True)
-    monkeypatch.setattr(runner, "set_provider", lambda p: None)
     run = lambda name: asyncio.run(runner.run_job(LLM(), (EP / name).read_bytes(), name))
     job = run("long_35p.pdf")
-    assert job.status == "ready" and job.provider == "local" and "로컬 모델로 처리" in (job.input_note or "")
-    assert job.input_note in job.notes
+    assert job.status == "ready" and job.provider == "fake" and job.input_note is None
     job = run("long_75p.pdf")
-    assert job.status == "failed" and job.error_code == "E_TOO_LARGE" and job.provider == "fake"
+    assert job.status == "failed" and job.error_code == "E_TOO_LARGE"

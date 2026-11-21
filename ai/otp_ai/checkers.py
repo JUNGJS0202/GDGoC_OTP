@@ -305,11 +305,84 @@ def lab_report(src, concept: dict, text: str) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------ C단계: 원문 대조 (grounding), 사례 사실 (case_facts)
+_QUOTE = re.compile(r"[\"“”「『]([^\"“”」』]{6,80})[\"“”」』]")
+
+
+def _source_body(src, concept: dict) -> str:
+    """원문 글(문항 진술 줄은 빼지 않음 — 짧은 과제 글도 원문의 일부). 데이터 문서는 뺀다."""
+    docs = [d for d in getattr(src, "documents", []) if getattr(d, "kind", "text") != "data"]
+    if not docs:
+        return "\n".join(src.lines)
+    return "\n".join(ln for d in docs for ln in src.lines[d.start - 1:d.end])
+
+
+def _g3(t: str) -> set[str]:
+    t = re.sub(r"\s+", "", t)
+    return {t[i:i + 3] for i in range(len(t) - 2)}
+
+
+def _sentences(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"(?<=[.!?。])\s+|(?<=다\.)\s*|\n+", text or "") if x.strip()]
+
+
+def grounding(src, concept: dict, text: str) -> list[dict]:
+    """요약·비평 ↔ 원문: 원문에 없는 수치, 원문에 없는 인용, 원문 근거를 찾기 어려운 문장(확인 필요)."""
+    from .validate import _NUM, numbers_in
+    if not text.strip():
+        return []
+    body = _source_body(src, concept)
+    src_nums = {round(x, 6) for x in numbers_in(body)}
+    out: list[dict] = []
+    bad_nums = []
+    for m in _NUM.finditer(text):
+        xs = numbers_in(m.group())
+        if xs and round(xs[0], 6) not in src_nums and not (xs[0].is_integer() and abs(xs[0]) < 10):
+            bad_nums.append(m.group())
+    out.append({"id": "grounding_numbers", "ok": not bad_nums,
+                "text": "수치: " + (f"원문에 없는 수가 있어요 ({', '.join(bad_nums[:4])}). 원문과 다시 대조해 보세요." if bad_nums
+                                     else "쓴 수치가 모두 원문에 있어요.")})
+    flat = re.sub(r"\s+", "", body)
+    quotes = [q for q in _QUOTE.findall(text) if re.sub(r"\s+", "", q) not in flat]
+    if _QUOTE.search(text):
+        out.append({"id": "grounding_quotes", "ok": not quotes,
+                    "text": "인용: " + (f"원문에서 찾을 수 없는 인용이 있어요 (\"{quotes[0][:30]}\")." if quotes else "인용이 원문과 같아요.")})
+    sg = _g3(body)
+    sents = [s for s in _sentences(text) if len(re.sub(r"\s+", "", s)) >= 15]
+    weak = [s for s in sents if len(_g3(s) & sg) / max(1, len(_g3(s))) < 0.25]
+    if sents and len(weak) / len(sents) > 0.5:
+        out.append({"id": "grounding_sentences", "ok": None,
+                    "text": f"문장 {len(sents)}개 중 {len(weak)}개는 원문 표현과 거의 겹치지 않아요. 원문에 있는 내용인지 확인해 보세요."})
+    return out
+
+
+def case_facts(src, concept: dict, text: str) -> list[dict]:
+    """사례 분석: 답에 사례의 구체적 사실(수·고유한 말)이 들어 있는지 (사실 인용 없이 주장만 하는 답을 표시)."""
+    from .validate import numbers_in
+    if not text.strip():
+        return []
+    body = _source_body(src, concept)
+    nums = {round(x, 6) for x in numbers_in(body) if not (x.is_integer() and abs(x) < 4)}
+    used_nums = {round(x, 6) for x in numbers_in(text)} & nums
+    # 원문에서 한 번만 나오는 3글자 이상 낱말 = 사례 고유의 사실 후보
+    cnt: dict[str, int] = {}
+    for w in re.findall(r"[가-힣A-Za-z]{3,}", body):
+        cnt[w] = cnt.get(w, 0) + 1
+    rare = {w for w, c in cnt.items() if c <= 2}
+    used_words = {w for w in rare if w in text}
+    n = len(used_nums) + len(used_words)
+    ok = True if n >= 5 else None   # 맞는 답은 11개 이상, 단정만 하는 답은 2~3개 (C 세트 실측)
+    return [{"id": "case_facts", "ok": ok,
+             "text": f"사례 사실: 답에 사례의 구체적 사실이 {n}개 보여요." + ("" if ok else " 사례의 어떤 사실이 근거인지 인용해 보세요.")}]
+
+
 CHECKERS: dict[str, Callable[..., list[dict]]] = {
     "basic": basic,
     "proof_shape": proof_shape,
     "target_lang": target_lang_check,
     "lab_report": lab_report,
+    "grounding": grounding,
+    "case_facts": case_facts,
 }
 
 

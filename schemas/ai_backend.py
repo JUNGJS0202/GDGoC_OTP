@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.12.0"
+SCHEMA_VERSION = "ai-0.13.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -59,7 +59,9 @@ Role = Literal["task", "prereq"]                        # solve 모드만: 풀�
 Category = Literal["requirement", "io", "steps", "caution", "concept",
                    "setup", "completeness", "conclusion",
                    "method", "assumption", "interpret", "limit",     # ai-0.12.0 데이터 분석(genre=data): 분석 방법 / 가정 확인 / 결과 해석 / 한계
-                   "structure", "result", "error"]                   # ai-0.12.0 실험 보고서(genre=lab): 보고서 구성 / 결과·비교 / 오차 분석 (+ conclusion)   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+                   "structure", "result", "error",                   # ai-0.12.0 실험 보고서(genre=lab): 보고서 구성 / 결과·비교 / 오차 분석 (+ conclusion)
+                   "claim", "evidence", "accuracy", "evaluation",    # ai-0.13.0 읽기(genre=reading): 핵심 주장 / 근거 / 정확성(왜곡 없음) / 평가
+                   "issue", "rule", "application"]                   # ai-0.13.0 사례 분석(genre=case): 쟁점 / 기준 / 적용 (+ conclusion: 근거와 일관된 결론, 방향 무관)   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
                                                                          # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
@@ -501,6 +503,8 @@ class CheckItem(Model):
                                                  # proof_base, proof_hyp, proof_step, proof_contra, proof_contrapos, proof_conclusion, target_lang
                                                  # ai-0.12.0: data_numbers(학생 수치 ↔ 계산 결과, 값 이름만 알려 줌), lab_sections, lab_sigfigs,
                                                  #  lab_units, lab_error_source
+                                                 # ai-0.13.0: grounding_numbers(원문에 없는 수), grounding_quotes(원문에 없는 인용),
+                                                 #  grounding_sentences(원문과 겹치지 않는 문장, ok=None), case_facts(사례 사실 인용, ok=True|None)
     ok: bool | None                              # None = 확인할 수 없음
     text: str
 
@@ -510,7 +514,8 @@ class SubmissionIssue(Model):
     text: str
     type: Literal["grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # ai-0.10.0 (외국어 오류 종류 등)
                   "number", "interpretation", "method", "assumption",               # ai-0.12.0 데이터 분석
-                  "structure", "error", "unit", "conclusion"] | None = None          # ai-0.12.0 실험 보고서
+                  "structure", "error", "unit", "conclusion",                        # ai-0.12.0 실험 보고서
+                  "distortion", "omission", "citation", "evidence", "issue", "rule"] | None = None   # ai-0.13.0 읽기·사례
 
 
 class ProofStep(Model):

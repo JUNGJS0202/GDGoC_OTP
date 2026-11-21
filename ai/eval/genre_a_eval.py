@@ -36,7 +36,9 @@ SETS = {"proof": ("valset_proof.json", "valset_proof"), "language": ("valset_lan
         # A단계 재측정: 사용자 자료의 실제 문제 (git 제외)
         "proof_real": ("valset_proof_real.json", "valset_proof_real"), "language_real": ("valset_language_real.json", "valset_language_real"),
         # B단계: 데이터 분석 (과제 글 + 공개 데이터 파일, 답안은 make_answers.py가 계산으로 만든 것)
-        "data": ("valset_data.json", "valset_data"), "lab": ("valset_lab.json", "valset_lab")}
+        "data": ("valset_data.json", "valset_data"), "lab": ("valset_lab.json", "valset_lab"),
+        # C단계: 사용자 토론 발제문을 변형한 읽기·사례 (git 제외)
+        "reading_real": ("valset_reading_real.json", "valset_reading_real"), "case_real": ("valset_case_real.json", "valset_case_real")}
 
 # 증명: 틀린 이유를 짚었는지 (점검 글 전체에서 찾음)
 FLAW_PAT = {
@@ -196,14 +198,16 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
         by = collections.defaultdict(list)
         for _, p in pl:
             by[p["type"]].append(p["found"])
-        L += [{"data": "## 데이터 분석 답안 점검", "lab": "## 실험 보고서 초안 점검"}.get(set_name, "## 외국어 답안 점검"), "",
+        L += [{"data": "## 데이터 분석 답안 점검", "lab": "## 실험 보고서 초안 점검", "reading_real": "## 읽기 답안 점검",
+               "case_real": "## 사례 분석 답안 점검"}.get(set_name, "## 외국어 답안 점검"), "",
               f"- 심은 오류 탐지: {sum(p['found'] for _, p in pl)}/{len(pl)}",
               "- 종류별: " + ", ".join(f"{k} {sum(v)}/{len(v)}" for k, v in sorted(by.items())),
               f"- 깨끗한 답안의 문법·철자 지적(오탐 후보): {sum(r['fp_issues'] or 0 for r in rows if r['answer'] == 'clean')}개 / "
               f"답안 {sum(1 for r in rows if r['answer'] == 'clean')}개", "",
               "| 문제 | 답안 | 판정 | 기대 | 탐지 | 이슈 |", "| --- | --- | --- | --- | --- | --- |"]
         exp = {"clean": ("looks_correct",), "errors": ("needs_work", "incomplete"), "wrong_lang": ("incomplete",),
-               "correct": ("looks_correct",), "good": ("looks_correct",)}   # B단계: 맞는 답안, 나머지(numbers·causal·pvalue·sign·skew)는 아래 기본값
+               "correct": ("looks_correct",), "good": ("looks_correct",),   # B단계
+               "good_a": ("looks_correct",), "good_b": ("looks_correct",)}  # C단계 사례: 결론이 달라도 맞는 답: 맞는 답안, 나머지(numbers·causal·pvalue·sign·skew)는 아래 기본값
         exp = collections.defaultdict(lambda: ("needs_work", "incomplete"), exp)
         for r in rows:
             ok = r["verdict"] in exp[r["answer"]]

@@ -27,6 +27,8 @@ def cited_text(src: Source, concept: dict, rubric: dict | None, budget: int = 60
     ranges = [tuple(r) for r in concept["ranges"]]
     if rubric:
         ranges += [tuple(p["lines"]) for p in rubric.get("points", [])]
+    if genre_of(concept).name in ("reading", "case"):   # C단계: 요약·비평·사례는 원문 글 전체와 대조해야 함 (루브릭 줄만 주면 '원문에 없다' 오판)
+        ranges += [(d.start, d.end) for d in src.documents if d.kind == "text"]
     ranges.sort()
     merged: list[list[int]] = []
     for s, e in ranges:
@@ -583,7 +585,8 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
 
 ISSUE_TYPES = {"grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # A단계: 이슈 종류 (외국어 오류 종류 등)
                "number", "interpretation", "method", "assumption",                  # B단계: 데이터 분석
-               "structure", "error", "unit", "conclusion"}                          # B단계: 실험 보고서
+               "structure", "error", "unit", "conclusion",                          # B단계: 실험 보고서
+               "distortion", "omission", "citation", "evidence", "issue", "rule"}   # C단계: 읽기·사례 분석
 SUBMIT_LEAK_HITS = 5     # 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 정답을 옮긴 것으로 봄
 _QUOTED = re.compile(r"(?:^|(?<=[\s(（:：,]))[\'‘\"“「]([^\'’\"”」]{12,})[\'’\"”」]")   # 여는 따옴표는 줄 처음·공백·괄호 뒤만
 
@@ -717,6 +720,8 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
     if g.name == "language" and verdict == "needs_work" and not any(d["ok"] is False for d in det) \
             and all(i.get("type") == "style" for i in issues):
         verdict = "looks_correct"   # 외국어: 문법·어휘·철자·뜻 오류가 없고 문체 취향 지적만 (A 실제 과제: 'I think' → 'I believe')
+    if g.name in ("reading", "case") and verdict == "needs_work" and not issues and not any(d["ok"] is False for d in det):
+        verdict = "looks_correct"   # C단계: 짚은 문제가 하나도 없는데 고칠 것 있음 (체크리스트 항목 트집만 남음)
     if any(d["id"] == "target_lang" and d["ok"] is False for d in det):   # 목표 언어로 쓰지 않음
         verdict = "incomplete"
     if not text.strip():

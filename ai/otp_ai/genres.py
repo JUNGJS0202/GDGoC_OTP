@@ -87,6 +87,26 @@ GENRES: dict[str, Genre] = {g.name: g for g in (
           leak_rules=("data_values", "answer_sentence"), leak_cats=("result", "conclusion"),
           ask_rule="ASK_LAB_RULE", grade_note="LAB_GRADE_NOTE", checker="lab_report",
           submit_note="LAB_SUBMIT_NOTE", block_labels={"tools": "쓸 식·오차 계산", "approach": "보고서 순서"}),
+    # C단계: 읽기 기반 (요약·비평·리뷰). 원문 대조(grounding): 원문에 없는 수치·인용
+    Genre("reading", "읽기(요약·비평)", "question", "READING_TASK_SYSTEM",
+          "읽기 레슨", ("requirement", "tools", "approach"), "requirement → tools(볼 것·비평 질문) → approach(쓰는 순서) → pitfall",
+          ("claim", "evidence", "accuracy", "evaluation"),
+          {"requirement": "claim", "concept": "claim", "io": "claim", "steps": "evidence", "caution": "accuracy",
+           "setup": "claim", "completeness": "evaluation", "conclusion": "evaluation"},
+          ("방향", "볼 것", "쓰는 순서"), general_basis=True, general_max=0.5,
+          leak_rules=("answer_sentence",), leak_cats=("claim", "evidence"),
+          ask_rule="ASK_READING_RULE", grade_note="READING_GRADE_NOTE", checker="grounding",
+          submit_note="READING_SUBMIT_NOTE", block_labels={"tools": "읽을 때 볼 것", "approach": "쓰는 순서"}),
+    # C단계: 사례 분석 (IRAC). 결론은 여러 개가 맞을 수 있음, 원문에 없는 조문 번호 금지
+    Genre("case", "사례 분석", "question", "CASE_TASK_SYSTEM",
+          "사례 분석 레슨", ("requirement", "tools", "approach"), "requirement → tools(원칙·기준) → approach(분석 순서) → pitfall",
+          ("issue", "rule", "application", "conclusion"),
+          {"requirement": "issue", "concept": "rule", "io": "issue", "steps": "application", "caution": "application",
+           "setup": "issue", "completeness": "application"},
+          ("방향", "기준", "분석 순서"), general_basis=True, general_max=0.8,
+          leak_rules=("answer_sentence", "law_cite"), leak_cats=("application", "conclusion"),
+          ask_rule="ASK_CASE_RULE", grade_note="CASE_GRADE_NOTE", checker="case_facts",
+          submit_note="CASE_SUBMIT_NOTE", block_labels={"tools": "쓸 원칙·기준", "approach": "분석 순서"}),
 )}
 
 

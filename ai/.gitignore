@@ -35,3 +35,8 @@ samples/valset_proof_real/
 samples/valset_language_real/
 eval/sets/valset_proof_real.json
 eval/sets/valset_language_real.json
+# C단계: 사용자 토론 발제문을 변형한 읽기·사례 세트 (사용자 자료): 올리지 않음
+samples/valset_reading_real/
+samples/valset_case_real/
+eval/sets/valset_reading_real.json
+eval/sets/valset_case_real.json

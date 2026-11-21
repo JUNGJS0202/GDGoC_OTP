@@ -620,6 +620,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
     problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
     calc = concept_calc(src, concept) if mode == "task" else []   # B단계: 데이터 분석 문항의 계산 표
+    src_text = "\n".join(src.lines)   # C단계: 조문 번호가 원문에 있는지
     if calc:   # 데이터 요약 줄의 수(평균 등)와 과제 글에 주어진 수(이론값·장치 값)는 학생도 보는 값이라 유출로 세지 않음
         problem += "\n" + "\n".join(ln for d in src.documents for ln in src.lines[d.start - 1:d.end])
     for attempt in range(1, total + 1):
@@ -652,19 +653,19 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode, settings.hint_leak_limit, problem, calc)
+                            allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc)
+                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2
         if not v.ok and attempt == total and v.bundle and v.reasons and all(x.startswith(PROOF_LEAK_PREFIX) for x in v.reasons):
             # A단계: 마지막 시도까지 증명 식 변형 유출로만 반려 → 그 식을 지우고 다시 검증 (A2 실측: p3 '2^{k+1} = 2·2^k'를 매번 씀)
             v2 = validate_bundle(redact_derivations(v.bundle, problem), concept, src.n_lines, settings.validation, ok_bundles, keep,
-                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc)
+                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
             if v2.ok:
                 v2.absorbed = v.absorbed + ["proof_redact"]
                 v = v2

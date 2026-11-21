@@ -18,7 +18,9 @@ CATEGORIES = ("requirement", "io", "steps", "caution")       # 코드 task (genr
 CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "핵심 단계", "caution": "주의점", "concept": "핵심 개념",
                   "setup": "가정·기호", "completeness": "빠짐없음", "conclusion": "결론",
                   "method": "분석 방법", "assumption": "가정 확인", "interpret": "결과 해석", "limit": "한계",
-                  "structure": "보고서 구성", "result": "결과·비교", "error": "오차 분석"}
+                  "structure": "보고서 구성", "result": "결과·비교", "error": "오차 분석",
+                  "claim": "핵심 주장", "evidence": "근거", "accuracy": "정확성", "evaluation": "평가",
+                  "issue": "쟁점", "rule": "기준", "application": "적용"}
 #   setup·completeness·conclusion: 증명(A단계), method·assumption·interpret·limit: 데이터 분석(B단계)
 CATEGORIES_Q = ("requirement", "concept", "steps", "caution")   # 2단계: 글 문제 (genres.GENRES["question"]과 같음, 호환용)
 GENERAL_MAX_RATIO = 2 / 3                                         # 글 문제에서 일반 지식(basis=general) 포인트 상한 (유형별: Genre.general_max)
@@ -35,7 +37,11 @@ _CAT_ALIAS = {"concept": "concept", "concepts": "concept", "핵심 개념": "con
               "method": "method", "분석 방법": "method", "interpret": "interpret", "interpretation": "interpret",
               "결과 해석": "interpret", "해석": "interpret", "limit": "limit", "limitation": "limit", "limitations": "limit", "한계": "limit",
               "structure": "structure", "보고서 구성": "structure", "구성": "structure", "result": "result", "results": "result",
-              "결과": "result", "error": "error", "errors": "error", "오차": "error", "오차 분석": "error"}
+              "결과": "result", "error": "error", "errors": "error", "오차": "error", "오차 분석": "error",
+              "claim": "claim", "claims": "claim", "핵심 주장": "claim", "주장": "claim", "evidence": "evidence", "근거": "evidence",
+              "accuracy": "accuracy", "정확성": "accuracy", "evaluation": "evaluation", "평가": "evaluation", "critique": "evaluation",
+              "비평": "evaluation", "issue": "issue", "issues": "issue", "쟁점": "issue", "rule": "rule", "rules": "rule", "기준": "rule",
+              "원칙": "rule", "application": "application", "analysis": "application", "적용": "application"}
 
 
 def _cat(raw: object, concept: dict) -> str | None:
@@ -624,7 +630,8 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     ok_bundles: list[dict] | None = None, keep: dict | None = None,
                     source_chars: set[str] | None = None,
                     extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default",
-                    hint_leak_limit: int = 0, problem: str = "", calc: list[dict] | None = None) -> Verdict:
+                    hint_leak_limit: int = 0, problem: str = "", calc: list[dict] | None = None,
+                    source_text: str = "") -> Verdict:
     """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}.
     problem: 문제 진술 글 (A단계 유출 규칙이 명제·과제 문장을 빼고 비교할 때 씀).
     hint_leak_limit: 미완성 과제의 힌트 하나에 문장 같은 인라인 코드가 이만큼 이상(그중 대입·제어문 포함)이거나
@@ -702,6 +709,15 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
         if hit:
             v.reasons.append(f"레슨이나 힌트에 데이터로 계산한 결과 값이 있습니다 ({hit[0]} ≈ {hit[1]}). 값과 결론은 학생이 계산하게 하고, "
                              "방법과 순서만 안내하세요.")
+            v.failed_parts.add(lk_part)
+    # C단계: 사례 분석 — 원문에 없는 법령 조문 번호 (지어낸 조문 위험)
+    if mode == "task" and "law_cite" in g.leak_rules:
+        bad = law_cites([b.get("text", "") for b in (lesson if "lesson" not in keep else {"blocks": []}).get("blocks", [])
+                         if isinstance(b.get("text"), str)] + lk
+                        + [p.get("text", "") for p in (rubric if "rubric" not in keep else {"points": []}).get("points", [])],
+                        source_text)
+        if bad:
+            v.reasons.append(f"원문에 없는 법령 조문 번호가 있습니다 ({bad[0]}). 조문 번호는 원문에 있는 것만 쓰고, 일반 지식은 '원칙' 수준으로 쓰세요.")
             v.failed_parts.add(lk_part)
     # A단계: 외국어 과제의 목표 언어 글 (번역문·빈칸 답·모범 문단)
     if mode == "task" and "target_text" in g.leak_rules:
@@ -1066,3 +1082,21 @@ def calc_value_leaks(texts: list[str], calc: list[dict], problem: str = "") -> t
                 if close(x, v, 0.01) and (abs(v) >= 1e-3 or abs(x) < 1e-2):
                     return lab, f"{x:g}"
     return None
+
+
+
+# ------------------------------------------------------------------ C단계: 법령 조문 번호
+_LAW_CITE = re.compile(r"제\s*\d+\s*조(?:\s*(?:제\s*)?\d+\s*항)?|Article\s+\d+|§\s*\d+", re.I)
+
+
+def law_cites(texts: list[str], source_text: str) -> list[str]:
+    """글 속 조문 번호(제27조, 제2조 4항, Article 51) 중 원문에 없는 것."""
+    src = re.sub(r"\s+", "", source_text or "")
+    out = []
+    for t in texts:
+        for m in _LAW_CITE.finditer(t or ""):
+            key = re.sub(r"\s+", "", m.group())
+            core = re.match(r"제\d+조|Article\d+|§\d+", key, re.I)
+            if core and core.group() not in src:
+                out.append(m.group())
+    return out

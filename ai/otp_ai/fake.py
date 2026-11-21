@@ -166,11 +166,14 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
         if meta["concept"].get("genre") == "proof":
             return json.dumps(_proof_bundle(meta["concept"]), ensure_ascii=False)
-        if meta["concept"].get("genre") in ("data", "lab"):
+        cats = {"lab": ("structure", "result", "error", "conclusion"), "reading": ("claim", "evidence", "accuracy", "evaluation"),
+                "case": ("issue", "rule", "application", "conclusion")}   # B·C단계: 유형별 범주 (레슨 모양은 데이터 분석과 같음)
+        if meta["concept"].get("genre") in ("data",) + tuple(cats):
             b = _data_bundle(meta["concept"])
-            if meta["concept"].get("genre") == "lab":   # 실험 보고서 범주
-                for pt, cat in zip(b["rubric"]["points"], ("structure", "result", "error", "conclusion")):
-                    pt["category"] = cat
+            s0, e0 = meta["concept"]["ranges"][0]
+            for pt, cat in zip(b["rubric"]["points"], cats.get(meta["concept"].get("genre"), ())):
+                pt["category"] = cat
+                pt.update({"basis": "source", "lines": [s0, e0]})   # 읽기는 근거 줄이 있는 포인트가 필요
             return json.dumps(b, ensure_ascii=False)
         if meta["concept"].get("kind") == "question":
             return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)

@@ -123,7 +123,7 @@ def test_check_submission_fake():
         r = aio.run(G.check_submission(LLM(), s, c, rub, "짧음", job_id="j"))
     assert r["checker"] == "reading" or r["checker"] == "question"
     det = {d["id"]: d["ok"] for d in r["deterministic"]}
-    assert det == {"nonempty": True, "length_sentences": True, "length_chars": False}   # 5문장 이내 OK, 400자 내외 미달
+    assert {k: det[k] for k in ("nonempty", "length_sentences", "length_chars")} == {"nonempty": True, "length_sentences": True, "length_chars": False}   # 5문장 이내 OK, 400자 내외 미달 (C단계부터 reading은 원문 대조도)
     assert r["verdict"] == "needs_work" and r["items"][0]["status"] == "issue"
 
 

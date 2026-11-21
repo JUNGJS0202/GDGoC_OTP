@@ -19,6 +19,20 @@
 | 6. LLM 호출 기록 | `LLMCallRecord` | `LLM(log_hook=...)`이 호출마다 넘김. 저장은 백엔드 |
 | 7. AI 모듈 인터페이스 | `AIModule` | 백엔드가 부르는 함수 모양 |
 
+### v0 → v1에서 바뀐 것 (ai-0.2.0 → ai-0.8.0, 브랜치 `ai_v1`)
+
+v1은 입력 범위를 넓힌 단계입니다(공급자 선택, 다른 코드 언어, 지시문·여러 파일, PDF, 이미지·스캔). **필드 추가만 있고 지운 필드는 없어서** v0 데이터는 그대로 통과합니다. 자세한 설명과 백엔드·프론트 할 일은 [ai/README.md](../ai/README.md)의 "v1 변경 사항" 절마다 있습니다.
+
+| 버전 | 구역 | 바뀐 것 |
+|---|---|---|
+| 0.3.0 | 0·3·6 | `Provider`(`local`·`gpt`·`claude`·`fake`) 추가. `JobResult.provider`·`model`. `LLMCallRecord.model`이 `"공급자:모델"`, `finish_reason`은 `stop`·`length`·`refusal`로 통일. `run_job(provider=)` |
+| 0.3.0 | 1 | `Source.documents: Document[]`(문서 → `Segment[]` 구역). `cells`는 호환용으로 남김 |
+| 0.4.0 | 1·5 | 다른 코드 언어: `Source.kind`에 `code`, `Document.lang`(java·c·cpp·javascript·typescript·tsx·go·rust). `ImplCheck.syntax_ok`가 `None` 가능(문법 검사 안 하는 언어), `ImplCheck.imports: ImplImports`(파이썬 import·이름 검사) |
+| 0.5.0 | 1·2·3 | 지시문·여러 파일: `run_job(files=)`, `Source.kind`에 `text`·`multi`, `Document.kind`에 `text`, `Segment.subtype` `doc_head`·`problem`, `Chunk.kind` `text`. 글 문제: `ConceptKind`·`TodoSite.kind`에 `question`(task는 `todo` 또는 `question`), 루브릭 범주 `concept`, `RubricPoint.basis`(`source`·`general`) |
+| 0.6.0 | 0·1 | PDF: `ErrorCode`에 `E_PDF_NO_TEXT`·`E_PDF_INVALID`, `Source.meta.pages`(쪽 → 줄 범위, 쪽마다 머리줄 `[p.N]`) |
+| 0.7.0 | 0·1·6 | 이미지·스캔 받아쓰기: `ErrorCode`에 `E_OCR_REQUIRED`, `meta.documents[].source == "ocr"`, PDF 속 그림은 `[그림 p.N-k]` 줄, `LLMCallRecord.purpose`에 `ocr`·`ocr_figure` |
+| 0.8.0 | 3 | `JobResult.input_note`: 긴 입력(30쪽·약 30k토큰 초과)을 외부 API 대신 로컬로 처리했다는 안내(이때 `provider`·`model`도 `local`). 70쪽·약 120k토큰을 넘으면 `E_TOO_LARGE`. 같은 그림 중복은 `meta.documents[].ocr_duplicates` |
+
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 
 | `models.py` | `ai_backend.py` |

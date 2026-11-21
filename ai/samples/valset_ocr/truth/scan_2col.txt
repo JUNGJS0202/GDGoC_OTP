@@ -1,0 +1,52 @@
+Homework 5: Dynamic Programming
+
+This homework covers the design of dynamic
+programming algorithms. For every problem,
+define the subproblems precisely, give the recurrence
+with its base cases, state the evaluation
+order, and analyze the running time.
+Unjustified answers receive no credit.
+
+Problem 1
+
+A thief can carry items whose total weight is
+at most W. Each of the n items has an integer
+weight and a value. Explain why sorting
+items by value-to-weight ratio does not always
+give an optimal answer, and give a
+counterexample with three items.
+
+Problem 2
+
+Design an algorithm that computes the
+length of a longest common subsequence of
+two strings of lengths m and n. Then explain
+how to reconstruct one such subsequence
+from your table without storing extra pointers,
+and analyze the space complexity of the
+reconstruction step.
+Problem 3
+
+Given a rod of length n and a price table
+p[1..n], determine the maximum revenue obtainable
+by cutting the rod into pieces. Prove
+that your recurrence satisfies the optimal
+substructure property, and describe a memoized
+implementation together with its running
+time.
+
+Problem 4
+
+Consider the number of distinct ways to
+climb a staircase of n steps when each move
+climbs either one, two, or three steps. Write
+the recurrence, compute the answer for n
+equals six by hand, and explain why a naive
+recursive implementation takes exponential
+time while the bottom-up version takes linear
+time.
+
+Submission: upload a single PDF to the
+course portal. Collaboration is allowed only
+for discussing ideas; write your own
+solutions.

@@ -12,24 +12,59 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
 
+# 공급자 이름: local(OpenAI 호환 로컬 서버, 예전 이름 openai) | gpt(OpenAI) | claude(Anthropic) | fake
+PROVIDERS = ("local", "gpt", "claude", "fake")
+PROVIDER_LABEL = {"local": "로컬 LLM", "gpt": "GPT (OpenAI)", "claude": "Claude (Anthropic)", "fake": "가짜 LLM (테스트)"}
+
+
+def normalize_provider(name: str | None) -> str:
+    n = (name or "").strip().lower()
+    return {"openai": "local", "openai_compat": "local", "anthropic": "claude"}.get(n, n)
+
+
 @dataclass
 class Settings:
-    # LLM 연결
-    llm_provider: str = field(default_factory=lambda: _env("OTP_LLM_PROVIDER", "openai"))   # openai | fake
+    # LLM 연결. 기본 공급자: local | gpt | claude | fake (예전 이름 openai = local).
+    # 과제마다 다른 공급자를 쓰려면 run_job(provider=...) 또는 llm.use_provider(...) (ai/README.md "공급자")
+    llm_provider: str = field(default_factory=lambda: normalize_provider(_env("OTP_LLM_PROVIDER", "local")))
     llm_base_url: str = field(default_factory=lambda: _env("OTP_LLM_BASE_URL", "http://127.0.0.1:8100/v1"))
     llm_api_key: str = field(default_factory=lambda: _env("OTP_LLM_API_KEY", "none"))
     llm_model: str = field(default_factory=lambda: _env("OTP_LLM_MODEL", "strata"))
     llm_timeout_s: float = field(default_factory=lambda: float(_env("OTP_LLM_TIMEOUT", "900")))
     llm_retries: int = field(default_factory=lambda: int(_env("OTP_LLM_RETRIES", "3")))
+    llm_concurrency: int = field(default_factory=lambda: int(_env("OTP_LLM_CONCURRENCY", "1")))   # 로컬: GPU 하나라 1
+
+    # GPT (OpenAI). 키는 환경 변수 OTP_GPT_API_KEY 또는 OPENAI_API_KEY
+    gpt_api_key: str = field(default_factory=lambda: _env("OTP_GPT_API_KEY", _env("OPENAI_API_KEY", "")))
+    gpt_base_url: str = field(default_factory=lambda: _env("OTP_GPT_BASE_URL", "https://api.openai.com/v1"))
+    gpt_model: str = field(default_factory=lambda: _env("OTP_GPT_MODEL", "gpt-5.1"))
+    gpt_concurrency: int = field(default_factory=lambda: int(_env("OTP_GPT_CONCURRENCY", "4")))
+
+    # Claude (Anthropic). 키는 환경 변수 OTP_CLAUDE_API_KEY 또는 ANTHROPIC_API_KEY. anthropic 패키지 필요 (pip install -e ".[api]")
+    claude_api_key: str = field(default_factory=lambda: _env("OTP_CLAUDE_API_KEY", _env("ANTHROPIC_API_KEY", "")))
+    claude_model: str = field(default_factory=lambda: _env("OTP_CLAUDE_MODEL", "claude-opus-5-5"))
+    claude_concurrency: int = field(default_factory=lambda: int(_env("OTP_CLAUDE_CONCURRENCY", "4")))
+    claude_fallbacks: bool = field(default_factory=lambda: _env("OTP_CLAUDE_FALLBACKS", "1") == "1")
 
     # 파이프라인 실험 변수
-    context_tokens: int = field(default_factory=lambda: int(_env("OTP_CONTEXT_TOKENS", "32768")))
+    # 원문을 한 번에 넣을 수 있는 예산. 로컬(strata, 서버 문맥 196k)은 128k, 외부 API는 비용 때문에 32k.
+    # 가짜 LLM은 예전 값(32k)을 그대로 써서 결정적 스냅샷이 바뀌지 않게 한다 (generate.context_budget)
+    context_tokens: int = field(default_factory=lambda: int(_env("OTP_CONTEXT_TOKENS", "131072")))
+    api_context_tokens: int = field(default_factory=lambda: int(_env("OTP_API_CONTEXT_TOKENS", "32768")))
+    # 입력 길이 제한 (예상 토큰 = 원문 글자 수 기준 추정). 넘으면 거부. API 한도를 넘으면 로컬로만 처리 (ai/limits.py)
+    max_input_tokens: int = field(default_factory=lambda: int(_env("OTP_MAX_INPUT_TOKENS", "120000")))
+    api_max_input_tokens: int = field(default_factory=lambda: int(_env("OTP_API_MAX_INPUT_TOKENS", "30000")))
     json_mode: str = field(default_factory=lambda: _env("OTP_JSON_MODE", "direct"))          # direct | two_stage
     bundle_source: str = field(default_factory=lambda: _env("OTP_BUNDLE_SOURCE", "range"))   # full | range
     regen_scope: str = field(default_factory=lambda: _env("OTP_REGEN_SCOPE", "bundle"))      # bundle | component
     validation: str = field(default_factory=lambda: _env("OTP_VALIDATION", "normal"))        # lenient | normal | strict
     max_regen: int = field(default_factory=lambda: int(_env("OTP_MAX_REGEN", "2")))
     max_concepts: int = field(default_factory=lambda: int(_env("OTP_MAX_CONCEPTS", "30")))
+    # 루브릭 근거로 인정할 줄: excerpt = 번들 생성 때 모델에게 보여 준 원문 전체 (기본)
+    #                         concept = 예전 규칙 (개념 범위 · code_ref · 앞 마크다운 셀 · 쓰는 TODO 범위만)
+    rubric_grounding: str = field(default_factory=lambda: _env("OTP_RUBRIC_GROUNDING", "excerpt"))
+    # 미완성 과제 힌트 하나에 인라인 코드 문장이 이만큼 이상(대입·제어문 포함)이거나 호출만 이만큼+1개 이상이면 반려 (0이면 끔)
+    hint_leak_limit: int = field(default_factory=lambda: int(_env("OTP_HINT_LEAK_LIMIT", "2")))
 
     # 생성 파라미터
     reasoning_gen: str = field(default_factory=lambda: _env("OTP_REASONING_GEN", "low"))
@@ -44,7 +79,15 @@ class Settings:
     # 입력 제한. ingest()가 검사하고, 백엔드는 요청 검증에 같은 값을 쓴다.
     max_py_bytes: int = 2 * 1024 * 1024
     max_ipynb_bytes: int = 20 * 1024 * 1024
+    max_pdf_bytes: int = 20 * 1024 * 1024          # 3단계: PDF (텍스트 레이어)
+    max_pdf_pages: int = 70                       # 넘으면 거부
+    api_max_pdf_pages: int = 30                   # 넘으면 외부 API로 보내지 않고 로컬로만
+    max_image_bytes: int = 10 * 1024 * 1024        # 4단계: 이미지 파일
+    max_tokens_ocr: int = field(default_factory=lambda: int(_env("OTP_MAX_TOKENS_OCR", "4096")))
+    # 4단계: 텍스트 PDF 속 큰 그림(스크린샷·도표)도 받아쓸지 (그림마다 LLM 호출 1번, 문서당 최대 20개)
+    ocr_figures: bool = field(default_factory=lambda: _env("OTP_OCR_FIGURES", "1").lower() not in ("0", "false", "no"))
     max_paste_chars: int = 300_000
+    max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
     max_instructions_chars: int = 20_000
     max_explain_chars: int = 2_000
     max_question_chars: int = 2_000
@@ -53,8 +96,8 @@ class Settings:
     def snapshot(self) -> dict:
         """실험 기록용 설정 스냅샷 (키·주소 제외: 결과 파일을 저장소에 올리기 때문)."""
         d = dict(self.__dict__)
-        d.pop("llm_api_key", None)
-        d.pop("llm_base_url", None)
+        for k in ("llm_api_key", "llm_base_url", "gpt_api_key", "gpt_base_url", "claude_api_key"):
+            d.pop(k, None)
         return d
 
 

@@ -30,7 +30,7 @@ def _samples():
 @pytest.mark.parametrize("name,code", [
     ("empty.py", "E_EMPTY"), ("whitespace.py", "E_EMPTY"), ("binary.py", "E_BINARY"), ("image.ipynb", "E_BINARY"),
     ("broken.ipynb", "E_IPYNB_INVALID"), ("not_notebook.ipynb", "E_IPYNB_INVALID"), ("empty_cells.ipynb", "E_EMPTY"),
-    ("wrong_ext.txt", "E_UNSUPPORTED_TYPE"), ("too_large.py", "E_TOO_LARGE"),
+    ("wrong_ext.rtf", "E_UNSUPPORTED_TYPE"), ("too_large.py", "E_TOO_LARGE"),
 ])
 def test_ingest_failures(name, code):
     with pytest.raises(IngestError) as e:
@@ -247,7 +247,7 @@ def test_run_job_flow_fake(fake_llm):
     assert asyncio.run(G.ask(llm, job.source, c1, b.lesson, "왜요?", job_id=job.job_id))
 
 
-@pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.txt", "E_UNSUPPORTED_TYPE"),
+@pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.rtf", "E_UNSUPPORTED_TYPE"),
                                        ("broken.ipynb", "E_IPYNB_INVALID")])
 def test_run_job_failures_fake(fake_llm, name, code):
     job = _run(fake_llm[0], name, EDGE)
@@ -375,6 +375,21 @@ def test_syntax_check():
     assert syntax_check("    s = x.max(axis=1)\n    return s")[0]          # 함수 본문만 붙여 넣은 경우
     ok, note = syntax_check("def f(x)\n    return x")
     assert not ok and "1번째 줄" in note
+
+
+def test_import_check():
+    """구현 점검의 import·이름 검사: 원문 파일의 import는 이미 있는 것으로 보고, 어디에도 없는 이름만 낸다."""
+    from otp_ai.grading import import_check
+    src = ingest((VAL / "03_text_stats.py").read_bytes(), "03_text_stats.py")
+    ok = import_check(src, "def word_freq(words):\n    return dict(Counter(words))\n")
+    assert ok["checked"] and ok["undefined"] == [] and ok["used_imports"] == ["from collections import Counter"]
+    body = import_check(src, "    c = Counter()\n    for w in words:\n        c[w] += 1\n    return dict(c)\n")   # 본문만
+    assert body["checked"] and body["undefined"] == []
+    bad = import_check(src, "def word_freq(words):\n    return dict(defaultdict(int, Counter(words)))\n")
+    assert bad["undefined"] == ["defaultdict"]
+    own = import_check(src, "from collections import defaultdict\ndef f(w):\n    d = defaultdict(int)\n    return d\n")
+    assert own["undefined"] == [] and own["used_imports"] == []
+    assert not import_check(src, "def f(:\n")["checked"]
 
 
 def test_run_job_solve_flow_fake(fake_llm):
@@ -555,3 +570,147 @@ def test_finalize_solve_module_todos_grouped_and_never_truncated():
     names = [c["name"] for c in tasks]
     assert names[:2] == ["evaluate 구현", "Task 0: 학습 루프"]   # 셀 코드 두 TODO는 하나로, 원래 이름 유지
     assert not any(n.startswith("TODO (L") for n in names)
+
+
+# ------------------------------------------------------------------ solve 후처리 (목업 v0 이후 보강)
+
+def test_def_spans_indent_fallback_keeps_regions_in_one_task():
+    """뼈대 코드가 문법 오류(`elif` 아래 주석뿐)여도 함수 범위를 들여쓰기로 찾아, 같은 함수의 두 TODO 구역을 한 task로 묶는다."""
+    from otp_ai.generate import finalize_solve
+    from otp_ai.ingest.todos import TodoSite, _def_spans, covered, find_todos
+    cell = ("def dropout_forward(x, p):\n"
+            "    if p['mode'] == 'train':\n"
+            "        # *****START OF YOUR CODE*****\n"
+            "        pass\n"
+            "        # *****END OF YOUR CODE*****\n"
+            "    elif p['mode'] == 'test':\n"
+            "        # *****START OF YOUR CODE*****\n"
+            "        # *****END OF YOUR CODE*****\n"
+            "    return x\n")
+    nb = {"cells": [{"cell_type": "code", "source": "import numpy as np\n"}, {"cell_type": "code", "source": cell}]}
+    src = ingest(json.dumps(nb).encode(), "a.ipynb")
+    spans = [sp for sp in _def_spans(src) if sp[2] == "dropout_forward"]
+    assert len(spans) == 1 and src.lines[spans[0][1] - 1].strip() == "return x"
+    sites = [t.as_dict() for t in find_todos(src)]
+    assert len(sites) == 2 and all(s["where"] == "dropout_forward" for s in sites)
+    tasks = [{"name": f"part {i}", "summary": "", "kind": "todo", "role": "task",
+              "ranges": [(s["start"], s["end"])], "needs": []} for i, s in enumerate(sites)]
+    out, _ = finalize_solve(tasks[:1], sites, src, maxc=10)   # LLM이 한 구역만 잡은 경우
+    ts = [c for c in out if c["role"] == "task"]
+    assert len(ts) == 1 and ts[0]["name"] == "part 0"          # 규칙 task를 따로 만들지 않고 LLM task 범위를 넓힘
+    assert all(covered(TodoSite(**s), ts[0]["ranges"]) for s in sites)
+
+
+def test_finalize_solve_duplicate_task_names_get_line_suffix():
+    """서로 다른 셀에 같은 표시 문구가 있으면 나뉜 task 이름이 겹치지 않게 시작 줄을 붙인다."""
+    from otp_ai.generate import finalize_solve
+    from otp_ai.ingest.todos import find_todos
+    cell = "for e in range(3):\n    #### Your implementation here. Call train() and get loss ####\n    loss = None\n"
+    nb = {"cells": [{"cell_type": "code", "source": cell}, {"cell_type": "code", "source": cell}]}
+    src = ingest(json.dumps(nb).encode(), "a.ipynb")
+    sites = [t.as_dict() for t in find_todos(src)]
+    assert len(sites) == 2
+    task = {"name": "학습 루프", "summary": "", "kind": "todo", "role": "task",
+            "ranges": [(sites[0]["start"], sites[1]["end"])], "needs": []}
+    out, _ = finalize_solve([task], sites, src, maxc=10)
+    names = [c["name"] for c in out]
+    assert len(names) == 2 and len(set(names)) == 2
+    assert all(n.startswith("학습 루프 — Call train() and get loss (L") for n in names)
+
+
+# ------------------------------------------------------------------ 문서 리스트 (다음 단계 0단계)
+
+def test_documents_py_and_ipynb():
+    src = ingest((VAL / "01_fc_layer.py").read_bytes(), "01_fc_layer.py")
+    (d,) = src.documents
+    assert (d.kind, d.lang, d.start, d.end) == ("code", "python", 1, src.n_lines)
+    assert [s.as_dict()["type"] for s in d.segments] == ["code"] and src.code_blocks() == [(1, src.n_lines)]
+    assert src.is_code(1) and src.segment_of(1).index is None
+
+    nb = ingest((VAL / "04_kmeans.ipynb").read_bytes(), "04_kmeans.ipynb")
+    segs = nb.segments
+    assert len(segs) == len(nb.cells) and all(s.head for s in segs)
+    for s, c in zip(segs, nb.cells):
+        assert (s.start, s.end, s.index, s.subtype) == (c["start"], c["end"], c["index"], c["type"])
+        assert s.type == ("code" if c["type"] == "code" else "text")
+    code_cell = next(s for s in segs if s.type == "code")
+    md_cell = next(s for s in segs if s.subtype == "markdown")
+    assert not nb.is_code(code_cell.start) and nb.is_code(code_cell.start + 1)   # 머리줄은 코드가 아님
+    assert not nb.is_code(md_cell.start + 1)
+    assert nb.code_blocks() == [(c["start"] + 1, c["end"]) for c in nb.cells if c["type"] == "code" and c["end"] > c["start"]]
+
+
+def test_documents_roundtrip():
+    from otp_ai.ingest.source import Document, Source
+    src = ingest((VAL / "04_kmeans.ipynb").read_bytes(), "04_kmeans.ipynb")
+    assert [Document.from_dict(d.as_dict()) for d in src.documents] == src.documents
+    # documents 없이 저장된 예전 Source도 kind·cells에서 다시 계산한다
+    old = Source(**{k: v for k, v in src.__dict__.items() if k != "documents"})
+    assert old.documents == src.documents
+
+
+# ------------------------------------------------------------------ 0.5단계 품질 보강
+
+def test_abstract_method_is_not_todo():
+    from otp_ai.ingest.todos import find_todos
+    code = (
+        "from abc import abstractmethod\n\n"
+        "class Base:\n"
+        "    def loss(self, X):\n"
+        '        """Compute the loss.\n        Subclasses will override this.\n        """\n'
+        "        pass\n\n"
+        "    @abstractmethod\n"
+        "    def step(self):\n"
+        "        ...\n\n"
+        "class Child(Base):\n"
+        "    def loss(self, X):\n"
+        '        """TODO: 손실을 구현하세요. Subclasses will override this."""\n'
+        "        pass\n"
+    )
+    sites = find_todos(ingest(code.encode(), "a.py"))
+    assert [(s.kind, s.where) for s in sites] == [("stub", "Child.loss")]   # 추상 메서드 2개는 빠지고 TODO 표시가 있는 것만
+
+
+def test_hint_inline_code_leak():
+    from otp_ai.validate import inline_code_statements
+    leak = "`probs[np.arange(N), y] -= 1` 한 뒤 `dx = probs / N`으로 작성하세요."
+    ok = "`np.maximum`과 `axis=1`을 떠올려 보세요. 먼저 각 행의 최댓값을 빼세요."
+    assert inline_code_statements(leak) == 2 and inline_code_statements(ok) == 0
+    concept = {**CONCEPT, "kind": "todo"}
+    b = _bundle()
+    b["hints"] = ["먼저 입력을 저장하세요.", leak]
+    v = validate_bundle(b, concept, 22, "normal", hint_leak_limit=2)
+    assert not v.ok and any("힌트 2" in r for r in v.reasons) and "rubric" in v.failed_parts
+    assert validate_bundle(b, concept, 22, "normal", hint_leak_limit=0).ok          # 0이면 검사 안 함
+    b["hints"] = ["먼저 입력을 저장하세요.", ok]
+    assert validate_bundle(b, concept, 22, "normal", hint_leak_limit=2).ok
+
+
+def test_hint_leak_refined_rule():
+    """호출 이름 두어 개는 '무엇을 쓸지' 안내라 통과, 대입·제어문이 섞이거나 호출이 3개 이상이면 반려."""
+    from otp_ai.validate import hint_leaks, inline_code_kinds
+    tools = "도구: `copy.deepcopy(global_model)`로 복사하고 `.argmax(dim=1)`로 예측을 고르세요."
+    assign = "`Solver(model, update_rule='adam')`로 만들고 `best_model = solver.train()`을 받으세요."
+    three = "`create_loaders(ds, n=4)` → `train_parallel(model, loaders)` → `evaluate(model, test_loader)` 순서입니다."
+    ctrl = "`for epoch in range(epochs)` 안에서 `model(x)`를 부르세요."
+    assert inline_code_kinds(tools) == (2, 0) and hint_leaks(tools, 2) == 0
+    assert inline_code_kinds(assign) == (2, 1) and hint_leaks(assign, 2) == 2
+    assert hint_leaks(three, 2) == 3 and hint_leaks(ctrl, 2) == 2
+    assert hint_leaks(assign, 0) == 0                                   # 0이면 검사 안 함
+    assert hint_leaks("`x = 1`만 쓰면 됩니다.", 2) == 0                 # 하나뿐이면 통과
+    concept = {**CONCEPT, "kind": "todo"}
+    b = _bundle()
+    b["hints"] = ["먼저 입력을 저장하세요.", tools]
+    assert validate_bundle(b, concept, 22, "normal", hint_leak_limit=2).ok
+    b["hints"] = ["먼저 입력을 저장하세요.", three]
+    assert not validate_bundle(b, concept, 22, "normal", hint_leak_limit=2).ok
+
+
+def test_excerpt_ranges_grounding():
+    from otp_ai.generate import excerpt_ranges
+    ex = "L0003| a\nL0004| b\nL0005| c\n...\nL0040| x\nL0041| y"
+    assert excerpt_ranges(ex) == [(3, 5), (40, 41)]
+    # 보여 준 줄(40~41)을 인용한 포인트: 예전 규칙이면 반려, 보여 준 원문을 허용하면 통과
+    b = _bundle(points=[{"text": "a", "lines": [10, 11]}, {"text": "옆 함수에서 쓰임", "lines": [40, 41]}])
+    assert not validate_bundle(b, CONCEPT, 50, "normal").ok
+    assert validate_bundle(b, CONCEPT, 50, "normal", extra_allowed=excerpt_ranges(ex)).ok

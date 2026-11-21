@@ -1,0 +1,258 @@
+{
+ "_doc": "1단계 긴 과제 (samples/valset_big): 유명 시스템·웹 과제의 주제만 빌린 자체 작성 과제. C 둘은 참고 풀이로 자체 테스트 통과 확인",
+ "files": [
+  {
+   "file": "mini_kernel.c",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "kfree (free list 반환, junk fill)",
+     "find": "void kfree(void *pa) {"
+    },
+    {
+     "name": "kalloc",
+     "find": "void *kalloc(void) {"
+    },
+    {
+     "name": "walk (2단계 페이지 테이블)",
+     "find": "pte_t *walk("
+    },
+    {
+     "name": "map_pages (remap 검사)",
+     "find": "int map_pages("
+    },
+    {
+     "name": "proc_alloc",
+     "find": "struct proc *proc_alloc("
+    },
+    {
+     "name": "scheduler_pick (라운드 로빈)",
+     "find": "struct proc *scheduler_pick("
+    },
+    {
+     "name": "sleep_on",
+     "find": "void sleep_on("
+    },
+    {
+     "name": "wakeup",
+     "find": "int wakeup("
+    },
+    {
+     "name": "sys_sbrk",
+     "find": "static int sys_sbrk("
+    },
+    {
+     "name": "syscall_dispatch",
+     "find": "int syscall_dispatch("
+    },
+    {
+     "name": "pipe_write (원형 버퍼)",
+     "find": "int pipe_write("
+    },
+    {
+     "name": "pipe_read (EOF)",
+     "find": "int pipe_read("
+    },
+    {
+     "name": "kinit",
+     "find": "void kinit(void)",
+     "optional": true
+    },
+    {
+     "name": "translate",
+     "find": "void *translate(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "bomb_phases.c",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "string_length",
+     "find": "int string_length("
+    },
+    {
+     "name": "strings_not_equal",
+     "find": "int strings_not_equal("
+    },
+    {
+     "name": "read_six_numbers",
+     "find": "int read_six_numbers("
+    },
+    {
+     "name": "phase_1 문자열 비교",
+     "find": "int phase_1("
+    },
+    {
+     "name": "phase_2 수열",
+     "find": "int phase_2("
+    },
+    {
+     "name": "phase_3 switch",
+     "find": "int phase_3("
+    },
+    {
+     "name": "func4 재귀",
+     "find": "int func4("
+    },
+    {
+     "name": "phase_4",
+     "find": "int phase_4("
+    },
+    {
+     "name": "phase_5 비트 마스크 암호",
+     "find": "int phase_5("
+    },
+    {
+     "name": "phase_6 연결 리스트 재배열",
+     "find": "int phase_6("
+    },
+    {
+     "name": "fun7 BST 경로",
+     "find": "int fun7("
+    },
+    {
+     "name": "secret_phase",
+     "find": "int secret_phase("
+    },
+    {
+     "name": "parse_long",
+     "find": "static long parse_long(",
+     "optional": true
+    },
+    {
+     "name": "node_by_id",
+     "find": "static struct node *node_by_id(",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "MiniInterpreter.java",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "Lexer.next 연산자 토큰",
+     "find": "Token next() {"
+    },
+    {
+     "name": "parseStatement",
+     "find": "private Stmt parseStatement()"
+    },
+    {
+     "name": "식 파싱 (우선순위·왼쪽 결합)",
+     "find": "START OF YOUR CODE",
+     "after": "static final class Parser",
+     "lines_after": 23
+    },
+    {
+     "name": "Environment.define",
+     "find": "void define(String name"
+    },
+    {
+     "name": "Environment.get (범위 체인)",
+     "find": "long get(String name)"
+    },
+    {
+     "name": "Environment.assign",
+     "find": "void assign(String name"
+    },
+    {
+     "name": "execWhile",
+     "find": "private void execWhile("
+    },
+    {
+     "name": "eval (식 계산·0 나누기)",
+     "find": "private long eval(Expr e"
+    },
+    {
+     "name": "parseBlock",
+     "find": "private List<Stmt> parseBlock()",
+     "optional": true
+    },
+    {
+     "name": "Lexer.skipSpaceAndComments",
+     "find": "private void skipSpaceAndComments()",
+     "optional": true
+    },
+    {
+     "name": "exec (문장 실행)",
+     "find": "private void exec(Stmt s",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "file": "kanban_board.js",
+   "type": "todo",
+   "labels": [
+    {
+     "name": "parseTags",
+     "find": "function parseTags("
+    },
+    {
+     "name": "validateForm (날짜 검증)",
+     "find": "function validateForm("
+    },
+    {
+     "name": "visibleCards (검색·필터)",
+     "find": "const visibleCards"
+    },
+    {
+     "name": "moveCard (불변 갱신·order)",
+     "find": "function moveCard("
+    },
+    {
+     "name": "renderCard (DOM·drag)",
+     "find": "function renderCard("
+    },
+    {
+     "name": "renderColumn (drop)",
+     "find": "function renderColumn("
+    },
+    {
+     "name": "render (포커스 유지)",
+     "find": "function render(state)"
+    },
+    {
+     "name": "openModal (포커스·Esc)",
+     "find": "function openModal("
+    },
+    {
+     "name": "closeModal",
+     "find": "function closeModal("
+    },
+    {
+     "name": "submitForm",
+     "find": "function submitForm("
+    },
+    {
+     "name": "onBoardClick (이벤트 위임)",
+     "find": "function onBoardClick("
+    },
+    {
+     "name": "store (상태·구독)",
+     "find": "const store = {",
+     "optional": true
+    },
+    {
+     "name": "el 도우미",
+     "find": "function el(",
+     "optional": true
+    },
+    {
+     "name": "dropIndex",
+     "find": "function dropIndex(",
+     "optional": true
+    },
+    {
+     "name": "renderToolbar",
+     "find": "function renderToolbar(",
+     "optional": true
+    }
+   ]
+  }
+ ]
+}

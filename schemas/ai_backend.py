@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.2.0"
+SCHEMA_VERSION = "ai-0.8.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -50,12 +50,16 @@ JobStatus = Literal["queued", "validating", "parsing", "chunking", "extracting",
 BundleStatus = Literal["pending", "generating", "regenerating", "ok", "failed"]
 Goal = Literal["flow", "explain", "exam"]               # 학습 목표: 흐름만 이해(50점) / 설명할 수 있게(70점) / 시험 대비(85점)
 Scope = Literal["solve", "full"]                        # 학습 범위: 과제 해결에 필요한 것만 / 파일 전체
-ConceptKind = Literal["todo", "done", "theory"]         # 구현 필요 / 구현됨 / 이론(마크다운 등)
+ConceptKind = Literal["todo", "done", "theory", "question"]   # 구현 필요 / 구현됨 / 이론(마크다운 등) / 글 문제 (ai-0.5.0)
+Provider = Literal["local", "gpt", "claude", "fake"]   # LLM 공급자: 로컬(OpenAI 호환 서버) / OpenAI / Anthropic / 가짜(테스트)
 Role = Literal["task", "prereq"]                        # solve 모드만: 풀어야 할 TODO / 선행 개념
-Category = Literal["requirement", "io", "steps", "caution"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+Category = Literal["requirement", "io", "steps", "caution", "concept"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+                                                                         # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
     "E_EMPTY", "E_UNSUPPORTED_TYPE", "E_TOO_LARGE", "E_BINARY", "E_DECODE", "E_IPYNB_INVALID",   # 검증
+    "E_PDF_NO_TEXT", "E_PDF_INVALID",                                                       # 검증: PDF (ai-0.6.0)
+    "E_OCR_REQUIRED",                                                                       # 검증: 이미지인데 받아쓰기 결과 없음 (ai-0.7.0)
     "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
     "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
     "E_INTERNAL",                                                                                 # 예상 못 한 오류
@@ -71,7 +75,9 @@ def _check_range(r: list[int]) -> None:
 # 1. 원문 — ingest(raw, filename) 결과. 원문 뷰어와 모든 줄 번호의 기준
 #
 #   Source
-#   ├── cells: Cell[] | None     ipynb 셀 → 줄 범위
+#   ├── documents: Document[]    입력 문서 목록 (지금은 항상 1개). 새 코드는 이것을 쓴다 (ai-0.3.0)
+#   │   └── segments: Segment[]  문서 안의 구역 (ipynb 셀, 나중에 PDF 페이지·문제 번호)
+#   ├── cells: Cell[] | None     ipynb 셀 → 줄 범위 (호환용, documents와 같은 정보)
 #   └── chunks: Chunk[]          함수·클래스·셀 단위 조각
 # ──────────────────────────────────────────────────────────────
 
@@ -88,21 +94,51 @@ class Cell(Model):
 class Chunk(Model):
     """원문을 나눈 조각 하나. 긴 파일의 개념 추출 분할과 번들 원문 범위 계산에 쓴다."""
 
-    kind: Literal["function", "class", "method", "module", "markdown", "window"]   # 조각 종류 (window: 큰 조각을 고정 크기로 자른 것)
+    kind: Literal["function", "class", "method", "module", "markdown", "window", "text"]   # 조각 종류 (window: 큰 조각을 고정 크기로 자른 것, text: 글 문서의 구역 ai-0.5.0)
     name: str                                    # 함수·클래스 이름 등
     start: Line                                  # 시작 줄
     end: Line                                    # 끝 줄
 
 
+class Segment(Model):
+    """문서 안의 한 구역. 줄 번호는 Source 전체의 전역 번호(양 끝 포함)."""
+
+    type: Literal["code", "text"]                # 코드 / 글 (ipynb 마크다운·raw 셀은 text)
+    start: Line                                  # 시작 줄. head 이면 머리줄
+    end: Line                                    # 끝 줄
+    label: str = ""                              # 표시 이름 ("cell 3", 나중에 "p.4", "문제 1" …)
+    index: int | None = None                     # ipynb 셀 번호 (아니면 None)
+    head: bool = False                           # start 줄이 머리줄(`# %% [cell N: ...]`)인지. 내용은 start+1부터
+    subtype: str = ""                            # 원래 형식의 구역 종류 (ipynb: code | markdown | raw, py: code,
+                                                 #  ai-0.5.0: doc_head = 여러 문서의 머리줄 `# === 문서 N: 이름 ===`, problem = 글 문서의 문제 하나)
+
+
+class Document(Model):
+    """입력 문서 하나. 지금은 업로드 파일 하나가 문서 하나다. 여러 문서를 받게 되면 줄 번호를 이어 붙인다."""
+
+    id: Id                                       # "d1", "d2", …
+    name: str                                    # 파일 이름
+    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0,
+                                                 #  ai-0.7.0: 이미지·스캔 PDF 받아쓰기 — meta.documents[].source == "ocr", 텍스트 PDF 속 그림은 "[그림 p.N-k]" 줄)
+    lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
+    start: Line                                  # 이 문서의 첫 줄 (전역 번호)
+    end: Line                                    # 마지막 줄
+    segments: list[Segment] = Field(default_factory=list)
+
+
 class Source(Model):
     """업로드 파일을 정규화한 원문. 탭→공백 4칸, 줄 끝 공백·제어문자 제거, 2000자 넘는 줄 자름."""
 
-    filename: str                                # 파일 이름 (붙여넣기면 pasted.py)
-    kind: Literal["py", "ipynb"]                 # 원문 종류
+    filename: str                                # 파일 이름 (붙여넣기면 pasted.py, 다른 언어로 추측되면 pasted.java 등)
+    kind: Literal["py", "ipynb", "code", "text", "multi"]   # 원문 종류 (호환용). "code" = 파이썬 밖의 코드 언어 (ai-0.4.0, 언어는 documents[].lang)
+                                                 # ai-0.5.0: "text" = 글 문서 하나, "multi" = 여러 문서 (documents에서만 되살릴 수 있음)
     lines: list[str]                             # 정규화된 줄 목록. 줄 번호 n = lines[n-1]
-    cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None)
+    cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None, 호환용)
     chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
-    meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …)
+    meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …).
+                                                 # ai-0.6.0 PDF: meta.pages = [{doc, page, start, end}] (전역 줄 번호, 각 쪽 첫 줄은 머리줄 "[p.N]")
+    documents: list[Document] = Field(default_factory=list)   # ai-0.3.0. 예전에 저장한 원문엔 없을 수 있음
+                                                 # (otp_ai.Source 로 되살리면 kind·cells 에서 다시 계산)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -119,7 +155,7 @@ class TodoSite(Model):
 
     start: Line                                  # 시작 줄
     end: Line                                    # 끝 줄
-    kind: Literal["region", "marker", "stub"]    # START/END 구역 / TODO 주석 / 빈 함수
+    kind: Literal["region", "marker", "stub", "question"]   # START/END 구역 / TODO 주석 / 빈 함수 / 글 문제 (ai-0.5.0, where="문제 N")
     where: str                                   # 감싸는 함수 이름 (예: "FCLayer.backward"), 없으면 "module code"
 
 
@@ -141,8 +177,8 @@ class Concept(Model):
     def _check(self) -> Concept:
         for r in self.ranges:
             _check_range(r)
-        if self.role == "task" and self.kind != "todo":
-            raise ValueError("task 개념의 kind는 todo여야 한다")
+        if self.role == "task" and self.kind not in ("todo", "question"):
+            raise ValueError("task 개념의 kind는 todo 또는 question이어야 한다")
         return self
 
 
@@ -266,6 +302,8 @@ class RubricPoint(Model):
     text: str                                    # 학생 설명에 들어 있어야 할 내용 한 문장
     lines: Range                                 # 근거 원문 줄 (누락 시 원문 위치를 보여 주는 데 씀)
     category: Category | None = None             # task 루브릭만
+    basis: Literal["source", "general"] | None = None   # ai-0.5.0 글 문제만: source = 원문 줄이 근거, general = 원문 밖 일반 지식
+                                                 # (general이면 lines는 문제 진술 범위에 묶어 둔 값. 화면은 "일반 지식"으로 표시)
 
 
 class Rubric(Model):
@@ -332,12 +370,16 @@ class JobResult(Model):
     error_code: ErrorCode | None = None
     error_message: str | None = None
     title: str | None = None                     # 과제 제목 (프론트 표시). 없으면 filename
+    provider: Provider | None = None             # ai-0.3.0. 이 job을 처리한 LLM 공급자. 채점·질문도 같은 공급자로 부른다
+    model: str | None = None                     # ai-0.3.0. 그 공급자의 모델 이름 (예: "strata", "claude-opus-5-5")
     source: Source | None = None
     extract: ExtractResult | None = None
     concepts: list[Concept] = Field(default_factory=list)
     bundles: dict[str, BundleState] = Field(default_factory=dict)
     attempt_log: list[AttemptRecord] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)   # 개념 추출 중 안내
+    input_note: str | None = None                # ai-0.8.0. 긴 입력(30쪽 또는 약 30k토큰 초과)이라 외부 API 대신 로컬로
+                                                 #  바꿔 처리했으면 그 안내. 이때 provider·model도 "local"로 바뀐다 (채점·질문도 job.provider로)
     started_at: float
     finished_at: float | None = None
 
@@ -395,11 +437,22 @@ class ImplIssue(Model):
     text: str
 
 
+class ImplImports(Model):
+    """구현 점검의 import·이름 검사 (ai-0.4.0). 원문 파일의 import는 AI 점검 프롬프트에도 들어간다."""
+
+    checked: bool                                # 이름 검사를 했는지 (파이썬만. 문법 오류·`import *`·다른 언어면 False)
+    file_imports: list[str] = Field(default_factory=list)   # 원문 파일의 import/#include/use 문
+    used_imports: list[str] = Field(default_factory=list)   # 그중 제출 코드가 실제로 쓰는 것
+    undefined: list[str] = Field(default_factory=list)      # 원문·제출 코드·내장 어디에도 없는 이름 (실행하면 NameError)
+    note: str | None = None                      # checked=False 인 이유
+
+
 class ImplCheck(Model):
     """구현 점검 결과."""
 
-    syntax_ok: bool                              # 로컬 문법 검사 (실행 안 함)
+    syntax_ok: bool | None                       # 로컬 문법 검사 (실행 안 함). None = 이 언어는 문법 검사를 하지 않음 (ai-0.4.0)
     syntax: str                                  # 문법 검사 설명
+    imports: ImplImports | None = None           # ai-0.4.0. undefined가 있으면 issues 맨 앞에 안내가 들어가고 looks_correct는 needs_work로
     items: list[ImplItem]
     issues: list[ImplIssue] = Field(default_factory=list, max_length=5)
     verdict: Literal["looks_correct", "needs_work", "incomplete"]
@@ -416,17 +469,18 @@ class LLMCallRecord(Model):
     """LLM 호출 하나의 기록."""
 
     purpose: str                                 # extract, extract_merge, bundle, bundle_regen, lang_fix, grade1, grade2,
-                                                 # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json)
+                                                 # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json),
+                                                 # ocr, ocr_figure (ai-0.7.0, 받아쓰기)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None
-    model: str                                   # 요청한 모델 이름
+    model: str                                   # "공급자:모델" (예: "local:strata", "claude:claude-opus-5-5"). ai-0.2.0까지는 모델 이름만
     request: dict[str, Any]                      # 요청 본문 전체 (메시지 원문 포함)
     output: str | None = None                    # 출력 원문
     reasoning: str | None = None                 # 생각 과정 원문 (모델이 주는 경우)
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    finish_reason: str | None = None             # stop / length …
+    finish_reason: str | None = None             # stop / length / refusal (공급자와 상관없이 이 셋으로 맞춤)
     latency_ms: int = Field(ge=0)
     error: str | None = None                     # 실패 시 "코드: 메시지"
     created_at: float                            # 유닉스 초
@@ -446,7 +500,10 @@ class AIModule(Protocol):
                       instructions: str | None = None, goal: Goal = "explain", scope: Scope = "full",
                       job_id: str | None = None, source: Any = None, concepts: list[dict] | None = None,
                       done: dict | None = None, on_stage: Any = None, on_concepts: Any = None,
-                      on_bundle: Any = None, on_attempt: Any = None) -> Any: ...      # → JobResult
+                      on_bundle: Any = None, on_attempt: Any = None,
+                      provider: Provider | None = None,
+                      files: list[tuple[str, bytes]] | None = None) -> Any: ...      # → JobResult. provider 없으면 설정 기본값
+                      # files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] (지시문·코드·PDF·이미지, 최대 5개). raw=None이면 files만
 
     # 설명 제출 시점 (사용자가 기다림)
     async def grade(self, llm: Any, src: Any, concept: dict, rubric: dict, goal: Goal, explanation: str, *,

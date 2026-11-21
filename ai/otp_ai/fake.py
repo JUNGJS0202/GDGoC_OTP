@@ -27,6 +27,17 @@ def _concepts_from_chunks(meta: dict) -> list[dict]:
 
 def _solve_concepts(meta: dict) -> dict:
     """과제 해결 모드: todo 청크 → task. 첫 done 청크 하나를 선행 개념으로 붙임. 마지막 TODO는 일부러 빼서 규칙 보충을 시험."""
+    if meta.get("find_questions"):   # 번호 없는 글 과제: 글 구역 하나를 문제 하나로
+        texts = [c for c in meta.get("chunks", []) if c["kind"] == "text"]
+        return {"title": (meta.get("filename") or "과제")[:20],
+                "concepts": [{"name": "질문", "summary": "글 과제의 질문", "kind": "question", "role": "task",
+                              "ranges": [[texts[0]["start"], texts[0]["end"]]], "needs": []}] if texts else []}
+    qs = [x for x in meta.get("sites") or [] if x.get("kind") == "question"]
+    if qs:   # 2단계: 글 문제마다 task 하나 (마지막 문제는 일부러 빼서 규칙 보충을 시험)
+        keep = qs[:-1] if len(qs) > 1 else qs
+        return {"title": (meta.get("filename") or "과제")[:20],
+                "concepts": [{"name": q["where"], "summary": f"{q['where']} 풀이", "kind": "question", "role": "task",
+                              "ranges": [[q["start"], q["end"]]], "needs": []} for q in keep]}
     cs = _concepts_from_chunks(meta)
     tasks = [c for c in cs if c["kind"] == "todo"]
     if not tasks:
@@ -38,6 +49,27 @@ def _solve_concepts(meta: dict) -> dict:
     for i, t in enumerate(tasks[:-1] if len(tasks) > 1 else tasks):
         out.append({**t, "role": "task", "needs": [prereq["name"]] if prereq and i == 0 else []})
     return {"title": (meta.get("filename") or "과제")[:20], "concepts": out}
+
+
+def _question_bundle(c: dict) -> dict:
+    s, e = c["ranges"][0]
+    return {
+        "lesson": {"title": c["name"], "blocks": [
+            {"type": "requirement", "text": f"{c['name']}이(가) 무엇을 묻는지 조건과 구하는 것을 나눠 봐요."},
+            {"type": "tools", "items": [{"name": "핵심 정의", "why": "풀이의 출발점"}]},
+            {"type": "approach", "steps": ["조건을 정리한다", "필요한 정의를 떠올린다", "단계별로 적용한다"]},
+            {"type": "pitfall", "text": "조건 하나를 빠뜨리기 쉬워요."},
+            {"type": "code_ref", "lines": [s, e], "note": "문제 진술"},
+        ]},
+        "rubric": {"task": f"{c['name']}을(를) 어떻게 풀지 설명해 보세요",
+                   "points": [{"category": "requirement", "basis": "source", "text": f"{c['name']}이 묻는 것", "lines": [s, e]},
+                              {"category": "concept", "basis": "general", "text": "필요한 정의를 정확히 쓴다"},
+                              {"category": "steps", "basis": "source", "text": "조건을 순서대로 적용하는 단계", "lines": [s, e]},
+                              {"category": "caution", "basis": "general", "text": "예외가 되는 경우를 따로 확인한다"}],
+                   "misconceptions": ["정의를 거꾸로 적용함"]},
+        "hints": ["무엇을 구하라는지부터 한 문장으로 적어 보세요.", "이 문제에 필요한 정의의 이름을 떠올려 보세요.",
+                  "조건 정리 → 정의 적용 → 확인 순서로 생각해 보세요."],
+    }
 
 
 def _task_bundle(c: dict) -> dict:
@@ -64,6 +96,10 @@ def _task_bundle(c: dict) -> dict:
 
 def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     base = purpose.split(":")[0]
+    if base == "ocr":   # 4단계: 페이지 받아쓰기 (글 과제처럼 문제 두 개)
+        return "```\n가짜 받아쓰기 과제\n\n문제 1\n첫째 문제를 설명하세요.\n\n문제 2\n둘째 문제를 풀어 보세요.\n```"
+    if base == "ocr_figure":
+        return "$ python3 run.py\nResult: 42\n[그림 설명] 터미널에서 프로그램을 실행한 화면"
     if base == "extract" and meta.get("scope") == "solve":
         return json.dumps(_solve_concepts(meta), ensure_ascii=False)
     if base == "impl_check":
@@ -74,6 +110,8 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
                            "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 TODO로 넘어가세요."},
                           ensure_ascii=False)
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
+        if meta["concept"].get("kind") == "question":
+            return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)
         return json.dumps(_task_bundle(meta["concept"]), ensure_ascii=False)
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "prereq":
         c = meta["concept"]

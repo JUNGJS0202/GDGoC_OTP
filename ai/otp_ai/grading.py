@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 import textwrap
 
 from .config import HINT_PENALTY, PASS_THRESHOLD, settings
+from .ingest import langs as LG
 from .ingest.source import Source
 from .llm import LLM, PRIORITY_INTERACTIVE
 from . import prompts as P
 from .generate import call_json, estimate_tokens
-from .validate import CATEGORY_LABEL, _is_cjk_ideograph, normalize_grade
+from .validate import _INLINE, _STMT, CATEGORY_LABEL, _is_cjk_ideograph, code_leak_lines, normalize_grade  # noqa: F401
 
 SCORE = {"met": 1.0, "partial": 0.5, "missing": 0.0}
 GRADE_SCHEMA = '{"points": [{"id": "p1", "result": "met|partial|missing", "reason": str}], "misconceptions_hit": [str]}'
@@ -74,7 +76,7 @@ async def grade(llm: LLM, src: Source, concept: dict, rubric: dict, goal: str, e
                         plan=concept.get("role") == "task")
     last = None
     for attempt in (1, 2):
-        res = await call_json(llm, P.GRADE_SYSTEM, user, purpose="grade2" if followup else "grade1",
+        res = await call_json(llm, P.with_docs(P.with_lang(P.GRADE_SYSTEM, src.lang), src), user, purpose="grade2" if followup else "grade1",
                               schema_hint=GRADE_SCHEMA, max_tokens=settings.max_tokens_grade,
                               temperature=settings.temp_grade, reasoning=settings.reasoning_grade,
                               priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"], attempt=attempt,
@@ -212,21 +214,7 @@ async def _chat_text(llm: LLM, system: str, user: str, purpose: str, job_id: str
     return "미안해요, 지금은 답을 만들지 못했어요. 잠시 후 다시 물어봐 주세요."
 
 
-_INLINE = re.compile(r"`([^`\n]+)`")
-# 대입(`a = b`, `x += 1`, 키워드 인자 `p=0.5`는 제외), 제어문(`for i in ...`, `return x`), 인자가 있는 호출(`f(x)`; `f()`·`f(...)`는 제외)
-_STMT = re.compile(r"[\w\])]\s*(?:[-+*/@%]|//)?=\s(?!=)|[\w\])]\s+(?:[-+*/@%]|//)?=(?!=)"
-                   r"|^\s*(?:return\s+\S|for\s+.+\s+in\s|while\s+\S|if\s+.+:)"
-                   r"|\w\((?!\s*(?:\.\.\.)?\s*\))[^)]")
-
-
-def code_leak_lines(text: str) -> int:
-    """답변에 드러난 '코드 줄' 수: 코드 블록의 비어 있지 않은 줄 + 문장처럼 보이는 인라인 코드(대입·호출·제어문)."""
-    n = 0
-    for m in re.finditer(r"```[^\n]*\n?(.*?)```", text, re.S):
-        n += len([ln for ln in m.group(1).splitlines() if ln.strip()])
-    rest = re.sub(r"```.*?```", " ", text, flags=re.S)
-    n += sum(1 for m in _INLINE.finditer(rest) if _STMT.search(m.group(1)))
-    return n
+# 코드 유출 판정(_INLINE, _STMT, code_leak_lines)은 힌트 검증에도 쓰므로 validate.py에 있다.
 
 
 ASK_LEAK_LIMIT = 3   # TODO 개념 답변에서 코드 줄이 이만큼 이상이면 다시 생성
@@ -234,7 +222,8 @@ ASK_LEAK_LIMIT = 3   # TODO 개념 답변에서 코드 줄이 이만큼 이상�
 
 async def ask(llm: LLM, src: Source, concept: dict, lesson: dict, question: str, *, job_id: str) -> str:
     todo = concept.get("kind") == "todo"
-    system = P.ASK_SYSTEM + ("\n" + P.ASK_TODO_RULE if todo else "")
+    rule = "\n" + P.ASK_TODO_RULE if todo else "\n" + P.ASK_QUESTION_RULE if concept.get("kind") == "question" else ""
+    system = P.with_docs(P.with_lang(P.ASK_SYSTEM + rule, src.lang), src)
     user = P.ask_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None), question)
     meta = {"question": question}
     ans = await _chat_text(llm, system, user, "ask", job_id, concept["id"], meta)
@@ -261,21 +250,28 @@ async def fix_language(llm: LLM, text: str, src: Source, *, job_id: str, concept
 
 
 async def submit_feedback(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> str:
-    return await _chat_text(llm, P.SUBMIT_SYSTEM, P.submit_user(concept, rubric, cited_text(src, concept, rubric), text),
+    return await _chat_text(llm, P.with_lang(P.SUBMIT_SYSTEM, src.lang), P.submit_user(concept, rubric, cited_text(src, concept, rubric), text),
                             "submit", job_id, concept["id"], {"text": text})
 
 
 HINT_LEVELS = ["방향", "도구", "의사코드"]
+HINT_LEVELS_Q = ["방향", "개념", "풀이 단계"]   # 2단계: 글 문제
+
+
+def hint_levels(concept: dict) -> list[str]:
+    return HINT_LEVELS_Q if concept.get("kind") == "question" else HINT_LEVELS
 
 
 def next_hint(concept: dict, bundle: dict, used: int) -> str | None:
     """todo → 생성된 단계별 힌트(과제 해결 모드는 방향/도구/의사코드 라벨). 그 외(또는 힌트 소진) → 루브릭 포인트를 하나씩 공개."""
     hints = bundle.get("hints") or []
-    if concept.get("kind") == "todo" and used < len(hints):
-        if concept.get("role") == "task" and used < len(HINT_LEVELS):
-            return f"[{HINT_LEVELS[used]}] {hints[used]}"
+    staged = concept.get("kind") in ("todo", "question")
+    if staged and used < len(hints):
+        levels = hint_levels(concept)
+        if concept.get("role") == "task" and used < len(levels):
+            return f"[{levels[used]}] {hints[used]}"
         return hints[used]
-    k = used - (len(hints) if concept.get("kind") == "todo" else 0)
+    k = used - (len(hints) if staged else 0)
     pts = bundle["rubric"]["points"]
     if 0 <= k < len(pts):
         return f"설명에 이 내용을 꼭 넣어 보세요: {pts[k]['text']}"
@@ -310,14 +306,216 @@ def syntax_check(code: str) -> tuple[bool, str]:
     return False, f"{first.lineno}번째 줄 근처 문법 오류: {first.msg}"
 
 
+_IMPORT_LINE = re.compile(r"^\s*(import\s+[\w.]|from\s+[\w.]+\s+import\s)")
+_BUILTINS = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__builtins__", "__spec__", "__class__",
+                                  "get_ipython", "display", "In", "Out", "_"}   # 노트북 전역
+
+
+def _parse_py(text: str) -> ast.AST | None:
+    """파이썬 조각을 파싱. 함수 본문만 있는 경우 함수로 감싸 다시 본다."""
+    text = textwrap.dedent(text.replace("\t", "    "))
+    for t in (text, "def _f():\n" + textwrap.indent(text, "    ")):
+        try:
+            return ast.parse(t)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+    return None
+
+
+def _bound_names(tree: ast.AST) -> tuple[set[str], bool]:
+    """조각 안에서 정의·대입·import된 이름 (범위는 구분하지 않음). 두 번째 값: star import가 있는지."""
+    out: set[str] = set()
+    star = False
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            out.add(n.id)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, ast.arg):
+            out.add(n.arg)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for a in n.names:
+                if a.name == "*":
+                    star = True
+                else:
+                    out.add(a.asname or a.name.split(".")[0])
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            out.add(n.name)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            out.update(n.names)
+        elif isinstance(n, ast.MatchAs) and n.name:
+            out.add(n.name)
+        elif isinstance(n, ast.MatchStar) and n.name:
+            out.add(n.name)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            out.add(n.rest)
+    return out, star
+
+
+def _source_trees(src: Source) -> list[ast.AST]:
+    trees = []
+    for s, e in src.code_blocks():
+        t = _parse_py(src.text(s, e))
+        if t is not None:
+            trees.append(t)
+    return trees
+
+
+def file_imports(src: Source) -> list[str]:
+    """원문 코드 구역의 import 문 (파이썬은 ast로, 파싱 못 한 구역은 줄 패턴으로). 중복 제거, 최대 40개.
+    다른 언어는 import/#include/use 줄 (langs.file_imports)."""
+    out: list[str] = []
+    for s, e in src.code_blocks():
+        lang = src.lang_at(s)
+        if lang != "python":
+            out += [x for x in LG.file_imports(lang, src.lines, s, e) if x not in out]
+            continue
+        t = _parse_py(src.text(s, e))
+        if t is not None:
+            found = [ast.unparse(n) for n in ast.walk(t) if isinstance(n, (ast.Import, ast.ImportFrom))]
+        else:
+            found = [src.lines[i - 1].strip() for i in range(s, e + 1) if _IMPORT_LINE.match(src.lines[i - 1])]
+        out += [x for x in found if x not in out]
+    return out[:40]
+
+
+def import_check(src: Source, code: str) -> dict:
+    """제출 코드가 쓰는 이름이 원문 파일(같은 파일 안에 들어간다고 가정)이나 제출 코드에 정의·import돼 있는지 본다.
+    실행하지 않는 정적 검사라 범위(scope)는 구분하지 않는다. 확실히 없는 이름만 undefined로 낸다."""
+    imports = file_imports(src)
+    if src.lang != "python":   # 다른 언어는 이름 검사를 하지 않고, 원문 import만 AI에게 함께 보낸다
+        return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [],
+                "note": f"{LG.label(src.lang)}는 이름 검사를 하지 않아요 (원문의 import는 AI 점검에 함께 보내요)."}
+    st = _parse_py(code)
+    if st is None:
+        return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [], "note": "문법 오류로 이름 검사를 건너뛰었어요."}
+    mine, star1 = _bound_names(st)
+    known, star2 = set(mine), False
+    for t in _source_trees(src):
+        b, sflag = _bound_names(t)
+        known |= b
+        star2 = star2 or sflag
+    loads = [n.id for n in ast.walk(st) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    used = list(dict.fromkeys(loads))
+    if star1 or star2:
+        return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [],
+                "note": "`import *`가 있어 이름 검사를 건너뛰었어요."}
+    undefined = [n for n in used if n not in known and n not in _BUILTINS]
+    # 원문 import 중 제출 코드가 실제로 쓰는 것 (제출 코드가 스스로 import한 이름은 제외)
+    file_bound = {}
+    for line in imports:
+        t = _parse_py(line)
+        if t is not None:
+            for n in _bound_names(t)[0]:
+                file_bound.setdefault(n, line)
+    used_imports = list(dict.fromkeys(file_bound[n] for n in used if n in file_bound and n not in mine))
+    return {"checked": True, "file_imports": imports, "used_imports": used_imports, "undefined": undefined[:10], "note": None}
+
+
+def import_note(chk: dict) -> str:
+    if not chk["checked"]:
+        return chk["note"] or "이름 검사를 하지 않았어요."
+    if chk["undefined"]:
+        return "정의·import되지 않은 이름: " + ", ".join(chk["undefined"]) + " (원문 파일과 제출 코드 어디에도 없음)"
+    return "제출 코드가 쓰는 이름은 모두 원문 파일이나 제출 코드에 정의·import돼 있음"
+
+
 def _nocode(t: str) -> str:
     return _FENCE.sub("(코드 생략)", t).strip()
 
 
+_FENCE_LANG = re.compile(r"^```\s*([A-Za-z0-9+#]+)")
+_CODE_HEAD = re.compile(r"^Code\s*\(([^)]+)\)", re.I)
+_LANG_ALIAS = {"cpp": "cpp", "c++": "cpp", "cxx": "cpp", "cc": "cpp", "c": "c", "java": "java", "python": "python",
+               "python3": "python", "py": "python", "js": "javascript", "javascript": "javascript", "ts": "typescript",
+               "typescript": "typescript", "go": "go", "golang": "go", "rust": "rust", "rs": "rust"}
+
+
+def _syntax(lang: str, code: str) -> tuple[bool | None, str]:
+    return syntax_check(code) if lang == "python" else LG.syntax_check(lang, code)
+
+
+# 다른 언어로 낸 코드 알아보기: 그 언어로 문법 오류 없이 읽히고, 그 언어에만 있는 문법이 보일 때만 (깐깐하게)
+_ONLY_MARKS = {
+    "python": re.compile(r"^\s*def \w+\(.*\)\s*(->\s*[\w\[\], .]+)?:\s*$|^\s*elif\b|^\s*(for|while|if|with|try|except|else|class)\b[^{;]*:\s*$", re.M),
+    "go": re.compile(r"^\s*func\b|:=|^\s*package\s+\w+", re.M),
+    "rust": re.compile(r"^\s*(pub\s+)?fn\s+\w+|\blet\s+mut\b|\bimpl\b|->\s*\w+\s*\{", re.M),
+    "java": re.compile(r"\b(public|private|protected)\s+(static\s+)?[\w<>\[\]]+\s+\w+\s*\(|System\.out\.|\bnew\s+\w+(<[^>]*>)?\s*\("),
+    "javascript": re.compile(r"\bfunction\s+\w+\s*\(|=>|\b(const|let)\s+\w+\s*=|console\.log"),
+    "typescript": re.compile(r":\s*(number|string|boolean)\b|\binterface\s+\w+|\bfunction\s+\w+\s*\([^)]*:\s*\w+"),
+    "c": re.compile(r"#\s*include\s*<\w+\.h>|\bprintf\s*\(|\bmalloc\s*\("),
+    "cpp": re.compile(r"\bstd::|#\s*include\s*<\w+>|\btemplate\s*<|\bcout\s*<<|\bclass\s+\w+\s*\{|\bauto\b|&\s*\w+\s*[,)]"),
+}
+
+
+def other_lang(code: str, allowed: list[str]) -> str | None:
+    """허용 언어로는 안 읽히는 제출 코드가 '확실히' 다른 언어인지. 정확히 한 언어만 맞을 때 그 언어, 아니면 None.
+    (JavaScript·TypeScript가 둘 다 맞으면 JavaScript로 본다. `a = b + c;`처럼 여러 언어에 공통인 코드는 해당 없음)"""
+    hits = []
+    for lg, mark in _ONLY_MARKS.items():
+        if lg in allowed or not mark.search(code):
+            continue
+        if _syntax(lg, code)[0]:
+            hits.append(lg)
+    if set(hits) == {"javascript", "typescript"}:
+        hits = ["javascript"]
+    return hits[0] if len(hits) == 1 else None
+
+
+def task_lang(src: Source, concept: dict, code: str) -> tuple[str, bool, str]:
+    """구현 점검의 언어 → (언어, 글 문서 속 코드 조각인지, 정한 방법).
+    - 코드 문서: 그 문서의 언어 ("file")
+    - 글 문서(알고리즘 문제·지시문) 속 함수: ① 문제 글에 언어 제약("C++로만 제출", "사용 언어: C, C++",
+      "Allowed languages: Java" …)이 있으면 그 언어들로만 검사 ("constraint") — 제출 코드가 읽히는 언어를 고르고,
+      어느 것으로도 안 읽히면 첫 언어 기준으로 문법 오류를 낸다 ② 제약이 하나도 없을 때만 추측: 범위와 그 위 40줄의
+      ``` 언어 표시나 "Code (C++)" 머리를 후보로 ("hint"), 그것도 없으면 제출 코드로 추측 ("guess")."""
+    s, e = concept["ranges"][0]
+    d = src.document_of(s)
+    if d is None or d.kind == "code":
+        return (src.lang_at(s) if d else src.lang), False, "file"
+    allowed = LG.allowed_langs(src.lines[d.start - 1:d.end])
+    if allowed:
+        for lg in allowed:
+            if _syntax(lg, code)[0]:
+                return lg, True, "constraint"
+        no_parser = next((lg for lg in allowed if not LG.has_parser(lg) and lg != "python"), None)
+        return (no_parser or allowed[0]), True, "constraint"
+    cands: list[str] = []
+    for ln in range(max(d.start, s - 40), e + 1):
+        t = src.lines[ln - 1].strip()
+        m = _FENCE_LANG.match(t) or _CODE_HEAD.match(t)
+        if m and (lg := _LANG_ALIAS.get(m.group(1).lower().strip())) and lg not in cands:
+            cands.append(lg)
+    how = "hint" if cands else "guess"
+    if not cands:
+        cands = [LG.guess_lang(code)]
+    for lg in cands:
+        if _syntax(lg, code)[0]:
+            return lg, True, how
+    return cands[0], True, how
+
+
 async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dict, code: str, *, job_id: str) -> dict:
-    ok, note = syntax_check(code)
-    res = await call_json(llm, P.IMPL_CHECK_SYSTEM,
-                          P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note),
+    lang, in_text, how = task_lang(src, concept, code)
+    ok, note = _syntax(lang, code)
+    if in_text:   # 글 문서 속 함수 틀: 원문 파일의 import가 없어 이름 검사가 오탐하므로 하지 않음 (예: LeetCode 틀의 List)
+        wrong_lang = None
+        if how == "constraint":
+            allowed = LG.allowed_langs(src.lines[src.document_of(concept["ranges"][0][0]).start - 1:
+                                                 src.document_of(concept["ranges"][0][0]).end])
+            note = f"{note} (문제에서 정한 언어 {'·'.join(LG.label(x) for x in allowed)} 중 {LG.label(lang)} 기준)"
+            if ok is False and (wrong_lang := other_lang(code, allowed)):
+                note += (f" — 제출한 코드는 {LG.label(wrong_lang)}로 작성된 것 같아요. "
+                         f"이 문제는 {'·'.join(LG.label(x) for x in allowed)}로만 제출할 수 있어요.")
+        else:
+            note = f"{note} ({LG.label(lang)}로 {'봄' if how == 'hint' else '추측'})"
+        imp = {"checked": False, "file_imports": [], "used_imports": [], "undefined": [],
+               "note": "문제 글 속 코드 조각이라 이름 검사는 하지 않아요 (문제에 주어진 선언·import는 있다고 봐요)."}
+    else:
+        imp = import_check(src, code)
+    res = await call_json(llm, P.with_docs(P.with_lang(P.IMPL_CHECK_SYSTEM, lang), src),
+                          P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note,
+                                            file_imports=imp["file_imports"], name_note=import_note(imp)),
                           purpose="impl_check", schema_hint='{"items": [...], "issues": [...], "verdict": str, "next_step": str}',
                           max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
                           reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
@@ -354,8 +552,17 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
     if verdict not in VERDICTS:   # 판정이 없거나 이상하면 항목에서 유도
         st = [x["status"] for x in items]
         verdict = "looks_correct" if st and all(x == "ok" for x in st) else "needs_work" if "issue" in st or "ok" in st else "incomplete"
-    if not ok and verdict == "looks_correct":
+    if in_text and wrong_lang:   # 문제에서 정한 언어가 아닌 언어로 낸 코드 (깐깐하게 판정한 경우만)
+        issues.insert(0, {"line": None, "text": f"제출한 코드는 {LG.label(wrong_lang)}로 작성된 것 같아요. 이 문제에서 정한 언어로 다시 작성해 보세요."})
+        issues = issues[:5]
+    if imp["undefined"]:   # 정적 검사로 확실한 누락은 맨 앞에 (실행하면 NameError)
+        issues.insert(0, {"line": None, "text": "원문 파일과 제출 코드 어디에도 정의·import되지 않은 이름이 있어요: "
+                          + ", ".join(imp["undefined"]) + ". 실행하면 NameError가 나요. import 문이나 정의를 확인해 보세요."})
+        issues = issues[:5]
+        if verdict == "looks_correct":
+            verdict = "needs_work"
+    if ok is False and verdict == "looks_correct":
         verdict = "needs_work"
-    return {"syntax_ok": ok, "syntax": note, "items": items, "issues": issues, "verdict": verdict,
+    return {"syntax_ok": ok, "syntax": note, "imports": imp, "items": items, "issues": issues, "verdict": verdict,
             "next_step": _nocode(str(obj.get("next_step") or ""))[:300] or None,
             "llm_ok": res.obj is not None}

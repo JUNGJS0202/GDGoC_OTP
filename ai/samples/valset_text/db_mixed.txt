@@ -1,0 +1,11 @@
+데이터베이스 과제 1
+
+아래 테이블을 사용합니다.
+  students(id INT PRIMARY KEY, name TEXT, major TEXT)
+  enrollments(student_id INT, course TEXT, grade INT)   -- student_id 는 students.id 를 참조
+
+(1) 정규화 관점에서 enrollments 테이블에 student_name 열을 추가하면 어떤 이상(anomaly)이 생길 수 있는지 예를 들어 설명하세요.
+
+(2) 전공이 'CS'인 학생들의 과목별 평균 성적을 구하는 SQL 질의를 작성하세요. 평균이 80 이상인 과목만, 평균이 높은 순서로 출력합니다.
+
+(3) 위 질의에서 WHERE 와 HAVING 이 각각 어떤 조건을 걸러 내는지, 그리고 둘을 바꾸어 쓰면 왜 안 되는지 설명하세요.

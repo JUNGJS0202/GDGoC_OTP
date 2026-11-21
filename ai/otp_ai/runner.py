@@ -17,8 +17,11 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, generate_bundle
-from .ingest.source import IngestError, Source, ingest
-from .llm import LLM, LLMError
+from .ingest.images import is_image_name
+from .ingest.source import ingest_many, IngestError, Source, ingest
+from .ocr import transcribe_inputs
+from .limits import check_limits, count_pages, source_tokens
+from .llm import LLM, LLMError, active_provider, provider_model, set_provider, use_provider
 from .validate import Verdict
 
 
@@ -41,12 +44,15 @@ class JobResult:
     error_code: str | None = None
     error_message: str | None = None
     title: str | None = None
+    provider: str | None = None         # 이 job을 처리한 공급자 (local | gpt | claude | fake). 채점·질문도 같은 공급자로
+    model: str | None = None            # 그 공급자의 모델 이름
     source: Source | None = None
     extract: ExtractResult | None = None
     concepts: list[dict] = field(default_factory=list)
     bundles: dict[str, BundleState] = field(default_factory=dict)
     attempt_log: list[dict] = field(default_factory=list)   # 번들 시도별 {concept_id, attempt, verdict, reasons, absorbed, raw}
     notes: list[str] = field(default_factory=list)          # 개념 추출 중 안내 (분할 추출, 재시도 등)
+    input_note: str | None = None       # ai-0.8.0: 긴 입력이라 외부 API 대신 로컬로 바꿨으면 그 안내 (화면에 보여 줄 것)
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
 
@@ -59,21 +65,42 @@ async def _call(cb: Cb, *args: Any) -> None:
         await cb(*args)
 
 
+def _switch_local(job: "JobResult", note: str) -> None:
+    """긴 입력: 이 job을 로컬 모델로 (이후 생성은 로컬. 채점·질문도 job.provider로 부르면 로컬)."""
+    set_provider("local")
+    job.provider, job.model, job.input_note = "local", provider_model("local"), note
+    job.notes.append(note)
+
+
 async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = False,
                   instructions: str | None = None, goal: str = "explain", scope: str = "full",
                   job_id: str | None = None,
                   source: Source | None = None, concepts: list[dict] | None = None,
                   done: dict[str, BundleState] | None = None,
-                  on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None
-                  ) -> JobResult:
-    """콜백 (모두 async, 선택):
+                  on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None,
+                  provider: str | None = None, files: list[tuple[str, bytes]] | None = None) -> JobResult:
+    """provider: 이 job에 쓸 LLM 공급자 (local | gpt | claude | fake). None이면 settings.llm_provider.
+    files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] — 지시문 .txt/.md, 코드 여러 개. instructions(붙여 넣은 안내문)와
+    함께 문서 리스트가 된다(ingest_many). raw=None이면 첫 문서는 files[0] 또는 instructions.
+    같은 job의 채점·질문도 같은 공급자로 부르려면 job.provider를 저장해 두고 `with use_provider(job.provider):` 안에서 부른다.
+
+    콜백 (모두 async, 선택):
     - on_stage(job: JobResult)                          job.status가 바뀔 때마다
     - on_concepts(job: JobResult)                       개념 목록이 확정됐을 때 (job.extract, job.concepts)
     - on_bundle(job: JobResult, b: BundleState)         번들 상태가 바뀔 때마다 (ok면 바로 화면에 공개 가능)
     - on_attempt(job: JobResult, rec: dict)             번들 생성 시도 하나가 끝날 때마다
     """
-    job = JobResult(job_id=job_id or uuid.uuid4().hex[:12])
+    with use_provider(provider):
+        prov = active_provider()
+        job = JobResult(job_id=job_id or uuid.uuid4().hex[:12], provider=prov, model=provider_model(prov))
+        return await _run(job, llm, raw, filename, pasted, instructions, goal, scope, source, concepts, done,
+                          on_stage, on_concepts, on_bundle, on_attempt, files)
 
+
+async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, pasted: bool, instructions: str | None,
+               goal: str, scope: str, source: Source | None, concepts: list[dict] | None,
+               done: dict[str, BundleState] | None, on_stage: Cb, on_concepts: Cb, on_bundle: Cb, on_attempt: Cb,
+               files: list[tuple[str, bytes]] | None = None) -> JobResult:
     async def stage(s: str) -> None:
         job.status = s
         await _call(on_stage, job)
@@ -89,13 +116,38 @@ async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = 
         if source is None:
             await stage("validating")
             try:
-                source = ingest(raw, filename, pasted)
+                # 2단계: 안내문 + 파일 여러 개 → 문서 리스트. 파일 하나에 안내문이 없으면 ingest()와 같다
+                items = ([(filename, raw, pasted)] if raw is not None else []) + [(n, b, False) for n, b in files or []]
+                # 입력 길이 제한: 쪽수는 받아쓰기 전에 (긴 PDF·스캔본을 외부 API로 보내지 않게), 토큰은 원문을 만든 뒤에
+                pages = count_pages(items)
+                verdict, msg = check_limits(pages, None, active_provider())
+                if verdict == "reject":
+                    return await fail("E_TOO_LARGE", msg)
+                if verdict == "to_local":
+                    _switch_local(job, msg)
+                ocr = None
+                if any(n and (n.lower().endswith(".pdf") or is_image_name(n)) for n, _, _ in items):
+                    # 4단계: 스캔 PDF·이미지는 페이지 전체, 텍스트 PDF 속 큰 그림은 그 영역을 받아쓴다 (LLM)
+                    await stage("parsing")
+                    try:
+                        ocr = await transcribe_inputs(llm, items, job_id=job.job_id)
+                    except LLMError as e:
+                        return await fail("E_LLM_UNAVAILABLE", str(e)[:500])
+                source = ingest_many(items, instructions, ocr=ocr)
+                verdict, msg = check_limits(pages, source_tokens(source), active_provider())
+                if verdict == "reject":
+                    return await fail("E_TOO_LARGE", msg)
+                if verdict == "to_local":
+                    _switch_local(job, msg)
             except IngestError as e:
                 return await fail(e.code, e.message)
             await stage("parsing")
             await stage("chunking")
         job.source = source
         job.title = source.filename
+        # 안내문이 원문의 글 문서가 됐으면 프롬프트에 따로 붙이지 않는다 (문서가 하나뿐인 예전 원문은 예전처럼)
+        if len(source.documents) > 1 or source.kind == "text":
+            instructions = None
 
         # [4] 개념 추출 (넘겨받은 목록이 있으면 그대로 → 재시작/재시도 시 목록 고정)
         if concepts:

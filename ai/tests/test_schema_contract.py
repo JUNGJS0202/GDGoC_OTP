@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 VAL = ROOT / "samples" / "valset"
 EDGE = ROOT / "samples" / "edge"
+VL = ROOT / "samples" / "valset_lang"
 
 _spec = importlib.util.spec_from_file_location("ai_backend", ROOT.parent / "schemas" / "ai_backend.py")
 S = importlib.util.module_from_spec(_spec)
@@ -55,7 +56,7 @@ def test_job_and_bundles_match_contract(llm_and_calls, name, scope):
         S.LLMCallRecord.model_validate(rec)
 
 
-@pytest.mark.parametrize("name", ["binary.py", "wrong_ext.txt", "broken.ipynb"])
+@pytest.mark.parametrize("name", ["binary.py", "wrong_ext.rtf", "broken.ipynb"])
 def test_failed_job_matches_contract(llm_and_calls, name):
     if not (EDGE / name).exists():
         import subprocess
@@ -91,3 +92,27 @@ def test_contract_rejects_drift():
         S.ExtractResult.model_validate({"concepts": [{**c, "order": 2}], "scope": "full"})
     with pytest.raises(ValidationError):
         S.BundleState.model_validate({"concept_id": "c1", "status": "ok"})
+
+
+@pytest.mark.parametrize("scope", ["full", "solve"])
+@pytest.mark.parametrize("name", ["GradeBook.java", "matrix.c", "todo_list.js", "bank.go", "stack.rs"])
+def test_other_lang_job_matches_contract(llm_and_calls, name, scope):
+    """ai-0.4.0: 다른 코드 언어 (Source.kind="code", documents[].lang)."""
+    pytest.importorskip("tree_sitter_java")
+    llm, _ = llm_and_calls
+    job = _run(llm, VL / name, scope)
+    assert job.status == "ready" and job.source.kind == "code" and job.source.documents[0].lang != "python"
+    S.JobResult.model_validate(dataclasses.asdict(job))
+
+
+def test_impl_check_other_lang_matches_contract(llm_and_calls):
+    pytest.importorskip("tree_sitter_java")
+    from otp_ai import grading as G
+    llm, _ = llm_and_calls
+    job = _run(llm, VL / "GradeBook.java", "solve")
+    task = next(c for c in job.concepts if c["role"] == "task")
+    b = job.bundles[task["id"]]
+    chk = asyncio.run(G.check_implementation(llm, job.source, task, b.rubric, "public double average(String s) {\n  return 1.0\n}",
+                                             job_id=job.job_id))
+    S.ImplCheck.model_validate(chk)
+    assert chk["syntax_ok"] is False and chk["imports"]["file_imports"][0].startswith("import java.util")

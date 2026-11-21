@@ -107,7 +107,7 @@ def write_edge():
     with_out = nb([("markdown", "# 출력이 큰 노트북"), ("code", "import math\n\ndef area(r):\n    return math.pi * r ** 2\n\narea(2)")])
     with_out["cells"][1]["outputs"] = [{"output_type": "display_data", "data": {"image/png": big_png}, "metadata": {}}]
     (EDGE / "big_outputs.ipynb").write_text(json.dumps(with_out), encoding="utf-8")
-    (EDGE / "wrong_ext.txt").write_text("print('hi')\n", encoding="utf-8")
+    (EDGE / "wrong_ext.rtf").write_text("print('hi')\n", encoding="utf-8")
     (EDGE / "too_large.py").write_bytes(b"x = 1\n" * 400_000)  # 2.4 MB
     # 긴 파일: 청크 분할 개념 추출(부분 추출 → 병합) 경로 시험용 (~2,500줄)
     parts = ["\"\"\"긴 파일: 여러 유틸리티 모듈을 이어 붙임\"\"\"\nimport math\n"]

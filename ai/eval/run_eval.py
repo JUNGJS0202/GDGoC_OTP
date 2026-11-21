@@ -1,6 +1,11 @@
 """검증셋 평가 실행기 (운영.md §7).
 
   python -m eval.run_eval --set all                 # valset + edge + grading
+  python -m eval.run_eval --set lang --scope solve  # 1단계: 언어별 검증셋(valset_lang) + 비정상 입력(edge_lang)
+  python -m eval.run_eval --set big --scope solve   # 1단계: 긴 과제 4개 (valset_big)
+  python -m eval.run_eval --set text --scope solve  # 2단계: 글 과제·지시문+코드 (valset_text) + 글 문제 채점 정답 세트
+  python -m eval.run_eval --set algo --scope solve  # 2단계: 알고리즘 문제 9개 (valset_algo)
+  python -m eval.run_eval --set pdf --scope solve   # 3단계: PDF (valset_pdf + edge_pdf)
   python -m eval.run_eval --set valset --files 01_fc_layer.py 03_text_stats.py
   python -m eval.run_eval --set valset --opt json_mode=two_stage --tag twostage --repeat 3
 
@@ -24,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from otp_ai import grading as G  # noqa: E402
 from otp_ai.config import settings  # noqa: E402
-from otp_ai.ingest.source import IngestError, ingest  # noqa: E402
+from otp_ai.ingest.source import IngestError, ingest, ingest_many  # noqa: E402
 from otp_ai.ingest.todos import TodoSite, covered  # noqa: E402
 from otp_ai.llm import LLM  # noqa: E402
 from otp_ai.runner import JobResult, run_job as _run_job  # noqa: E402
@@ -32,6 +37,13 @@ from otp_ai.runner import JobResult, run_job as _run_job  # noqa: E402
 SETS = ROOT / "eval" / "sets"
 VAL = ROOT / "samples" / "valset"
 EDGE = ROOT / "samples" / "edge"
+VAL_LANG = ROOT / "samples" / "valset_lang"
+EDGE_LANG = ROOT / "samples" / "edge_lang"
+VAL_BIG = ROOT / "samples" / "valset_big"
+VAL_TEXT = ROOT / "samples" / "valset_text"
+VAL_PDF = ROOT / "samples" / "valset_pdf"
+EDGE_PDF = ROOT / "samples" / "edge_pdf"
+VAL_ALGO = ROOT / "samples" / "valset_algo"
 SECONDS_PER_CONCEPT = 180  # 대기 시뮬레이션: 학습자가 개념 하나에 쓰는 시간 가정
 
 
@@ -57,6 +69,10 @@ def resolve_label(lines: list[str], lab: dict) -> tuple[int, int] | None:
             break
         if ln.strip():
             e = j + 1
+    # 중괄호 언어: 같은 들여쓰기의 닫는 `}` 줄까지 (파이썬 라벨에는 해당 없음)
+    nxt = next((j for j in range(e, len(lines)) if lines[j].strip()), None)
+    if nxt is not None and lines[nxt].lstrip().startswith("}") and len(lines[nxt]) - len(lines[nxt].lstrip()) == ind:
+        e = nxt + 1
     return (s, e)
 
 
@@ -141,9 +157,11 @@ class Runtime:
 
 # ------------------------------------------------------------------ 한 job 실행 + 지표
 
-async def run_job(rt: Runtime, path: Path, goal: str = "explain", scope: str = "full") -> dict:
+async def run_job(rt: Runtime, path: Path, goal: str = "explain", scope: str = "full",
+                  extra: list[Path] | None = None) -> dict:
     t0 = time.time()
-    job = await _run_job(rt.llm, path.read_bytes(), path.name, goal=goal, scope=scope)
+    job = await _run_job(rt.llm, path.read_bytes(), path.name, goal=goal, scope=scope,
+                         files=[(x.name, x.read_bytes()) for x in extra or []])
     wall = time.time() - t0
     jid = job.job_id
     rt.jobs[jid] = job
@@ -207,20 +225,22 @@ async def run_job(rt: Runtime, path: Path, goal: str = "explain", scope: str = "
     }
 
 
-async def eval_valset(rt: Runtime, files: list[str] | None, scope: str = "full") -> list[dict]:
-    spec = json.loads((SETS / "valset.json").read_text())
+async def eval_valset(rt: Runtime, files: list[str] | None, scope: str = "full",
+                      spec_name: str = "valset.json", base: Path = VAL) -> list[dict]:
+    spec = json.loads((SETS / spec_name).read_text())
     out = []
     for f in spec["files"]:
         if files and f["file"] not in files:
             continue
-        path = VAL / f["file"]
-        src = ingest(path.read_bytes(), path.name)
+        path = (ROOT / "samples" / f["dir"] / f["file"]) if f.get("dir") else base / f["file"]
+        extra = [base / x for x in f.get("with") or []]   # 2단계: 함께 올리는 파일 (지시문 등)
+        src = ingest_many([(path.name, path.read_bytes(), False)] + [(x.name, x.read_bytes(), False) for x in extra])
         labels = [{**lab, "range": resolve_label(src.lines, lab)} for lab in f["labels"]]
         bad = [lab["name"] for lab in labels if not lab["range"]]
         print(f"[valset] {f['file']} ...", flush=True)
-        r = await run_job(rt, path, scope=scope)
+        r = await run_job(rt, path, scope=scope, extra=extra)
         if scope == "solve":
-            want = "solve" if f.get("type") == "todo" else "full"
+            want = "solve" if f.get("type") in ("todo", "question") else "full"
             r["scope_ok"] = r["scope_effective"] == want
             if r["scope_effective"] == "solve":   # 과제 해결 모드: task 개념 ↔ TODO 라벨(필수 라벨)만 비교
                 tasks = [c for c in r["concepts"] if c.get("role") == "task"]
@@ -241,13 +261,14 @@ async def eval_valset(rt: Runtime, files: list[str] | None, scope: str = "full")
     return out
 
 
-async def eval_edge(rt: Runtime, files: list[str] | None, scope: str = "full") -> list[dict]:
-    spec = json.loads((SETS / "edge.json").read_text())
+async def eval_edge(rt: Runtime, files: list[str] | None, scope: str = "full",
+                    spec_name: str = "edge.json", base: Path = EDGE) -> list[dict]:
+    spec = json.loads((SETS / spec_name).read_text())
     out = []
     for f in spec["files"]:
         if files and f["file"] not in files:
             continue
-        path = EDGE / f["file"]
+        path = base / f["file"]
         saved = {}
         for k, v in (f.get("settings") or {}).items():
             saved[k] = getattr(settings, k)
@@ -279,15 +300,17 @@ async def eval_edge(rt: Runtime, files: list[str] | None, scope: str = "full") -
 
 
 async def eval_grading(rt: Runtime, val_results: list[dict], repeat: int = 1, scope: str = "full",
-                       by_file: dict | None = None) -> list[dict]:
+                       by_file: dict | None = None, spec_name: str | None = None) -> list[dict]:
     """by_file: 파일 → job 결과. 여기서 새로 돌린 job도 채워서 구현 점검(eval_impl)이 다시 쓸 수 있게 한다."""
-    spec = json.loads((SETS / ("grading_gold_solve.json" if scope == "solve" else "grading_gold.json")).read_text())
+    spec = json.loads((SETS / (spec_name or ("grading_gold_solve.json" if scope == "solve" else "grading_gold.json"))).read_text())
     if by_file is None:
         by_file = {}
     by_file.update({r["file"]: r for r in val_results})
     out = []
     for it in spec["items"]:
         r = by_file.get(it["file"])
+        if r is None and spec_name:   # 다른 세트(글 과제 등)는 이번에 돌린 파일만 채점
+            continue
         if r is None:
             print(f"[grading] {it['file']}: valset 결과 없음 → job 실행", flush=True)
             r = await run_job(rt, VAL / it["file"], scope=scope)
@@ -557,7 +580,8 @@ def report_md(summary: dict, val: list[dict], edge: list[dict], grading: list[di
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", default="all", choices=["all", "valset", "edge", "grading", "none"])
+    # regression = all (valset 8 + edge 18 + 채점 정답 세트, solve면 구현 점검 정답 세트까지)
+    ap.add_argument("--set", default="all", choices=["all", "regression", "valset", "edge", "grading", "lang", "big", "text", "algo", "pdf", "none"])
     ap.add_argument("--scope", default="full", choices=["full", "solve"])
     ap.add_argument("--observe", nargs="*", default=[], help="라벨 없는 관찰용 파일 (튜닝에 쓰지 않음)")
     ap.add_argument("--files", nargs="*")
@@ -566,6 +590,8 @@ async def main() -> None:
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--grade-repeat", type=int, default=1)
     a = ap.parse_args()
+    if a.set == "regression":
+        a.set = "all"
     opts = {}
     for kv in a.opt:
         k, v = kv.split("=", 1)
@@ -587,6 +613,24 @@ async def main() -> None:
     for rep in range(a.repeat):
         if a.set in ("all", "valset"):
             all_val += await eval_valset(rt, a.files, a.scope)
+        if a.set == "lang":   # 1단계: 다른 코드 언어 21개 + 비정상 입력 3개
+            all_val += await eval_valset(rt, a.files, a.scope, "valset_lang.json", VAL_LANG)
+            all_edge += await eval_edge(rt, a.files, a.scope, "edge_lang.json", EDGE_LANG)
+        if a.set == "big":    # 1단계: 긴 과제 4개 (C·Java·JS)
+            all_val += await eval_valset(rt, a.files, a.scope, "valset_big.json", VAL_BIG)
+        if a.set == "text":   # 2단계: 글 과제 3개 + 지시문·코드 함께, 글 문제 채점 정답 세트
+            tv = await eval_valset(rt, a.files, a.scope, "valset_text.json", VAL_TEXT)
+            all_val += tv
+            all_grade += await eval_grading(rt, tv, a.grade_repeat, a.scope, spec_name="grading_gold_text.json")
+        if a.set == "algo":   # 2단계: 알고리즘 문제 9개 (번호 없는 글 문제, 코드 조각 포함) + 채점 정답 세트
+            av = await eval_valset(rt, a.files, a.scope, "valset_algo.json", VAL_ALGO)
+            all_val += av
+            all_grade += await eval_grading(rt, av, a.grade_repeat, a.scope, spec_name="grading_gold_algo.json")
+        if a.set == "pdf":    # 3단계: PDF 2개 + 비정상 PDF 3개 + 채점 정답 세트
+            pv = await eval_valset(rt, a.files, a.scope, "valset_pdf.json", VAL_PDF)
+            all_val += pv
+            all_edge += await eval_edge(rt, a.files, a.scope, "edge_pdf.json", EDGE_PDF)
+            all_grade += await eval_grading(rt, pv, a.grade_repeat, a.scope, spec_name="grading_gold_pdf.json")
         if a.set in ("all", "edge"):
             all_edge += await eval_edge(rt, a.files, a.scope)
         if a.set in ("all", "grading"):
@@ -598,7 +642,7 @@ async def main() -> None:
             all_obs += await eval_observe(rt, a.observe, a.scope)
     summary = summarize(all_val, all_edge, all_grade, all_impl, all_obs)
     meta = {"tag": a.tag, "started": started.isoformat(timespec="seconds"), "elapsed_s": round(time.time() - t0),
-            "model": settings.llm_model, "opts": {**opts, "scope": a.scope},
+            "model": _model_label(), "opts": {**opts, "scope": a.scope},
             "settings": settings.snapshot()}
     (outdir / "results.json").write_text(json.dumps({"meta": meta, "summary": summary, "valset": all_val, "edge": all_edge,
                                                      "grading": all_grade, "impl": all_impl, "observe": all_obs},
@@ -608,6 +652,13 @@ async def main() -> None:
     print("→", outdir / "report.md")
     await llm.aclose()
     rt.close()
+
+
+def _model_label() -> str:
+    """결과 파일에 남길 "공급자:모델" (주소는 저장소에 올리므로 남기지 않음)."""
+    from otp_ai.llm import active_provider, provider_model
+    p = active_provider()
+    return f"{p}:{provider_model(p)}"
 
 
 if __name__ == "__main__":

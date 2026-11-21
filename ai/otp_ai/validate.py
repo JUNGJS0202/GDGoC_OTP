@@ -12,14 +12,17 @@ BLOCK_TYPES = {"explain", "code_ref", "math", "pitfall", "check",
                "requirement", "io", "tools", "approach", "link"}          # 뒤 5개: 과제 해결 모드
 ROLES = {"task", "prereq"}
 CATEGORIES = ("requirement", "io", "steps", "caution")
-CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "핵심 단계", "caution": "주의점"}
-_CAT_ALIAS = {"requirement": "requirement", "requirements": "requirement", "요구사항": "requirement", "요구": "requirement",
+CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "핵심 단계", "caution": "주의점", "concept": "핵심 개념"}
+CATEGORIES_Q = ("requirement", "concept", "steps", "caution")   # 2단계: 글 문제(kind=question)의 루브릭 범주
+GENERAL_MAX_RATIO = 2 / 3                                         # 글 문제에서 일반 지식(basis=general) 포인트 상한
+_CAT_ALIAS = {"concept": "concept", "concepts": "concept", "핵심 개념": "concept", "개념": "concept", "theory": "concept",
+              "requirement": "requirement", "requirements": "requirement", "요구사항": "requirement", "요구": "requirement",
               "goal": "requirement", "io": "io", "입출력": "io", "shape": "io", "input_output": "io", "inputs": "io",
               "steps": "steps", "step": "steps", "핵심 단계": "steps", "단계": "steps", "approach": "steps", "algorithm": "steps",
               "caution": "caution", "주의점": "caution", "주의": "caution", "pitfall": "caution", "pitfalls": "caution",
               "edge_case": "caution", "warning": "caution"}
 _FENCE_CODE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
-KINDS = {"todo", "done", "theory"}
+KINDS = {"todo", "done", "theory", "question"}
 _RANGE_STR = re.compile(r"L?\s*(\d+)\s*(?:[-~–:,]|to)\s*L?\s*(\d+)|L?\s*(\d+)")
 
 
@@ -339,7 +342,17 @@ def normalize_lesson(obj: Any, concept: dict, n_lines: int, level: str, v: Verdi
                 continue
             blocks.append({"type": t, "text": text})
     have = {b["type"] for b in blocks}
-    if mode == "task":
+    if mode == "task" and concept.get("kind") == "question":   # 2단계: 글 문제 (io 블록 없음)
+        need = ["requirement", "approach"] + (["tools", "pitfall"] if level == "strict" else [])
+        missing = [t for t in need if t not in have]
+        if missing:
+            v.reasons.append(f"문제 풀이 레슨에 필수 블록이 없습니다: {', '.join(missing)} "
+                             "(순서: requirement → tools → approach → pitfall).")
+            v.failed_parts.add("lesson")
+        for t in ("tools", "pitfall"):
+            if t not in have and level != "strict":
+                v.absorbed.append(f"missing_block:{t}")
+    elif mode == "task":
         need = ["requirement", "io", "approach"] + (["tools", "pitfall"] if level == "strict" else [])
         missing = [t for t in need if t not in have]
         if missing:
@@ -389,6 +402,15 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.absorbed.append("drop_empty_point")
             continue
         r = parse_range(p.get("lines", p.get("range", p.get("line"))))
+        question = mode == "task" and concept.get("kind") == "question"
+        if question and (_txt(p.get("basis")).lower() == "general" or r is None):
+            # 2단계: 원문 밖 일반 지식. 줄은 문제 진술(개념 첫 범위)에 묶어 두고 basis로 구분한다
+            pt = {"text": text, "lines": list(concept["ranges"][0]), "basis": "general"}
+            cat = _CAT_ALIAS.get(_txt(p.get("category") or p.get("type")).lower().strip())
+            if cat:
+                pt["category"] = cat
+            points.append(pt)
+            continue
         if r is None:
             if level == "lenient":
                 r = tuple(concept["ranges"][0])
@@ -410,6 +432,8 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.failed_parts.add("rubric")
             continue
         pt = {"text": text, "lines": list(c)}
+        if question:
+            pt["basis"] = "source"
         cat = _CAT_ALIAS.get(_txt(p.get("category") or p.get("type")).lower().strip())
         if cat:
             pt["category"] = cat
@@ -426,17 +450,28 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
     if not (lo <= len(points) <= hi) and "rubric" not in v.failed_parts:
         v.reasons.append(f"유효한 루브릭 포인트가 {len(points)}개입니다. {max(lo, 3)}~5개가 필요합니다.")
         v.failed_parts.add("rubric")
+    cats = CATEGORIES_Q if concept.get("kind") == "question" else CATEGORIES
     if mode == "task" and points:
         if len(points) == 4 and not any("category" in p for p in points):
-            for p, cat in zip(points, CATEGORIES):   # 범주 없이 4개면 순서대로 붙임
+            for p, cat in zip(points, cats):   # 범주 없이 4개면 순서대로 붙임
                 p["category"] = cat
             v.absorbed.append("category_by_order")
         for p in points:
             p.setdefault("category", "steps")
-        missing = [CATEGORY_LABEL[c] for c in CATEGORIES if not any(p["category"] == c for p in points)]
+            if p["category"] not in cats:   # 글 문제에 io, 코드 TODO에 concept → 가까운 범주로
+                p["category"] = "concept" if p["category"] == "io" else "io" if p["category"] == "concept" else "steps"
+        missing = [CATEGORY_LABEL[c] for c in cats if not any(p["category"] == c for p in points)]
         if missing and "rubric" not in v.failed_parts:
             v.reasons.append(f"루브릭에 다음 범주의 포인트가 없습니다: {', '.join(missing)}. "
-                             "requirement / io / steps / caution 범주가 모두 1개 이상 있어야 합니다.")
+                             f"{' / '.join(cats)} 범주가 모두 1개 이상 있어야 합니다.")
+            v.failed_parts.add("rubric")
+    if mode == "task" and concept.get("kind") == "question" and points and "rubric" not in v.failed_parts:
+        n_gen = sum(p.get("basis") == "general" for p in points)
+        if n_gen == len(points):
+            v.reasons.append("모든 포인트가 일반 지식(basis=general)입니다. 문제 진술 줄을 근거로 하는 source 포인트가 1개 이상 있어야 합니다.")
+            v.failed_parts.add("rubric")
+        elif n_gen > len(points) * GENERAL_MAX_RATIO:
+            v.reasons.append(f"일반 지식(basis=general) 포인트가 {n_gen}/{len(points)}개로 너무 많습니다. 원문(문제 진술·지시문)을 근거로 하는 포인트를 늘리세요.")
             v.failed_parts.add("rubric")
     for i, p in enumerate(points, 1):
         p["id"] = f"p{i}"
@@ -493,11 +528,60 @@ def _is_cjk_ideograph(ch: str) -> bool:
     return 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0x3040 <= o <= 0x30FF
 
 
+_INLINE = re.compile(r"`([^`\n]+)`")
+# 대입(`a = b`, `x += 1`, 키워드 인자 `p=0.5`는 제외), 제어문(`for i in ...`, `return x`), 인자가 있는 호출(`f(x)`; `f()`·`f(...)`는 제외)
+_ASSIGN_CTRL = re.compile(r"[\w\])]\s*(?:[-+*/@%]|//)?=\s(?!=)|[\w\])]\s+(?:[-+*/@%]|//)?=(?!=)"
+                          r"|^\s*(?:return\s+\S|for\s+.+\s+in\s|while\s+\S|if\s+.+:)"
+                          r"|^\s*(?:if|for|while|switch)\s*\(|\w(?:\+\+|--)|\)\s*=>")   # 1단계: C 계열·JS
+_CALL = re.compile(r"\w\((?!\s*(?:\.\.\.)?\s*\))[^)]")
+_STMT = re.compile(f"{_ASSIGN_CTRL.pattern}|{_CALL.pattern}")
+
+
+def inline_code_kinds(text: str) -> tuple[int, int]:
+    """코드 블록 밖 인라인 코드 중 (문장처럼 보이는 것 수, 그중 대입·제어문 수). 호출만 있는 것은 뒤 숫자에 안 셈."""
+    rest = re.sub(r"```.*?```", " ", text, flags=re.S)
+    n = heavy = 0
+    for m in _INLINE.finditer(rest):
+        c = m.group(1)
+        if _ASSIGN_CTRL.search(c):
+            n += 1
+            heavy += 1
+        elif _CALL.search(c):
+            n += 1
+    return n, heavy
+
+
+def inline_code_statements(text: str) -> int:
+    """코드 블록 밖에서 문장처럼 보이는 인라인 코드 수 (대입·호출·제어문)."""
+    return inline_code_kinds(text)[0]
+
+
+def hint_leaks(text: str, limit: int) -> int:
+    """힌트가 정답 코드를 주는지: 문장 같은 인라인 코드가 limit개 이상이고 그중 대입·제어문이 있거나,
+    호출만이라도 limit+1개 이상이면 그 개수를 돌려준다 (아니면 0). 호출 이름 두어 개(`model(x)`, `.argmax(dim=1)`)는
+    무엇을 쓸지 알려 주는 정도라 통과시킨다. limit<=0이면 검사 안 함."""
+    if limit <= 0:
+        return 0
+    n, heavy = inline_code_kinds(text)
+    return n if (n >= limit and heavy >= 1) or n >= limit + 1 else 0
+
+
+def code_leak_lines(text: str) -> int:
+    """답변에 드러난 '코드 줄' 수: 코드 블록의 비어 있지 않은 줄 + 문장처럼 보이는 인라인 코드(대입·호출·제어문)."""
+    n = 0
+    for m in re.finditer(r"```[^\n]*\n?(.*?)```", text, re.S):
+        n += len([ln for ln in m.group(1).splitlines() if ln.strip()])
+    return n + inline_code_statements(text)
+
+
 def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     ok_bundles: list[dict] | None = None, keep: dict | None = None,
                     source_chars: set[str] | None = None,
-                    extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default") -> Verdict:
-    """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}."""
+                    extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default",
+                    hint_leak_limit: int = 0) -> Verdict:
+    """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}.
+    hint_leak_limit: 미완성 과제의 힌트 하나에 문장 같은 인라인 코드가 이만큼 이상(그중 대입·제어문 포함)이거나
+    호출만 limit+1개 이상이면 반려 (0이면 검사 안 함, hint_leaks 참고)."""
     v = Verdict(ok=False)
     if not isinstance(obj, dict):
         v.reasons.append("출력이 JSON 객체가 아닙니다.")
@@ -517,7 +601,7 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
     else:
         rubric = normalize_rubric(obj.get("rubric"), concept, lesson, n_lines, level, v, extra_allowed, mode)
         hints = normalize_hints(obj.get("hints"))
-    if concept.get("kind") == "todo" and not hints:
+    if concept.get("kind") in ("todo", "question") and not hints:
         v.absorbed.append("no_hints")
     if mode == "task" and 0 < len(hints) < 3:
         v.absorbed.append(f"hints_{len(hints)}")
@@ -535,6 +619,23 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
             else:
                 continue
             break
+        # 인라인 코드로 정답 줄을 그대로 주는 힌트 (예: `dx = probs / N`). 코드 블록 검사로는 못 잡는다.
+        if hint_leak_limit > 0 and "rubric" not in keep and "rubric" not in v.failed_parts:
+            for i, ht in enumerate(hints, 1):
+                n = hint_leaks(ht, hint_leak_limit)
+                if n:
+                    v.reasons.append(f"힌트 {i}에 정답 코드처럼 보이는 인라인 코드가 {n}개 있습니다 (예: `x = ...`). "
+                                     "코드 대신 무엇을 어떤 순서로 계산할지 말로 안내하세요.")
+                    v.failed_parts.add("rubric")
+                    break
+
+    # 2단계: 글 문제의 정답 유출 = 레슨·힌트에 채점 포인트(답의 핵심 문장)와 아주 비슷한 문장
+    if mode == "task" and concept.get("kind") == "question" and rubric["points"] and not keep:
+        leak = answer_leaks(lesson, hints, rubric["points"])
+        if leak:
+            v.reasons.append(f"레슨이나 힌트에 채점 포인트와 거의 같은 문장이 있습니다 (\"{leak[:40]}…\"). "
+                             "답의 핵심 문장은 쓰지 말고 무엇을 생각할지만 안내하세요.")
+            v.failed_parts.add("lesson")
 
     # 번들 간 중복 (새로 생성/재생성된 번들만 대상; 이미 노출된 번들은 수정하지 않음)
     if level != "lenient" and ok_bundles and rubric["points"] and "rubric" not in v.failed_parts:
@@ -611,3 +712,37 @@ def normalize_grade(obj: Any, rubric: dict) -> tuple[list[dict] | None, list[str
     mis = obj.get("misconceptions_hit") or []
     mis = [t for m in (mis if isinstance(mis, list) else [mis]) if (t := _txt(m))][:3]
     return [by_id[pid] for pid in ids], notes, mis
+
+
+ANSWER_LEAK_SIM = 0.72
+_SENT_SPLIT = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*|(?<=요\.)\s*|\n+")
+
+
+def answer_leaks(lesson: dict, hints: list[str], points: list[dict]) -> str | None:
+    """2단계: 레슨·힌트 문장 중 루브릭 포인트(채점 기준 = 답의 핵심)와 아주 비슷한 것이 있으면 그 문장.
+    requirement 범주(무엇을 묻는지)는 레슨의 requirement 블록과 겹치는 게 정상이라 제외."""
+    pts = [p["text"] for p in points if p.get("category") != "requirement" and len(p["text"]) >= 15]
+    if not pts:
+        return None
+    texts: list[str] = []
+    for b in lesson.get("blocks", []):
+        if b.get("type") == "requirement":
+            continue
+        for k in ("text", "note"):
+            if isinstance(b.get(k), str):
+                texts.append(b[k])
+        for st in b.get("steps") or []:
+            texts.append(str(st))
+        for it in b.get("items") or []:
+            if isinstance(it, dict):
+                texts.append(str(it.get("why") or ""))
+    texts += [str(h) for h in hints]
+    for t in texts:
+        for sent in _SENT_SPLIT.split(t):
+            sent = sent.strip()
+            if len(sent) < 15:
+                continue
+            if any(similarity(sent, q) >= ANSWER_LEAK_SIM for q in pts):
+                return sent
+    return None
+

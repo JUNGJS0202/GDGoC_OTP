@@ -167,7 +167,8 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
         if meta["concept"].get("genre") == "proof":
             return json.dumps(_proof_bundle(meta["concept"]), ensure_ascii=False)
         cats = {"lab": ("structure", "result", "error", "conclusion"), "reading": ("claim", "evidence", "accuracy", "evaluation"),
-                "case": ("issue", "rule", "application", "conclusion")}   # B·C단계: 유형별 범주 (레슨 모양은 데이터 분석과 같음)
+                "case": ("issue", "rule", "application", "conclusion"), "design": ("requirement", "structure", "constraint", "rationale"),
+                "proposal": ("coverage", "evidence", "feasibility", "clarity")}   # B·C·D단계: 유형별 범주 (레슨 모양은 데이터 분석과 같음)
         if meta["concept"].get("genre") in ("data",) + tuple(cats):
             b = _data_bundle(meta["concept"])
             s0, e0 = meta["concept"]["ranges"][0]

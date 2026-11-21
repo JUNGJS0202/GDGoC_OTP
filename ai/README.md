@@ -887,3 +887,17 @@ v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴
 
 **평가 (로컬 모델, 목업, 사용자 토론 발제문을 변형한 세트 — 저장소에 없음):** 읽기 8문항(답안 24): 맞는 답 7/8, 틀린 답 통과 0/16, 심은 왜곡(수치·인과 과장·한쪽만·원문에 없는 인용·근거 없는 단정) 16/16. 사례 3개(답안 9): 결론이 서로 반대인 맞는 답 5/6 통과, 근거 약한 답 통과 0/3.
 
+## v2 변경 사항 6: 설계·기획서·발표, 논문 PDF (ai-0.14.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 설계 프로파일 (`genre="design"`) | DB 스키마·논리회로·시스템 설계. 범주 requirement·structure·constraint·rationale(rationale은 문제가 이유를 물을 때만). 레슨·힌트에 CREATE TABLE 2개 이상, 명세와 같은 논리식, 맞는 다음 상태 식 전부가 있으면 반려(`full_schema`) | `Category`에 `constraint`·`rationale` |
+| 설계 점검 `design_check` (`otp_ai/design.py`) | DDL(CREATE TABLE) → 기본 키 없음·없는 테이블·열 참조. 문제의 Σm/∏M(+d) 명세 → 학생 식 진리표 검산. 카운터 문제의 세는 순서 → 다음 상태 식으로 한 바퀴, 자가 시작. 문제가 요구한 리셋 상태·자가 시작 확인이 답에 없으면 표시. 정답 식은 보여 주지 않음 | `CheckItem.id` `ddl_parse`·`ddl_pk`·`ddl_fk`·`logic_expr`·`logic_seq`·`logic_selfstart`·`fsm_reset` |
+| 기획서·발표 프로파일 (`genre="proposal"`) | 범주 coverage·evidence·feasibility·clarity. `outline`: 지침의 "포함할 항목: …"(없으면 기본 틀)과 초안 제목 줄 대조. 첨삭은 위치 지적까지(대필 금지) | `Category`에 `coverage`·`feasibility`·`clarity`, `CheckItem.id` `outline_items` |
+| 이슈 종류 | 설계·기획서 이슈 | `SubmissionIssue.type`에 `requirement`·`constraint`·`normalization`·`coverage`·`feasibility`·`clarity` |
+| PDF 추출 (논문) | '(cid:N)'만 나오는 쪽은 스캔으로, 세로 글자 제외, 띄어쓰기 글자 없이 붙은 라틴 단어만 글자 크기 비례로 다시 나눔(한글은 그대로), 가운데 간격 8pt 미만 줄은 2단으로 나누지 않음 | 없음 |
+| 읽기 `grounding` | 영어 원문 ↔ 한국어 요약처럼 언어가 다르면 글 겹침 경고(`grounding_sentences`)를 띄우지 않음 | 없음 |
+
+**백엔드·프론트 할 일:** ① 범주 이름: constraint 제약·최소화, rationale 설계 이유, coverage 지침 항목, feasibility 실현 가능성, clarity 구성·메시지 (structure는 실험 보고서와 같이 쓰므로 "구성·구조") ② 레슨 블록 제목: design은 requirement "설계 요구사항"·tools "쓸 설계 방법"·approach "설계 순서", proposal은 requirement "지침이 요구하는 것"·tools "쓸 구성 요소"·approach "작성 순서" ③ 이슈 종류 라벨(요구사항·제약·정규화·항목 누락·실현 가능성·명확성) ④ 설계 답안 입력창은 SQL·식을 그대로 붙여 넣을 수 있게 고정폭 글꼴 권장.
+
+**평가 (로컬 모델, 목업):** DB 설계 4개(직접 작성, `samples/valset_design`, 답안 12): 맞는 답 4/4, 심은 오류(다대다·2NF·FK·PK) 7/8. 교재 논리회로 4문제(답안 12, 저장소에 없음): 맞는 답 4/4, 심은 오류 8/8. 기획서·발표 지침 2개(발제문 변형, 답안 6): 맞는 답 2/2, 항목 누락·근거 없음 4/4. arXiv 논문 3편(Transformer·ResNet·BERT) 요약·비평(답안 18, 저장소에 없음): 맞는 답 4/6, 틀린 답 통과 0/12, 왜곡 12/12. **코딩 과제 회귀:** 코드 채점 정답 세트 15/17(기준선과 같음), 알고리즘·글 과제·PDF 채점 5/5·9/9·2/2, CAS 노트북·실제 PDF TODO 덮음 그대로 — 하락 없음.

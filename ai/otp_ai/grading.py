@@ -583,10 +583,12 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
 
 # ------------------------------------------------------------------ v2-0-4: 제출물 점검 (코드가 아닌 유형)
 
+_ASKS_REASON = re.compile(r"explain|why|justify|reason|rationale|이유|근거|설명|왜", re.I)
 ISSUE_TYPES = {"grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # A단계: 이슈 종류 (외국어 오류 종류 등)
                "number", "interpretation", "method", "assumption",                  # B단계: 데이터 분석
                "structure", "error", "unit", "conclusion",                          # B단계: 실험 보고서
-               "distortion", "omission", "citation", "evidence", "issue", "rule"}   # C단계: 읽기·사례 분석
+               "distortion", "omission", "citation", "evidence", "issue", "rule",   # C단계: 읽기·사례 분석
+               "requirement", "constraint", "normalization", "coverage", "feasibility", "clarity"}   # D단계: 설계·기획서
 SUBMIT_LEAK_HITS = 5     # 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 정답을 옮긴 것으로 봄
 _QUOTED = re.compile(r"(?:^|(?<=[\s(（:：,]))[\'‘\"“「]([^\'’\"”」]{12,})[\'’\"”」]")   # 여는 따옴표는 줄 처음·공백·괄호 뒤만
 
@@ -722,6 +724,10 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
         verdict = "looks_correct"   # 외국어: 문법·어휘·철자·뜻 오류가 없고 문체 취향 지적만 (A 실제 과제: 'I think' → 'I believe')
     if g.name in ("reading", "case") and verdict == "needs_work" and not issues and not any(d["ok"] is False for d in det):
         verdict = "looks_correct"   # C단계: 짚은 문제가 하나도 없는데 고칠 것 있음 (체크리스트 항목 트집만 남음)
+    if g.name == "design" and verdict == "needs_work" and not issues and not any(d["ok"] is False for d in det) \
+            and not _ASKS_REASON.search(_problem_text(src, concept)) \
+            and all(x["status"] == "ok" or x.get("category") in g.optional_cats for x in items):
+        verdict = "looks_correct"   # D단계: 문제가 이유를 묻지 않는데 '설계 이유' 항목만 지적 (D3 실측: 교재 회로 문제의 맞는 답 2개)
     if any(d["id"] == "target_lang" and d["ok"] is False for d in det):   # 목표 언어로 쓰지 않음
         verdict = "incomplete"
     if not text.strip():

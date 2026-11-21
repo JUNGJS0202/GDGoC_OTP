@@ -326,6 +326,13 @@ def _sentences(text: str) -> list[str]:
     return [x.strip() for x in re.split(r"(?<=[.!?。])\s+|(?<=다\.)\s*|\n+", text or "") if x.strip()]
 
 
+def _hangul_share(t: str) -> float:
+    """글자 중 한글 비율 (한글 + 라틴 문자만 셈)."""
+    ko = len(re.findall(r"[가-힣]", t))
+    la = len(re.findall(r"[A-Za-z]", t))
+    return ko / (ko + la) if ko + la else 0.0
+
+
 def grounding(src, concept: dict, text: str) -> list[dict]:
     """요약·비평 ↔ 원문: 원문에 없는 수치, 원문에 없는 인용, 원문 근거를 찾기 어려운 문장(확인 필요)."""
     from .validate import _NUM, numbers_in
@@ -347,6 +354,9 @@ def grounding(src, concept: dict, text: str) -> list[dict]:
     if _QUOTE.search(text):
         out.append({"id": "grounding_quotes", "ok": not quotes,
                     "text": "인용: " + (f"원문에서 찾을 수 없는 인용이 있어요 (\"{quotes[0][:30]}\")." if quotes else "인용이 원문과 같아요.")})
+    # 글 겹침은 같은 언어일 때만 (영어 논문을 한국어로 요약하면 글자 3-gram이 겹칠 수 없음 — D단계 논문 세트 실측)
+    if abs(_hangul_share(text) - _hangul_share(body)) > 0.5:
+        return out
     sg = _g3(body)
     sents = [s for s in _sentences(text) if len(re.sub(r"\s+", "", s)) >= 15]
     weak = [s for s in sents if len(_g3(s) & sg) / max(1, len(_g3(s))) < 0.25]
@@ -376,6 +386,83 @@ def case_facts(src, concept: dict, text: str) -> list[dict]:
              "text": f"사례 사실: 답에 사례의 구체적 사실이 {n}개 보여요." + ("" if ok else " 사례의 어떤 사실이 근거인지 인용해 보세요.")}]
 
 
+# ------------------------------------------------------------------ D단계: 설계 (DDL·논리식), 기획서 항목 (outline)
+_ASKS_SELFSTART = re.compile(r"self[- ]?start|자가\s*시작|자기\s*시동", re.I)
+_SHOWS_SELFSTART = re.compile(r"self[- ]?start|자가\s*시작|자기\s*시동|쓰지 않는 상태|사용하지 않는 상태|미사용|unused", re.I)
+_ASKS_RESET = re.compile(r"reset state|initial state|리셋 상태|초기 상태", re.I)
+_SHOWS_RESET = re.compile(r"reset|리셋|초기|initial|시작 상태|처음 상태|에서 시작", re.I)
+
+
+def design_check(src, concept: dict, text: str) -> list[dict]:
+    """설계 답: DDL이 있으면 구조(기본 키, 외래 키 대상), 문제가 Σm/∏M 명세를 주면 학생 식 검산. 정답은 보여 주지 않는다."""
+    from .design import check_expressions, check_sequence, ddl_problems, parse_ddl, sequence_spec
+    if not text.strip():
+        return []
+    out: list[dict] = []
+    if re.search(r"CREATE\s+TABLE", text, re.I):
+        tables = parse_ddl(text)
+        probs = ddl_problems(tables)
+        out.append({"id": "ddl_parse", "ok": bool(tables), "text": f"DDL: 테이블 {len(tables)}개를 읽었어요." if tables else "DDL을 읽지 못했어요."})
+        for pid in ("ddl_pk", "ddl_fk"):
+            mine = [t for i, t in probs if i == pid]
+            if tables:
+                out.append({"id": pid, "ok": not mine,
+                            "text": ("기본 키" if pid == "ddl_pk" else "외래 키") + ": " + ("; ".join(mine[:3]) if mine else "문제 없어요.")})
+    for ok, msg in check_expressions(_problem_text(src, concept), text):
+        out.append({"id": "logic_expr", "ok": ok, "text": "논리식 검산: " + msg + ("." if ok else ". 진리표로 다시 확인해 보세요.")})
+    prob = _problem_text(src, concept)
+    seq = check_sequence(prob, text)
+    asked_ss = bool(_ASKS_SELFSTART.search(prob))
+    sp = sequence_spec(prob)
+    unused = [format(k, f"0{len(sp.state)}b") for k in range(2 ** len(sp.state))
+              if format(k, f"0{len(sp.state)}b") not in sp.seq] if sp else []
+    shown_ss = bool(_SHOWS_SELFSTART.search(text)) or any(re.search(rf"(?<![01]){u}(?![01])", text) for u in unused)   # "101을 넣으면 …"
+    for cid, ok, msg in seq:   # 카운터: 세는 순서·자가 시작 (D3 실측: LLM이 틀린 N1을 놓침)
+        if cid == "logic_selfstart" and not shown_ss:
+            continue   # 확인 과정이 없으면 아래에서 '안 보임'으로만 (식이 자가 시작하는지는 알려 주지 않음)
+        out.append({"id": cid, "ok": ok, "text": "순서 회로: " + msg + ("." if ok else ". 상태 전이표로 다시 확인해 보세요.")})
+    # 문제가 요구한 요소가 답에 아예 없음 (D4 실측: 리셋 상태를 빼먹은 답, 자가 시작 확인을 안 한 답을 LLM이 가끔 통과)
+    if asked_ss and not shown_ss:
+        out.append({"id": "logic_selfstart", "ok": False, "text": "자가 시작: 문제가 요구한 확인 과정(쓰지 않는 상태가 어디로 가는지)이 답에 안 보여요."})
+    if _ASKS_RESET.search(prob):
+        ok = bool(_SHOWS_RESET.search(text))
+        out.append({"id": "fsm_reset", "ok": ok, "text": "리셋 상태: " + ("답에 있어요." if ok else "문제가 요구한 리셋(초기) 상태가 답에 안 보여요.")})
+    return out
+
+
+DEFAULT_PROPOSAL_ITEMS = ["문제 정의", "대상", "해결 방법", "차별점", "일정", "예산", "기대 효과"]
+_ITEMS_LINE = re.compile(r"(?:포함할|들어갈|필수|요구)\s*(?:항목|내용)\s*[:：]\s*(.+)")
+
+
+def proposal_items(problem: str) -> list[str]:
+    """지침의 요구 항목 ("포함할 항목: 문제 정의, 대상, …"). 없으면 기본 틀."""
+    m = _ITEMS_LINE.search(problem or "")
+    if not m:
+        return DEFAULT_PROPOSAL_ITEMS
+    body = re.split(r"\.(?:\s|$)", m.group(1))[0]   # 항목 목록은 그 문장 끝까지
+    items = [x.strip(" .()") for x in re.split(r"[,·/]|\s및\s", body) if x.strip(" .()")]
+    return items or DEFAULT_PROPOSAL_ITEMS
+
+
+def _item_key(item: str) -> list[str]:
+    """항목 이름에서 대조할 낱말 (예: '예산·자원' → ['예산', '자원'], '기대 효과' → ['기대 효과', '효과'])."""
+    words = [w for w in re.split(r"\s+", item) if len(w) >= 2]
+    return [item] + words
+
+
+def outline(src, concept: dict, text: str) -> list[dict]:
+    """기획서·발표 초안: 제목 줄(#, 번호, 짧은 줄, '슬라이드 n')과 지침 항목 대조. 제목에 없으면 빠진 항목."""
+    if not text.strip():
+        return []
+    items = proposal_items(_problem_text(src, concept))
+    heads = [ln.strip() for ln in text.splitlines()
+             if ln.strip() and (re.match(r"^\s*(#|\d+[.)]|[IVX]+[.)]|\[|슬라이드\s*\d+|slide\s*\d+)", ln, re.I) or len(ln.strip()) <= 20)]
+    blob = " ".join(heads)
+    missing = [it for it in items if not any(k in blob for k in _item_key(it))]
+    return [{"id": "outline_items", "ok": not missing,
+             "text": "지침 항목: " + (f"{len(items)}개를 모두 제목으로 다뤘어요." if not missing else f"{', '.join(missing)} 항목이 제목에 안 보여요.")}]
+
+
 CHECKERS: dict[str, Callable[..., list[dict]]] = {
     "basic": basic,
     "proof_shape": proof_shape,
@@ -383,6 +470,8 @@ CHECKERS: dict[str, Callable[..., list[dict]]] = {
     "lab_report": lab_report,
     "grounding": grounding,
     "case_facts": case_facts,
+    "design_check": design_check,
+    "outline": outline,
 }
 
 

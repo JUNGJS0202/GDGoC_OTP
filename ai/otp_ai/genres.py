@@ -36,6 +36,7 @@ class Genre:
     fix_words: int = 0                            # 답안 점검 댓글에 허용하는 '고친 표현' 길이(단어). 0이면 고친 문장 금지
     submit_leak_hits: int = 5                     # 답안 점검 댓글 한 문장에 '답에만 있는 3-gram'이 이만큼 이상이면 뺌
     block_labels: dict[str, str] = field(default_factory=dict)   # 화면의 레슨 블록 제목 (유형마다 다른 것만)
+    optional_cats: tuple[str, ...] = ()           # rubric_cats 중 없어도 되는 범주 (D단계: 설계 이유는 문제가 물을 때만)
 
 
 GENRES: dict[str, Genre] = {g.name: g for g in (
@@ -107,6 +108,27 @@ GENRES: dict[str, Genre] = {g.name: g for g in (
           leak_rules=("answer_sentence", "law_cite"), leak_cats=("application", "conclusion"),
           ask_rule="ASK_CASE_RULE", grade_note="CASE_GRADE_NOTE", checker="case_facts",
           submit_note="CASE_SUBMIT_NOTE", block_labels={"tools": "쓸 원칙·기준", "approach": "분석 순서"}),
+    # D단계: 설계 (DB·회로·시스템). 결정적 점검 = DDL 구조, 문제의 Σm/∏M 명세와 학생 논리식 검산
+    Genre("design", "설계", "question", "DESIGN_TASK_SYSTEM",
+          "설계 레슨", ("requirement", "tools", "approach"), "requirement → tools(설계 방법) → approach(설계 순서) → pitfall",
+          ("requirement", "structure", "constraint", "rationale"),
+          {"concept": "structure", "io": "structure", "steps": "structure", "caution": "constraint", "setup": "requirement",
+           "completeness": "requirement", "conclusion": "rationale"},
+          ("방향", "설계 방법", "설계 순서"), general_basis=True, general_max=0.8,
+          leak_rules=("answer_sentence", "full_schema"), leak_cats=("structure", "constraint"),
+          ask_rule="ASK_DESIGN_RULE", grade_note="DESIGN_GRADE_NOTE", checker="design_check",
+          submit_note="DESIGN_SUBMIT_NOTE", block_labels={"tools": "쓸 설계 방법", "approach": "설계 순서"},
+          optional_cats=("rationale",)),
+    # D단계: 기획서·제안서·발표. 결정적 점검 = 지침 항목 ↔ 초안 제목 대조
+    Genre("proposal", "기획서·발표", "question", "PROPOSAL_TASK_SYSTEM",
+          "기획서 레슨", ("requirement", "tools", "approach"), "requirement → tools(구성 요소) → approach(작성 순서) → pitfall",
+          ("coverage", "evidence", "feasibility", "clarity"),
+          {"requirement": "coverage", "concept": "coverage", "io": "coverage", "steps": "clarity", "caution": "feasibility",
+           "setup": "coverage", "completeness": "coverage", "conclusion": "clarity"},
+          ("방향", "구성", "작성 순서"), general_basis=True, general_max=0.8,
+          leak_rules=("answer_sentence",), leak_cats=("evidence", "feasibility"),
+          ask_rule="ASK_PROPOSAL_RULE", grade_note="PROPOSAL_GRADE_NOTE", checker="outline",
+          submit_note="PROPOSAL_SUBMIT_NOTE", block_labels={"tools": "쓸 구성 요소", "approach": "작성 순서"}),
 )}
 
 

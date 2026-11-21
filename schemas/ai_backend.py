@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.13.0"
+SCHEMA_VERSION = "ai-0.14.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -61,6 +61,8 @@ Category = Literal["requirement", "io", "steps", "caution", "concept",
                    "method", "assumption", "interpret", "limit",     # ai-0.12.0 데이터 분석(genre=data): 분석 방법 / 가정 확인 / 결과 해석 / 한계
                    "structure", "result", "error",                   # ai-0.12.0 실험 보고서(genre=lab): 보고서 구성 / 결과·비교 / 오차 분석 (+ conclusion)
                    "claim", "evidence", "accuracy", "evaluation",    # ai-0.13.0 읽기(genre=reading): 핵심 주장 / 근거 / 정확성(왜곡 없음) / 평가
+                   "constraint", "rationale",                        # ai-0.14.0 설계(genre=design): 제약·최소화 / 설계 이유 (+ requirement, structure)
+                   "coverage", "feasibility", "clarity",             # ai-0.14.0 기획서·발표(genre=proposal): 지침 항목 / 실현 가능성 / 구성·메시지 (+ evidence)
                    "issue", "rule", "application"]                   # ai-0.13.0 사례 분석(genre=case): 쟁점 / 기준 / 적용 (+ conclusion: 근거와 일관된 결론, 방향 무관)   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
                                                                          # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
@@ -505,6 +507,8 @@ class CheckItem(Model):
                                                  #  lab_units, lab_error_source
                                                  # ai-0.13.0: grounding_numbers(원문에 없는 수), grounding_quotes(원문에 없는 인용),
                                                  #  grounding_sentences(원문과 겹치지 않는 문장, ok=None), case_facts(사례 사실 인용, ok=True|None)
+                                                 # ai-0.14.0: ddl_parse, ddl_pk(기본 키 없음), ddl_fk(없는 테이블·열 참조), logic_expr(Σm/∏M 명세와 식 검산), logic_seq·logic_selfstart(카운터 세는 순서·자가 시작), fsm_reset(요구한 리셋 상태),
+                                                 #  outline_items(지침 항목 ↔ 초안 제목)
     ok: bool | None                              # None = 확인할 수 없음
     text: str
 
@@ -515,7 +519,8 @@ class SubmissionIssue(Model):
     type: Literal["grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # ai-0.10.0 (외국어 오류 종류 등)
                   "number", "interpretation", "method", "assumption",               # ai-0.12.0 데이터 분석
                   "structure", "error", "unit", "conclusion",                        # ai-0.12.0 실험 보고서
-                  "distortion", "omission", "citation", "evidence", "issue", "rule"] | None = None   # ai-0.13.0 읽기·사례
+                  "distortion", "omission", "citation", "evidence", "issue", "rule",   # ai-0.13.0 읽기·사례
+                  "requirement", "constraint", "normalization", "coverage", "feasibility", "clarity"] | None = None   # ai-0.14.0 설계·기획서
 
 
 class ProofStep(Model):

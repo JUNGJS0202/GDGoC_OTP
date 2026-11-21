@@ -40,3 +40,10 @@ samples/valset_reading_real/
 samples/valset_case_real/
 eval/sets/valset_reading_real.json
 eval/sets/valset_case_real.json
+# D단계: 교재 연습문제(논리회로)·발제문 변형(기획서)·arXiv 논문 세트: 올리지 않음
+samples/valset_logic_real/
+samples/valset_proposal_real/
+samples/valset_paper_real/
+eval/sets/valset_logic_real.json
+eval/sets/valset_proposal_real.json
+eval/sets/valset_paper_real.json

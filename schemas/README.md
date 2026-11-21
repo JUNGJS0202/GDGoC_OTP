@@ -44,6 +44,7 @@ v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.
 | 0.11.0 | 1·6 | 실제 사진 받아쓰기(v2-1). 필드는 그대로이고 값만 늘어남: 받아쓴 쪽의 첫 줄이 `"[확인 필요] …"`일 수 있음(교차 확인에 걸린 쪽), `Source.meta.documents[]`에 `ocr_rotations`·`ocr_agreement`·`ocr_retried`·`ocr_suspect`. `LLMCallRecord.purpose`에 `ocr_orient` |
 | 0.12.0 | 0·2·3·5 | 데이터 분석·실험 보고서(B단계). `Concept.ops`(문항이 요구하는 계산), `Rubric.calc`(+`CalcResult`, `CalcValue`: 우리 코드가 데이터로 계산한 결과, 학생에게 보여 주지 않음). `Category`에 `method`·`assumption`·`interpret`·`limit`(data), `structure`·`result`·`error`(lab, + `conclusion`). `SubmissionIssue.type`에 `number`·`interpretation`·`method`·`assumption`·`structure`·`error`·`unit`·`conclusion`. `CheckItem.id`에 `data_numbers`·`lab_*` |
 | 0.13.0 | 0·5 | 읽기·사례 분석(C단계). `Category`에 `claim`·`evidence`·`accuracy`·`evaluation`(reading), `issue`·`rule`·`application`(case, + `conclusion`). `SubmissionIssue.type`에 `distortion`·`omission`·`citation`·`evidence`·`issue`·`rule`. `CheckItem.id`에 `grounding_*`·`case_facts` |
+| 0.14.0 | 0·5 | 설계·기획서(D단계). `Category`에 `constraint`·`rationale`(design, + `requirement`·`structure`), `coverage`·`feasibility`·`clarity`(proposal, + `evidence`). `SubmissionIssue.type`에 `requirement`·`constraint`·`normalization`·`coverage`·`feasibility`·`clarity`. `CheckItem.id`에 `ddl_parse`·`ddl_pk`·`ddl_fk`·`logic_expr`·`logic_seq`·`logic_selfstart`·`fsm_reset`·`outline_items` |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 

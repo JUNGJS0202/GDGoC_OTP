@@ -252,3 +252,26 @@ def test_reading_case_bundle_and_check_match_contract(llm_and_calls, genre):
     S.Bundle.model_validate({"lesson": b["lesson"], "rubric": b["rubric"], "hints": b["hints"]})
     r = S.SubmissionCheck.model_validate(asyncio.run(check_submission(llm, src, c, b["rubric"], "참여 기업의 95%가 제도를 유지했다.", job_id="j")))
     assert any(x.id.startswith(("grounding_", "case_facts")) for x in r.deterministic)
+
+
+@pytest.mark.parametrize("genre", ["design", "proposal"])
+def test_design_proposal_bundle_and_check_match_contract(llm_and_calls, genre):
+    """ai-0.14.0: 설계(requirement·structure·constraint·rationale, ddl_*·logic_expr)·기획서(coverage·evidence·feasibility·clarity, outline_items)."""
+    from otp_ai import check_submission
+    from otp_ai.generate import generate_bundle
+    from otp_ai.ingest.source import ingest_many
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_genre_d import DDL_OK
+    llm, _ = llm_and_calls
+    task = ("# DB 과제\n\n## 문항 1\n도서관 대출 스키마를 설계하시오.\n" if genre == "design"
+            else "# 발표\n\n## 문항 1\n슬라이드 개요를 쓰시오. 포함할 항목: 문제 제기, 정책 제안, 결론.\n")
+    src = ingest_many([("a.md", task.encode(), False)])
+    i = next(k for k, ln in enumerate(src.lines, 1) if ln == "## 문항 1")
+    c = {"id": "c1", "order": 1, "name": "문항", "summary": "s", "kind": "question", "role": "task", "ranges": [[i, i + 1]],
+         "genre": genre, "needs": [], "used_by": []}
+    b, _, _ = asyncio.run(generate_bundle(llm, src, c, [c], "explain", None, [], "j"))
+    S.Bundle.model_validate({"lesson": b["lesson"], "rubric": b["rubric"], "hints": b["hints"]})
+    ans = DDL_OK.replace("book(isbn))", "books(isbn))") if genre == "design" else "슬라이드 1. 문제 제기\n내용\n슬라이드 2. 결론\n내용"
+    r = S.SubmissionCheck.model_validate(asyncio.run(check_submission(llm, src, c, b["rubric"], ans, job_id="j")))
+    want = "ddl_fk" if genre == "design" else "outline_items"
+    assert any(x.id == want and x.ok is False for x in r.deterministic)

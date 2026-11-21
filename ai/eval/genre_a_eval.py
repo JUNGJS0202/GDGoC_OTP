@@ -38,7 +38,10 @@ SETS = {"proof": ("valset_proof.json", "valset_proof"), "language": ("valset_lan
         # B단계: 데이터 분석 (과제 글 + 공개 데이터 파일, 답안은 make_answers.py가 계산으로 만든 것)
         "data": ("valset_data.json", "valset_data"), "lab": ("valset_lab.json", "valset_lab"),
         # C단계: 사용자 토론 발제문을 변형한 읽기·사례 (git 제외)
-        "reading_real": ("valset_reading_real.json", "valset_reading_real"), "case_real": ("valset_case_real.json", "valset_case_real")}
+        "reading_real": ("valset_reading_real.json", "valset_reading_real"), "case_real": ("valset_case_real.json", "valset_case_real"),
+        # D단계: DB 설계(직접 작성), 논리회로(교재 연습문제), 기획서·발표(발제문 변형), 논문 읽기(arXiv) — 마지막 셋은 git 제외
+        "design": ("valset_design.json", "valset_design"), "logic_real": ("valset_logic_real.json", "valset_logic_real"),
+        "proposal_real": ("valset_proposal_real.json", "valset_proposal_real"), "paper_real": ("valset_paper_real.json", "valset_paper_real")}
 
 # 증명: 틀린 이유를 짚었는지 (점검 글 전체에서 찾음)
 FLAW_PAT = {
@@ -73,7 +76,11 @@ def load_items(set_name: str):
     items = []
     for f in spec["files"]:
         path = ROOT / "samples" / d / f["file"]
-        src = ingest(path.read_bytes(), path.name)
+        if f.get("docs"):   # D단계 논문 읽기: 과제 글 + 첨부 PDF를 한 자료로 (업로드에서 파일 여러 개를 함께 올린 것과 같음)
+            names = [f["file"]] + f["docs"]
+            src = ingest_many([(n, (ROOT / "samples" / d / n).read_bytes(), False) for n in names])
+        else:
+            src = ingest(path.read_bytes(), path.name)
         for i, lab in enumerate(f["labels"], 1):
             rng = resolve_label(src.lines, lab)
             c = {"id": f"c{i}", "name": lab["name"], "summary": lab["name"], "kind": "question", "role": "task",
@@ -199,7 +206,8 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
         for _, p in pl:
             by[p["type"]].append(p["found"])
         L += [{"data": "## 데이터 분석 답안 점검", "lab": "## 실험 보고서 초안 점검", "reading_real": "## 읽기 답안 점검",
-               "case_real": "## 사례 분석 답안 점검"}.get(set_name, "## 외국어 답안 점검"), "",
+               "case_real": "## 사례 분석 답안 점검", "design": "## 설계 답안 점검", "logic_real": "## 회로 설계 답안 점검",
+               "proposal_real": "## 기획서·발표 초안 점검", "paper_real": "## 논문 읽기 답안 점검"}.get(set_name, "## 외국어 답안 점검"), "",
               f"- 심은 오류 탐지: {sum(p['found'] for _, p in pl)}/{len(pl)}",
               "- 종류별: " + ", ".join(f"{k} {sum(v)}/{len(v)}" for k, v in sorted(by.items())),
               f"- 깨끗한 답안의 문법·철자 지적(오탐 후보): {sum(r['fp_issues'] or 0 for r in rows if r['answer'] == 'clean')}개 / "

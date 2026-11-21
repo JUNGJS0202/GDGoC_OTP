@@ -20,7 +20,8 @@ CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "�
                   "method": "분석 방법", "assumption": "가정 확인", "interpret": "결과 해석", "limit": "한계",
                   "structure": "보고서 구성", "result": "결과·비교", "error": "오차 분석",
                   "claim": "핵심 주장", "evidence": "근거", "accuracy": "정확성", "evaluation": "평가",
-                  "issue": "쟁점", "rule": "기준", "application": "적용"}
+                  "issue": "쟁점", "rule": "기준", "application": "적용",
+                  "constraint": "제약·최적화", "rationale": "설계 이유", "coverage": "요구 항목", "feasibility": "실현 가능성", "clarity": "구성·메시지"}
 #   setup·completeness·conclusion: 증명(A단계), method·assumption·interpret·limit: 데이터 분석(B단계)
 CATEGORIES_Q = ("requirement", "concept", "steps", "caution")   # 2단계: 글 문제 (genres.GENRES["question"]과 같음, 호환용)
 GENERAL_MAX_RATIO = 2 / 3                                         # 글 문제에서 일반 지식(basis=general) 포인트 상한 (유형별: Genre.general_max)
@@ -41,7 +42,10 @@ _CAT_ALIAS = {"concept": "concept", "concepts": "concept", "핵심 개념": "con
               "claim": "claim", "claims": "claim", "핵심 주장": "claim", "주장": "claim", "evidence": "evidence", "근거": "evidence",
               "accuracy": "accuracy", "정확성": "accuracy", "evaluation": "evaluation", "평가": "evaluation", "critique": "evaluation",
               "비평": "evaluation", "issue": "issue", "issues": "issue", "쟁점": "issue", "rule": "rule", "rules": "rule", "기준": "rule",
-              "원칙": "rule", "application": "application", "analysis": "application", "적용": "application"}
+              "원칙": "rule", "application": "application", "analysis": "application", "적용": "application",
+              "constraint": "constraint", "constraints": "constraint", "제약": "constraint", "normalization": "constraint",
+              "rationale": "rationale", "이유": "rationale", "근거 이유": "rationale", "coverage": "coverage", "항목": "coverage",
+              "feasibility": "feasibility", "실현 가능성": "feasibility", "clarity": "clarity", "구성": "clarity", "명확성": "clarity"}
 
 
 def _cat(raw: object, concept: dict) -> str | None:
@@ -512,10 +516,10 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             p.setdefault("category", "steps")
             if p["category"] not in cats:   # 글 문제에 io, 코드 TODO에 concept → 가까운 범주로 (유형 프로파일)
                 p["category"] = g.cat_remap.get(p["category"], "steps")
-        missing = [CATEGORY_LABEL[c] for c in cats if not any(p["category"] == c for p in points)]
+        missing = [CATEGORY_LABEL[c] for c in cats if c not in g.optional_cats and not any(p["category"] == c for p in points)]
         if missing and "rubric" not in v.failed_parts:
             v.reasons.append(f"루브릭에 다음 범주의 포인트가 없습니다: {', '.join(missing)}. "
-                             f"{' / '.join(cats)} 범주가 모두 1개 이상 있어야 합니다.")
+                             f"{' / '.join(c for c in cats if c not in g.optional_cats)} 범주가 모두 1개 이상 있어야 합니다.")
             v.failed_parts.add("rubric")
     if mode == "task" and g.general_basis and points and "rubric" not in v.failed_parts:
         n_gen = sum(p.get("basis") == "general" for p in points)
@@ -709,6 +713,18 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
         if hit:
             v.reasons.append(f"레슨이나 힌트에 데이터로 계산한 결과 값이 있습니다 ({hit[0]} ≈ {hit[1]}). 값과 결론은 학생이 계산하게 하고, "
                              "방법과 순서만 안내하세요.")
+            v.failed_parts.add(lk_part)
+    # D단계: 설계 — 완성 스키마(CREATE TABLE 2개 이상), 최종 논리식(문제 명세와 같은 식)
+    if mode == "task" and "full_schema" in g.leak_rules:
+        texts = lk + [b.get("text", "") for b in (lesson if "lesson" not in keep else {"blocks": []}).get("blocks", [])
+                      if b.get("type") == "requirement" and isinstance(b.get("text"), str)]
+        n_create = sum(len(re.findall(r"CREATE\s+TABLE", t, re.I)) for t in texts)
+        from .design import check_expressions, check_sequence
+        sol = [ok for t in texts for ok, _ in check_expressions(problem, t) if ok]
+        sol += [ok for t in texts for cid, ok, _ in check_sequence(problem, t) if cid == "logic_seq" and ok]   # 맞는 다음 상태 식 전부
+        if n_create >= 2 or sol:
+            v.reasons.append("레슨이나 힌트에 완성된 설계가 있습니다 (" + ("CREATE TABLE 여러 개" if n_create >= 2 else "정답 논리식")
+                             + "). 설계 방법과 순서만 안내하세요.")
             v.failed_parts.add(lk_part)
     # C단계: 사례 분석 — 원문에 없는 법령 조문 번호 (지어낸 조문 위험)
     if mode == "task" and "law_cite" in g.leak_rules:

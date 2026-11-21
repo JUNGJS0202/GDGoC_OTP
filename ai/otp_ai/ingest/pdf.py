@@ -11,6 +11,7 @@ pymupdf는 AGPL이라 쓰지 않는다(AI_v1 계획 정정 7).
 - 머리말·꼬리말: 여러 페이지의 위·아래 끝에 같은 글(숫자 무시)이 반복되면 지움. 쪽 번호만 있는 줄도 지움
 - 줄 끝 하이픈 연결: `algo-` + `rithm` → `algorithm` (영문 소문자로 이어질 때만, 코드 줄은 제외)
 - 텍스트 레이어 확인: 글자가 거의 없는 페이지가 절반 이상이면 E_PDF_NO_TEXT (스캔본 → 4단계)
+  (v2: 글자 층이 '(cid:N)'로만 나오는 쪽 — 글꼴에 문자 대응표가 없는 PDF — 도 글자 없는 쪽으로 셈)
 """
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ def _mono_cell(words: list[dict]) -> float | None:
 
 
 X_TOL = 3.0   # pdfplumber extract_words의 기본 x_tolerance: 이 간격 이하는 같은 단어로 본다
+X_TOL_RATIO = 0.15   # 단어 경계: 글자 크기 × 이 비율보다 넓으면 띄어 씀 (10pt면 1.5pt)
+GUTTER_MIN = 8.0     # 2단 편집의 단 사이 여백 최소 폭(pt). 이보다 좁은 가운데 간격은 한 줄 안의 띄어쓰기
 
 
 def _space_between(a: dict, b: dict, spaces: list[tuple[float, float, float]]) -> bool:
@@ -86,7 +89,10 @@ def _group_lines(words: list[dict], mono_cw: float | None = None,
                 cw = mono_cw or max(1.0, (a["x1"] - a["x0"]) / max(1, len(a["text"])))
                 parts.append(" " * round(gap / cw) + b["text"])
             else:
-                glued = gap <= 0.15 * size or (gap <= X_TOL and not _space_between(a, b, spaces))
+                glued = gap <= 0.15 * size or (gap <= X_TOL and not _space_between(a, b, spaces)
+                                                and not (a.get("tight") and a.get("fontname") == b.get("fontname")
+                                                         and a["text"][-1:].isascii() and b["text"][:1].isascii()))
+                # (한글 음절 사이는 예전 규칙: 공백 글자가 있어야 띄움 — 단어를 다시 나눈 쪽에서도 한글은 붙임)
                 parts.append(("" if glued else " ") + b["text"])
         text = "".join(parts)
         if not mono:   # 문장 부호 앞 공백 ("입니다 ." → "입니다."): PDF가 마침표를 따로 찍은 경우
@@ -104,6 +110,17 @@ def _columns(words: list[dict], width: float) -> list[list[dict]]:
     row = lambda w: round(w["top"] / 2)   # 2pt 단위로 같은 줄
     rows = {row(w) for w in words}
     cross_rows = {row(w) for w in words if w["x0"] < mid - 3 and w["x1"] > mid + 3}
+    # v2: 가운데 양쪽 단어 사이가 보통 띄어쓰기만큼 좁아도 가로지르는 줄 (단어를 글자 크기 비례로 나누면 가운데에 단어 경계가 생김).
+    # 실제 2단 사이 여백은 GUTTER_MIN보다 넓다.
+    by_row: dict[int, list[dict]] = {}
+    for w in words:
+        by_row.setdefault(row(w), []).append(w)
+    for r, ws in by_row.items():
+        ws = sorted(ws, key=lambda w: w["x0"])
+        for a, b in zip(ws, ws[1:]):
+            if a["x1"] <= mid + 3 and b["x0"] >= mid - 3 and b["x0"] - a["x1"] < GUTTER_MIN:
+                cross_rows.add(r)
+                break
     body = [w for w in words if row(w) not in cross_rows]
     left = [w for w in body if w["x1"] <= mid + 3]
     right = [w for w in body if w["x0"] >= mid - 3]
@@ -121,7 +138,16 @@ def _line_x1(ln: _Line, words: list[dict]) -> float:
 
 
 def _page_lines(page) -> tuple[list[_Line], int]:
+    # v2: 세로로 찍힌 글자(arXiv 왼쪽 여백 표식 등)는 본문 줄에 끼어들어 빼고, 단어가 붙은 쪽은 글자 크기에 비례한 간격으로 다시 나눔
+    # (기본 x_tolerance 3pt는 글자 간격이 좁은 PDF에서 단어를 붙여 버림: 'Thedominantsequencetransduction…')
+    page = page.filter(lambda o: o.get("object_type") != "char" or o.get("upright", True))
     words = page.extract_words(extra_attrs=["fontname", "size"], keep_blank_chars=False, use_text_flow=False)
+    glued = [w for w in words if len(re.sub(r"[^A-Za-z]", "", w["text"])) >= 18 and re.fullmatch(r"[A-Za-z.,;:()'-]+", w["text"])]
+    if glued:   # 영어 글자 18개 넘게 붙은 단어 = 글자 간격이 좁아 단어가 붙은 쪽 → 그 쪽만 다시 나눔 (다른 PDF는 그대로)
+        words = page.extract_words(extra_attrs=["fontname", "size"], keep_blank_chars=False, use_text_flow=False,
+                                   x_tolerance_ratio=X_TOL_RATIO)
+        for w in words:
+            w["tight"] = True   # 이 쪽은 공백 글자 없이 좁은 간격이 단어 경계 → _group_lines가 다시 붙이지 않게
     n_chars = sum(len(w["text"]) for w in words)
     out: list[_Line] = []
     mono_cw = _mono_cell(words)
@@ -214,8 +240,8 @@ def pdf_lines(raw: bytes, max_pages: int) -> tuple[list[str], list[tuple[int, in
                 lines, n_chars = _page_lines(page)
             except Exception:   # 페이지 하나가 깨져도 나머지는 읽는다
                 lines, n_chars = [], 0
-            if n_chars < MIN_PAGE_CHARS:
-                empty += 1
+            if n_chars < MIN_PAGE_CHARS or _cid_garbage(lines):
+                empty += 1   # 글꼴에 문자 대응표가 없어 '(cid:12)'로만 나오는 쪽도 글자 없는 쪽 (스캔처럼 받아씀)
             pages.append(lines)
     if empty * 2 >= n_pages:
         raise PdfError("E_PDF_NO_TEXT", f"글자를 읽을 수 있는 페이지가 거의 없습니다 ({n_pages - empty}/{n_pages}쪽). "
@@ -244,3 +270,14 @@ def pdf_lines(raw: bytes, max_pages: int) -> tuple[list[str], list[tuple[int, in
 
 def is_page_head(line: str) -> bool:
     return bool(_PAGE_HEAD_RE.match(line))
+
+
+_CID = re.compile(r"\(cid:\d+\)")
+
+
+def _cid_garbage(lines: list) -> bool:
+    """쪽 글의 절반 이상이 '(cid:N)' 덩어리 (pdfplumber가 글꼴 문자 대응표를 못 찾음)."""
+    t = "".join(getattr(x, "text", x) for x in lines)
+    if not t:
+        return False
+    return len("".join(_CID.findall(t))) >= 0.5 * len(t)

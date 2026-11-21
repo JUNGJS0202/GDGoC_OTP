@@ -71,6 +71,7 @@ class OcrDoc:
     agreement: list[float | None] = field(default_factory=list)   # v2-1: 교차 확인 일치율 (페이지별, 확인 안 했으면 None)
     retried: int = 0                               # v2-1: 교차 확인에 걸려 다시 받아쓴 쪽 수
     suspect: list[int] = field(default_factory=list)   # v2-1: 다시 받아써도 일치율이 낮은 쪽 (1부터) → [확인 필요] 줄
+    photo: bool = False                            # 사진 여러 장을 합친 PDF (merge_photos) → 쪽마다 방향 판별
 
 
 async def transcribe_image(llm: LLM, png: bytes, *, figure: bool, job_id: str | None, label: str, hint: str = "") -> str:
@@ -197,6 +198,7 @@ async def transcribe_inputs(llm: LLM, items: list[tuple[str | None, bytes, bool]
                     if e.code != "E_PDF_NO_TEXT":
                         continue
                     doc, pages = OcrDoc("scan"), IM.pdf_page_images(raw, settings.max_pdf_pages)
+                    doc.photo = IM.is_photo_pdf(raw)   # 사진 묶음 PDF: 쪽마다 방향 판별
             elif ext in (".docx", ".pptx"):   # v2-0-3: 오피스 문서 속 그림 (글은 office.py가 직접 읽음)
                 if not use_figs:
                     continue
@@ -222,7 +224,7 @@ async def transcribe_inputs(llm: LLM, items: list[tuple[str | None, bytes, bool]
             label = (f"슬라이드 {pg.page} 그림 {pg.index}" if ext == ".pptx" else f"그림 {pg.index}" if ext == ".docx"
                      else f"{pg.page}쪽" + (f" 그림 {pg.index}" if doc.kind == "figures" else ""))
             png = pg.png
-            if doc.kind == "image" and settings.ocr_orient:   # v2-1: 휴대폰 사진은 옆으로·거꾸로 찍힌 것이 많음
+            if (doc.kind == "image" or doc.photo) and settings.ocr_orient:   # v2-1: 휴대폰 사진은 옆으로·거꾸로 찍힌 것이 많음
                 rot = await detect_rotation(llm, png, job_id=job_id)
                 doc.rotations.append(rot or 0)
                 if rot:

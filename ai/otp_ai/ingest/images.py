@@ -314,3 +314,56 @@ def original_image(raw: bytes, name: str, page: int | None = None, fig: int | No
     if ext == ".pptx" and fig:
         return next((f.png for f in pptx_figures(raw, max_figures=10_000) if (f.page, f.index) == (page, fig)), None)
     return None
+
+
+
+# ------------------------------------------------------------------ v2: 사진 여러 장 → PDF 한 개 (사용자 결정 2026-11-21)
+PHOTO_PDF_TITLE = "OTP 사진 묶음"     # 이 제목의 PDF는 쪽마다 방향 판별을 한다 (휴대폰 사진이라 옆·거꾸로가 많음)
+PHOTO_PDF_SIDE = 2000                 # 합칠 때 긴 변 (받아쓰기는 MAX_SIDE로 다시 줄임; 30장 ≈ 14MB로 PDF 20MB 제한 안)
+PHOTO_PDF_DPI = 180                   # 150dpi로 그리면 긴 변 약 1667px → MAX_SIDE
+
+
+def merge_photos(items: list[tuple[str | None, bytes, bool]]) -> list[tuple[str | None, bytes, bool]]:
+    """올린 파일 중 이미지가 2장 이상이면 올린 순서대로 PDF 한 개("사진 N장.pdf")로 합쳐 첫 이미지 자리에 둔다.
+    과제 하나의 파일 수 제한에서 사진 묶음은 한 개로 센다. EXIF 방향은 합치기 전에 적용한다.
+    열 수 없는 이미지는 합치지 않고 그대로 둔다(뒤의 ingest가 원인 코드로 실패시킴)."""
+    from PIL import Image, ImageOps
+    idx = [i for i, (n, raw, _) in enumerate(items) if raw is not None and is_image_name(n)]
+    if len(idx) < 2:
+        return items
+    pages, used = [], []
+    for i in idx:
+        try:
+            im = Image.open(io.BytesIO(items[i][1]))
+            im.load()
+            im = ImageOps.exif_transpose(im).convert("RGB")
+        except Exception:
+            continue
+        im.thumbnail((PHOTO_PDF_SIDE, PHOTO_PDF_SIDE))
+        pages.append(im)
+        used.append(i)
+    if len(pages) < 2:
+        return items
+    buf = io.BytesIO()
+    pages[0].save(buf, "PDF", save_all=True, append_images=pages[1:], resolution=PHOTO_PDF_DPI, quality=80,
+                  title=PHOTO_PDF_TITLE)
+    merged = (f"사진 {len(pages)}장.pdf", buf.getvalue(), False)
+    out = []
+    for i, it in enumerate(items):
+        if i == used[0]:
+            out.append(merged)
+        elif i not in used:
+            out.append(it)
+    return out
+
+
+def is_photo_pdf(raw: bytes) -> bool:
+    try:
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(raw)
+        try:
+            return (doc.get_metadata_dict() or {}).get("Title") == PHOTO_PDF_TITLE
+        finally:
+            doc.close()
+    except Exception:
+        return False

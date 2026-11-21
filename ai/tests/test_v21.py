@@ -135,3 +135,24 @@ def test_switches_off(monkeypatch):
     llm = Scripted([], [GOOD], GOOD)
     d = _run(llm)
     assert llm.calls == ["ocr"] and d.rotations == [] and d.agreement == []
+
+
+def test_merge_photos_into_one_pdf():
+    """사진 여러 장은 올린 순서대로 PDF 한 개로 합쳐 파일 하나로 센다 (한 장이면 그대로)."""
+    one = [("p.jpg", _jpeg(400, 300, 6), False)]
+    assert IM.merge_photos(one) == one
+    items = [("안내.md", b"# hw", False), ("a.jpg", _jpeg(400, 300, 6), False), ("b.png", IM.image_file_pages(_jpeg(300, 400))[0].png, False),
+             ("code.py", b"x = 1", False), ("c.jpg", _jpeg(500, 500), False)]
+    out = IM.merge_photos(items)
+    assert [n for n, _, _ in out] == ["안내.md", "사진 3장.pdf", "code.py"]
+    pdf = out[1][1]
+    assert IM.is_photo_pdf(pdf) and not IM.is_photo_pdf(b"%PDF-1.4 broken")
+    pages = IM.pdf_page_images(pdf, 70)
+    assert len(pages) == 3 and pages[0].height > pages[0].width   # EXIF 회전 적용됨 (400×300 → 세로)
+
+
+def test_photo_pdf_pages_get_orientation():
+    pdf = IM.merge_photos([("a.jpg", _jpeg(400, 300), False), ("b.jpg", _jpeg(300, 500), False)])[0][1]   # 같은 쪽이면 한 번만 받아씀
+    llm = Scripted(["2", "2", "1", "1"], [GOOD, GOOD], GOOD[100:400])
+    d = asyncio.run(ocr.transcribe_inputs(llm, [("사진 2장.pdf", pdf, False)]))["사진 2장.pdf"]
+    assert d.kind == "scan" and d.photo and d.rotations == [90, 0]

@@ -15,8 +15,9 @@ COPY backend/requirements.txt backend/requirements.txt
 RUN pip install -r backend/requirements.txt
 
 # 2) AI 모듈을 패키지로 설치하고 소스는 지운다 (site-packages에 들어감)
+#    [api]: Claude 공급자용 anthropic 패키지 (GPT·로컬은 httpx로 충분)
 COPY ai/ /tmp/ai/
-RUN pip install /tmp/ai && rm -rf /tmp/ai
+RUN pip install "/tmp/ai[api]" && rm -rf /tmp/ai
 
 # 3) 앱 코드
 COPY backend/ backend/

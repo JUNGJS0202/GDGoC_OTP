@@ -21,6 +21,23 @@
   /* 색 — 선택된 탭 */
   --c-black: #111318;
 
+  /* 색 — 상태 (채점 결과 met / partial / missing, 구현 점검) */
+  --c-ok: #2f9e6e;
+  --c-ok-soft: #dcf1e7;
+  --c-warn: #c98a1b;
+  --c-warn-soft: #f8ecd2;
+  --c-bad: #d0566c;
+  --c-bad-soft: #f8dfe4;
+
+  /* 코드 */
+  --c-code-bg: #1e2433;
+  --c-code-ink: #dfe5f4;
+  --c-code-hl: rgba(110, 140, 240, 0.22);
+  --font-mono: "JetBrains Mono", "D2Coding", Consolas, "SFMono-Regular", Menlo, monospace;
+
+  --r-md: 18px;
+  --r-sm: 12px;
+
   /* 펫 */
   --pet-body: #fffdf8;
   --pet-line: #5a3e36;

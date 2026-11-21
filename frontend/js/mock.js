@@ -1,58 +1,309 @@
 /*
- * 가짜 데이터 — 백엔드 API가 생기기 전까지 홈 화면을 채운다.
- * 필드 이름은 schemas/models.py 를 따른다.
- *   generation : ③ GenerationResult (필요한 필드만)
- *   grades     : ④ GradeResult 목록 (개념별 최신 결과)
+ * 가짜 서버 — 백엔드 없이 화면을 볼 때만 쓴다 (file:// 로 열거나 ?mock=1).
+ * 응답 모양은 backend/app/main.py 와 같다. 실제 서버를 쓸 때는 이 파일이 아무 일도 하지 않는다.
+ * 데이터는 메모리에만 있어서 새로고침하면 처음 상태(예시 과제 하나)로 돌아간다.
  */
-window.MOCK = {
-  user: { name: "민지" },
+(function () {
+  const now = () => Date.now() / 1000;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const STAGES = ["queued", "validating", "parsing", "chunking", "extracting", "generating", "ready"];
+  const THRESHOLD = { flow: 50, explain: 70, exam: 85 };
+  const GOAL_LABEL = { flow: "흐름만 이해", explain: "설명할 수 있게", exam: "시험 대비" };
+  const SCOPE_LABEL = { solve: "과제 해결에 필요한 것만", full: "파일 전체" };
 
-  pet: { name: "오티" },
+  const SAMPLE = [
+    "def fact(n):",
+    '    """n! 을 재귀로 계산한다."""',
+    "    if n == 0:",
+    "        return 1",
+    "    return n * fact(n - 1)",
+    "",
+    "",
+    "def fib(n, memo=None):",
+    "    # TODO: memo 딕셔너리로 중복 계산을 없애 보세요",
+    "    if memo is None:",
+    "        memo = {}",
+    "    raise NotImplementedError",
+    "",
+    "",
+    "print(fact(5))",
+  ];
 
-  generation: {
-    artifact_id: "hw1_fact.py",
-    schema_version: "0.1.0",
-    concepts: [
-      {
-        concept_id: "k1",
-        order: 1,
-        title: "종료 조건",
-        summary: "n이 0이면 1을 돌려주고 멈춘다",
-        explain_task: { prompt: "fact(0)은 왜 바로 1을 돌려줄까?" },
+  function concept(id, order, name, summary, kind, ranges, extra = {}) {
+    return { id, order, name, summary, kind, ranges, role: null, needs: [], used_by: [], origin: null, ...extra };
+  }
+  function bundleFor(c) {
+    const pts = {
+      c1: ["n이 0이면 더 부르지 않고 1을 돌려준다", "종료 조건이 없으면 호출이 끝없이 이어진다"],
+      c2: ["fact는 자기 자신을 n-1로 다시 부른다", "돌아온 값에 n을 곱해 결과를 만든다", "입력이 작아지다가 종료 조건에 닿는다"],
+      c3: ["이미 계산한 값을 memo에 저장한다", "memo에 있으면 다시 계산하지 않고 꺼내 쓴다", "fib(n-1)+fib(n-2)를 memo와 함께 넘긴다"],
+    }[c.id] || ["핵심 동작을 설명한다", "입력과 출력을 말한다"];
+    const lessons = {
+      c1: [
+        { type: "explain", text: "재귀 함수는 **언제 멈출지**를 먼저 정해야 해요. `fact`에서는 `n == 0`일 때 `1`을 돌려주고 끝납니다.\n수학에서도 $0! = 1$ 로 정의해요." },
+        { type: "code_ref", file: null, lines: [3, 4], note: "여기가 종료 조건이에요" },
+        { type: "pitfall", text: "종료 조건을 빼먹으면 `RecursionError`가 나요." },
+        { type: "check", text: "fact(-1)을 부르면 어떻게 될까요?" },
+      ],
+      c2: [
+        { type: "explain", text: "`fact(n)`은 `fact(n - 1)`의 결과에 `n`을 곱해요.\n- fact(3) = 3 × fact(2)\n- fact(2) = 2 × fact(1)\n- fact(1) = 1 × fact(0)" },
+        { type: "code_ref", file: null, lines: [5, 5], note: "자기 자신을 더 작은 입력으로 불러요" },
+        { type: "math", latex: "n! = n \\times (n-1)!" },
+        { type: "check", text: "fact(3)은 몇 번 호출될까요?" },
+      ],
+      c3: [
+        { type: "requirement", text: "`fib(n)`이 같은 값을 두 번 계산하지 않도록 `memo`를 써서 완성해야 해요." },
+        { type: "io", inputs: [{ name: "n", type: "int", shape: "", desc: "0 이상" }, { name: "memo", type: "dict", shape: "", desc: "계산해 둔 값" }],
+          outputs: [{ name: "반환값", type: "int", shape: "", desc: "n번째 피보나치 수" }], note: "fib(0)=0, fib(1)=1" },
+        { type: "tools", items: [{ name: "dict", why: "n → 결과 저장" }, { name: "in 연산자", why: "이미 계산했는지 확인" }], text: "" },
+        { type: "approach", steps: ["memo에 n이 있으면 바로 돌려준다", "종료 조건(n < 2)을 처리한다", "두 하위 문제를 memo와 함께 부르고 결과를 저장한다"] },
+        { type: "code_ref", file: null, lines: [8, 12], note: "TODO 위치" },
+      ],
+    }[c.id];
+    return {
+      status: "ok", attempts: 1, ready_at: now(),
+      lesson: { concept_id: c.id, title: c.name, blocks: lessons || [{ type: "explain", text: c.summary }] },
+      rubric: {
+        concept_id: c.id,
+        task: { c1: "fact(0)은 왜 바로 1을 돌려줄까?", c2: "fact(3)이 어떻게 끝나는지 설명해 줄래?", c3: "fib를 memo로 어떻게 완성할지 설명해 줄래?" }[c.id] || `${c.name}을 설명해 줘`,
+        points: pts.map((t, i) => ({ id: "p" + (i + 1), text: t, lines: c.ranges[0], category: c.role === "task" ? ["requirement", "steps", "io"][i % 3] : null })),
+        misconceptions: [],
       },
-      {
-        concept_id: "k2",
-        order: 2,
-        title: "재귀 호출",
-        summary: "함수가 자기 자신을 더 작은 입력으로 부른다",
-        explain_task: { prompt: "fact(3)이 어떻게 끝나는지 설명해 줄래?" },
-      },
-      {
-        concept_id: "k3",
-        order: 3,
-        title: "호출 스택",
-        summary: "호출이 쌓였다가 거꾸로 풀리며 값을 곱한다",
-        explain_task: { prompt: "fact(3)을 부르면 스택이 어떻게 쌓이고 풀릴까?" },
-      },
-    ],
-  },
+      hints: c.kind === "todo" ? ["memo를 먼저 확인하세요", "dict의 in 연산자를 써 보세요", "if n in memo: return memo[n] → 계산 → memo[n] = 값"] : [],
+    };
+  }
 
-  grades: [
-    {
-      concept_id: "k1",
-      attempt: 1,
-      score: 0.92,
-      passed: true,
-      follow_up: null,
-      feedback: "종료 조건을 정확히 짚었어!",
-    },
-    {
-      concept_id: "k2",
-      attempt: 2,
-      score: 0.6,
-      passed: false,
-      follow_up: "그럼 최종 값은 몇이야?",
-      feedback: "재귀 호출은 잘 설명했는데, 결과값이 빠졌어.",
-    },
-  ],
-};
+  const db = { sessions: {}, jobs: {}, hints: {}, attempts: {}, checks: {} };
+
+  function makeJob({ id, filename, lines, goal, scope, session_id, instant }) {
+    const t = now();
+    const cs = [
+      concept("c1", 1, "종료 조건", "n이 0이면 1을 돌려주고 멈춘다", "done", [[3, 4]]),
+      concept("c2", 2, "재귀 호출", "함수가 자기 자신을 더 작은 입력으로 부른다", "done", [[1, 5]]),
+      concept("c3", 3, "메모이제이션", "계산한 값을 저장해 다시 쓰기", "todo", [[8, 12]]),
+    ];
+    if (scope === "solve") {
+      cs[1].role = "prereq"; cs[1].used_by = ["c3"];
+      cs[2].role = "task"; cs[2].needs = ["c2"];
+      cs[0].role = "prereq"; cs[0].used_by = ["c3"];
+    }
+    const job = {
+      id, session_id, filename, title: filename, goal, scope, created_at: t, finished_at: null,
+      lines, concepts: cs, bundles: {}, stageIdx: instant ? 6 : 0, stage_times: {}, notes: [],
+    };
+    if (instant) {
+      job.title = "팩토리얼과 피보나치";
+      cs.forEach((c) => (job.bundles[c.id] = bundleFor(c)));
+      job.finished_at = t;
+    } else {
+      // 단계가 1.2초마다 넘어가고, generating에서 개념이 하나씩 준비된다
+      const tick = setInterval(() => {
+        job.stage_times[STAGES[job.stageIdx]] = now();
+        if (job.stageIdx < 5) job.stageIdx++;
+        else {
+          job.title = "팩토리얼과 피보나치";
+          const next = cs.find((c) => !job.bundles[c.id] || job.bundles[c.id].status !== "ok");
+          if (next) {
+            const b = job.bundles[next.id];
+            job.bundles[next.id] = b && b.status === "generating" ? bundleFor(next) : { status: "generating", attempts: 1 };
+          } else {
+            job.stageIdx = 6;
+            job.finished_at = now();
+            clearInterval(tick);
+          }
+        }
+      }, 1200);
+    }
+    db.jobs[id] = job;
+    return job;
+  }
+  makeJob({ id: "demo00000001", filename: "hw1_fact.py", lines: SAMPLE, goal: "explain", scope: "full", session_id: "mock", instant: true });
+
+  const err = (status, code, message) => Object.assign(new Error(message), { status, code });
+  const key = (j, c) => j + "/" + c;
+  const status = (j) => STAGES[j.stageIdx];
+
+  function jobView(j) {
+    const cur = status(j);
+    return {
+      job_id: j.id, title: j.title, status: cur, stage: cur, error: null,
+      goal: j.goal, goal_label: GOAL_LABEL[j.goal], pass_threshold: THRESHOLD[j.goal],
+      scope: j.scope, scope_effective: j.scope, scope_label: SCOPE_LABEL[j.scope], scope_note: null,
+      n_todo_sites: 1, notes: j.notes, created_at: j.created_at, finished_at: j.finished_at,
+      progress: { stages: STAGES.map((s, i) => ({ id: s, state: i < j.stageIdx || cur === "ready" ? "done" : i === j.stageIdx ? "active" : "todo", started_at: j.stage_times[s] || null })) },
+      queue_position: null, processing: cur !== "ready",
+      concepts: j.stageIdx >= 5 ? j.concepts.map((c) => ({ ...c, status: (j.bundles[c.id] || {}).status || "pending", attempts: (j.bundles[c.id] || {}).attempts || 0, ready_at: (j.bundles[c.id] || {}).ready_at || null })) : [],
+    };
+  }
+
+  function pointsView(res, rubric) {
+    return res.map((r) => {
+      const p = rubric.points.find((x) => x.id === r.id);
+      return { ...r, text: p.text, lines: p.lines, category: p.category };
+    });
+  }
+  function attemptView(a, rubric, goal) {
+    const fin = a.round2 || a.round1;
+    return {
+      attempt_id: a.id, try_no: a.try_no, round: a.round2 ? 2 : 1, round1_text: a.round1_text, round2_text: a.round2_text || null,
+      points: pointsView(fin, rubric), round1_points: pointsView(a.round1, rubric), followup: a.followup,
+      score: a.score, passed: a.passed, feedback: a.feedback, misconceptions: [], hints_used: a.hints_used, threshold: THRESHOLD[goal],
+    };
+  }
+  // 가짜 채점: 설명에 포인트 문장의 단어가 얼마나 들어 있는지
+  function fakeGrade(text, rubric) {
+    return rubric.points.map((p) => {
+      const words = p.text.split(/\s+/).filter((w) => w.length > 1);
+      const hit = words.filter((w) => text.includes(w.replace(/[을를이가은는에의로]$/, ""))).length / words.length;
+      const result = hit > 0.45 ? "met" : hit > 0.2 ? "partial" : "missing";
+      return { id: p.id, result, reason: result === "met" ? "핵심을 정확히 말했어요." : result === "partial" ? "방향은 맞지만 조금 더 구체적이면 좋아요." : "이 부분은 설명에 없었어요." };
+    });
+  }
+  const scoreOf = (pts, hints) => Math.max(0, Math.round((pts.reduce((s, p) => s + ({ met: 1, partial: 0.5, missing: 0 })[p.result], 0) / pts.length) * 1000) / 10 - hints * 10);
+  function feedbackOf(pts, ok) {
+    const met = pts.filter((p) => p.result === "met").length;
+    return ok ? `${met}개를 잘 짚었어! 통과야.` : `${met}개는 잘 짚었어. 빠진 부분을 조금만 더 채워 볼까?`;
+  }
+
+  async function handle(method, path, body) {
+    await wait(method === "GET" ? 120 : 500);
+    const [p, q] = path.split("?");
+    const params = new URLSearchParams(q || "");
+    const sid = params.get("session_id") || (body && body.session_id) || null;
+    const seg = p.split("/").filter(Boolean).slice(1).map(decodeURIComponent); // api 뒤
+    const m = (...pat) => pat.length === seg.length && pat.every((x, i) => x === "*" || x === seg[i]);
+
+    if (m("sessions") && method === "POST") {
+      const s = { session_id: "mock" + Math.random().toString(16).slice(2, 10), pet_enabled: body.pet ? body.pet === "on" : true };
+      db.sessions[s.session_id] = s;
+      Object.values(db.jobs).forEach((j) => { if (j.session_id === "mock") j.session_id = s.session_id; });
+      return s;
+    }
+    if (m("sessions", "*")) {
+      const s = db.sessions[seg[1]];
+      if (!s) throw err(404, "E_NOT_FOUND", "세션이 없습니다.");
+      return s;
+    }
+    if (m("events")) return { ok: true };
+    if (m("health")) return { app: "ok", db: true, llm: { ok: true, provider: "mock" }, worker: "running", queue: 0, current_job: null, llm_waiters: 0 };
+
+    if (m("jobs") && method === "POST") {
+      const code = body.get("code");
+      const file = body.get("file");
+      const text = file ? await file.text() : code || "";
+      if (!text.trim()) throw err(400, "E_EMPTY", "파일을 올리거나 코드를 붙여 넣어 주세요.");
+      const id = Math.random().toString(16).slice(2, 14);
+      makeJob({ id, filename: file ? file.name : body.get("filename") || "pasted.py", lines: text.split("\n").length > 3 ? text.split("\n") : SAMPLE,
+        goal: body.get("goal"), scope: body.get("scope"), session_id: body.get("session_id") });
+      return { job_id: id };
+    }
+    if (m("jobs")) {
+      return Object.values(db.jobs).filter((j) => j.session_id === sid).sort((a, b) => b.created_at - a.created_at).map((j) => ({
+        job_id: j.id, title: j.title, status: status(j), goal: j.goal, created_at: j.created_at,
+        n_concepts: j.stageIdx >= 5 ? j.concepts.length : 0, n_ok: Object.values(j.bundles).filter((b) => b.status === "ok").length,
+      }));
+    }
+    const j = db.jobs[seg[1]];
+    if (seg[0] === "jobs" && !j) throw err(404, "E_NOT_FOUND", "과제를 찾을 수 없습니다.");
+    if (m("jobs", "*") && method === "DELETE") { delete db.jobs[j.id]; return { ok: true }; }
+    if (m("jobs", "*")) return jobView(j);
+    if (m("jobs", "*", "source")) return { filename: j.filename, kind: "py", lines: j.lines, cells: null, syntax_error: false };
+    if (m("jobs", "*", "retry")) return { ok: true };
+    if (m("jobs", "*", "results")) {
+      const out = j.concepts.map((c) => {
+        const b = j.bundles[c.id];
+        const as = (db.attempts[key(j.id, c.id)] || []);
+        const a = as[as.length - 1];
+        const item = { id: c.id, order: c.order, name: c.name, kind: c.kind, ranges: c.ranges, role: c.role, status: b ? b.status : "pending",
+          check: (db.checks[key(j.id, c.id)] || {}).verdict || null, hints_used: (db.hints[key(j.id, c.id)] || []).length,
+          score: null, passed: null, try_no: null, feedback: null, missing: [], review: [] };
+        if (a) {
+          const v = attemptView(a, b.rubric, j.goal);
+          const r1 = Object.fromEntries(v.round1_points.map((x) => [x.id, x.result]));
+          Object.assign(item, { score: v.score, passed: v.passed, try_no: v.try_no, feedback: v.feedback });
+          item.missing = v.points.filter((x) => x.result !== "met");
+          item.review = v.points.map((x) => ({ point_id: x.id, text: x.text, lines: x.lines, result: x.result, mode: r1[x.id] === "met" ? "compressed" : "full" }));
+        }
+        return item;
+      });
+      const scored = out.filter((x) => x.score != null);
+      const tasks = out.filter((x) => x.role === "task");
+      return { job_id: j.id, title: j.title, goal: j.goal, threshold: THRESHOLD[j.goal], scope: j.scope,
+        solve: tasks.length ? { n_tasks: tasks.length, planned: tasks.filter((x) => x.passed).length, checked_ok: tasks.filter((x) => x.check === "looks_correct").length } : null,
+        concepts: out, overall: scored.length ? Math.round((scored.reduce((s, x) => s + x.score, 0) / scored.length) * 10) / 10 : null,
+        n_attempted: scored.length, n_passed: out.filter((x) => x.passed).length, n_total: out.length,
+        weak: scored.filter((x) => !x.passed || x.missing.some((mm) => mm.result === "missing")).map((x) => x.id) };
+    }
+
+    // 개념
+    const c = j.concepts.find((x) => x.id === seg[3]);
+    if (!c) throw err(404, "E_NOT_FOUND", "개념을 찾을 수 없습니다.");
+    const b = j.bundles[c.id];
+    const k = key(j.id, c.id);
+    const names = Object.fromEntries(j.concepts.map((x) => [x.id, x.name]));
+    if (m("jobs", "*", "concepts", "*")) {
+      const out = { concept: c, status: b ? b.status : "pending", goal: j.goal };
+      if (b && b.status === "ok") {
+        const as = db.attempts[k] || [];
+        Object.assign(out, {
+          lesson: b.lesson, task: b.rubric.task, n_points: b.rubric.points.length, n_hints: c.kind === "todo" ? b.hints.length : 0,
+          hint_levels: c.role === "task" ? ["방향", "도구", "의사코드"] : [], hints_used: (db.hints[k] || []).length, penalty_per_hint: 10,
+          needs: c.needs.map((i) => ({ id: i, name: names[i] })), used_by: c.used_by.map((i) => ({ id: i, name: names[i] })),
+          last_check: (db.checks[k] || null), last_attempt: as.length ? attemptView(as[as.length - 1], b.rubric, j.goal) : null,
+        });
+      }
+      return out;
+    }
+    if (!b || b.status !== "ok") throw err(409, "E_NOT_READY", "이 개념의 레슨이 아직 준비되지 않았습니다.");
+    const text = ((body && body.text) || "").trim();
+    if (m("jobs", "*", "concepts", "*", "hint")) {
+      const used = (db.hints[k] = db.hints[k] || []);
+      const pool = c.kind === "todo" ? b.hints : b.rubric.points.map((x) => x.text);
+      if (used.length >= pool.length) return { hint: null, hints_used: used.length, message: "더 줄 힌트가 없어요." };
+      used.push(pool[used.length]);
+      return { hint: used[used.length - 1], hints_used: used.length, penalty_per_hint: 10 };
+    }
+    if (!text) throw err(400, "E_EMPTY", "내용을 입력해 주세요.");
+    await wait(900);
+    if (m("jobs", "*", "concepts", "*", "ask")) return { answer: `좋은 질문이에요! **${c.name}**에서 핵심은 이거예요.\n- ${b.rubric.points[0].text}\n- 코드에서는 \`${c.ranges[0][0]}–${c.ranges[0][1]}줄\`을 보면 돼요.` };
+    if (m("jobs", "*", "concepts", "*", "explain")) {
+      const pts = fakeGrade(text, b.rubric);
+      const hints = (db.hints[k] || []).length;
+      const score = scoreOf(pts, hints);
+      const ok = score >= THRESHOLD[j.goal];
+      const miss = pts.find((x) => x.result !== "met");
+      const as = (db.attempts[k] = db.attempts[k] || []);
+      const a = { id: Date.now(), try_no: as.length + 1, round1_text: text, round1: pts, round2: null, hints_used: hints, score, passed: ok, feedback: feedbackOf(pts, ok),
+        followup: miss ? { point_id: miss.id, question: `그럼 "${b.rubric.points.find((x) => x.id === miss.id).text.split(" ").slice(0, 3).join(" ")}…" 부분은 어떻게 돼?` } : null };
+      as.push(a);
+      return attemptView(a, b.rubric, j.goal);
+    }
+    if (m("jobs", "*", "concepts", "*", "followup")) {
+      const as = db.attempts[k] || [];
+      const a = as[as.length - 1];
+      if (!a || !a.followup || a.round2) throw err(409, "E_NO_FOLLOWUP", "답할 추가 질문이 없습니다.");
+      const r2 = fakeGrade(a.round1_text + " " + text, b.rubric);
+      const rank = { missing: 0, partial: 1, met: 2 };
+      a.round2 = a.round1.map((p, i) => (rank[r2[i].result] > rank[p.result] ? r2[i] : p));
+      a.round2_text = text;
+      a.score = scoreOf(a.round2, a.hints_used);
+      a.passed = a.score >= THRESHOLD[j.goal];
+      a.feedback = feedbackOf(a.round2, a.passed);
+      return attemptView(a, b.rubric, j.goal);
+    }
+    if (m("jobs", "*", "concepts", "*", "check")) {
+      const has = (s) => text.includes(s);
+      const items = b.rubric.points.map((p, i) => ({ id: p.id, category: p.category, text: p.text, status: [has("memo"), has("in memo"), has("fib(")][i] ? "ok" : "issue", comment: "" }));
+      const res = { syntax_ok: !has("def ") || has(":"), syntax: "문법 오류 없음", items, issues: [], llm_ok: true,
+        verdict: items.every((x) => x.status === "ok") ? "looks_correct" : items.some((x) => x.status === "ok") ? "needs_work" : "incomplete",
+        next_step: items.every((x) => x.status === "ok") ? "" : "memo에 이미 있는 값을 먼저 확인하는 부분을 넣어 보세요." };
+      db.checks[k] = res;
+      return res;
+    }
+    throw err(404, "E_NOT_FOUND", "not found");
+  }
+
+  window.MockServer = { handle: (method, path, body) => handle(method, path, body).catch((e) => {
+    throw new window.API.ApiError(e.status || 500, e.code, e.message);
+  }) };
+})();

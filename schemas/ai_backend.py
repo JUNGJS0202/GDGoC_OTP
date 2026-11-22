@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.15.0"
+SCHEMA_VERSION = "ai-1.0.0"   # v2 마무리 (2026-11-22). 0.15.0과 필드가 같음 — 버전만 고정
 
 
 # ──────────────────────────────────────────────────────────────
@@ -622,7 +622,7 @@ class AIModule(Protocol):
 # (다른 언어 쪽에서 참고하거나 프론트 타입을 만들 때 사용. 생성물은 .gitignore)
 # ──────────────────────────────────────────────────────────────
 
-EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, LLMCallRecord)
+EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck, LLMCallRecord)
 
 if __name__ == "__main__":
     import json

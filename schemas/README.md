@@ -33,9 +33,9 @@ v1은 입력 범위를 넓힌 단계입니다(공급자 선택, 다른 코드 �
 | 0.7.0 | 0·1·6 | 이미지·스캔 받아쓰기: `ErrorCode`에 `E_OCR_REQUIRED`, `meta.documents[].source == "ocr"`, PDF 속 그림은 `[그림 p.N-k]` 줄, `LLMCallRecord.purpose`에 `ocr`·`ocr_figure` |
 | 0.8.0 | 3 | `JobResult.input_note`: 긴 입력(30쪽·약 30k토큰 초과)을 외부 API 대신 로컬로 처리했다는 안내(이때 `provider`·`model`도 `local`). 70쪽·약 120k토큰을 넘으면 `E_TOO_LARGE`. 같은 그림 중복은 `meta.documents[].ocr_duplicates` |
 
-### v1 → v2에서 바뀐 것 (ai-0.8.0 → , 브랜치 `ai_v2`, 진행 중)
+### v1 → v2에서 바뀐 것 (ai-0.8.0 → ai-1.0.0, 브랜치 `ai_v2`, 완료)
 
-v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.0으로 올립니다. 지금까지도 **필드 추가만** 있습니다.
+v2는 과제 유형을 넓히는 단계였고 ai-1.0.0으로 마무리했습니다. v0부터 **필드 추가만** 있었고 지운 필드는 없습니다. `JobResult.input_note`는 v2부터 항상 `None`(필드만 호환용).
 
 | 버전 | 구역 | 바뀐 것 |
 |---|---|---|
@@ -46,6 +46,7 @@ v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.
 | 0.13.0 | 0·5 | 읽기·사례 분석(C단계). `Category`에 `claim`·`evidence`·`accuracy`·`evaluation`(reading), `issue`·`rule`·`application`(case, + `conclusion`). `SubmissionIssue.type`에 `distortion`·`omission`·`citation`·`evidence`·`issue`·`rule`. `CheckItem.id`에 `grounding_*`·`case_facts` |
 | 0.14.0 | 0·5 | 설계·기획서(D단계). `Category`에 `constraint`·`rationale`(design, + `requirement`·`structure`), `coverage`·`feasibility`·`clarity`(proposal, + `evidence`). `SubmissionIssue.type`에 `requirement`·`constraint`·`normalization`·`coverage`·`feasibility`·`clarity`. `CheckItem.id`에 `ddl_parse`·`ddl_pk`·`ddl_fk`·`logic_expr`·`logic_seq`·`logic_selfstart`·`fsm_reset`·`outline_items` |
 | 0.15.0 | 0·5 | 글 답안 점검 판정을 한 규칙으로: `ImplItem.severity`(글 답안 점검의 issue 항목), `SubmissionIssue.severity`, `ProofStep.severity` = major·minor. major가 없으면 looks_correct (유형별 예외 규칙 없앰). `CheckItem.id` `logic_selfstart`는 문제가 '자가 시작인지 판단'을 물으면 학생 결론과 식의 실제 동작이 맞는지를 봄 |
+| **1.0.0** | 전체 | v2 마무리. 0.15.0과 필드가 같고 버전만 고정. JSON Schema 내보내기에 `SubmissionCheck` 추가. 이후 v3는 1.x.0으로 필드 추가만 |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 

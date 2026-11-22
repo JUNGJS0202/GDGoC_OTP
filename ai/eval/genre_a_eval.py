@@ -29,6 +29,11 @@ sys.path.insert(0, str(ROOT))
 from otp_ai.generate import generate_bundle  # noqa: E402
 from otp_ai.grading import check_submission  # noqa: E402
 from otp_ai.ingest.source import ingest, ingest_many  # noqa: E402
+try:   # 목업의 모델 가격표 (공용 레포에는 없음 → 비용 칸은 '-')
+    from otp_ai.config import model_price  # noqa: E402
+except ImportError:
+    def model_price(model):
+        return None
 from otp_ai.llm import LLM, use_provider  # noqa: E402
 from eval.run_eval import resolve_label  # noqa: E402
 
@@ -56,6 +61,33 @@ FLAW_PAT = {
     "converse": re.compile(r"역(을|명제|방향|이| 명제|\()|원 명제의 역|거꾸로|반대 방향|한쪽 방향|한 방향|converse|반대쪽|다른 명제|대우(가|를)? (잘못|틀)", re.I),
     "example": re.compile(r"특수|일부|예시|예를|몇 (가지|개)|일반화|사례|구체적인 (값|수|경우)만|모든 (경우|n|자연수|그래프|정수|입력)|관찰|유한한 (범위|자리|개)|경험적", re.I),
 }
+
+
+# v2 마무리: 공급자별 기준선용 사용량 (호출 수·토큰·대략 비용). LLM(None)은 DB에 안 쓰므로 _log를 감싸서 센다.
+USAGE: dict[str, dict] = collections.defaultdict(lambda: {"calls": 0, "in": 0, "out": 0, "errors": 0})
+_orig_log = LLM._log
+
+
+async def _count_log(self, purpose, job_id, concept_id, attempt, model, body, res, latency, error):
+    u = USAGE[model or "?"]
+    u["calls"] += 1
+    u["errors"] += bool(error)
+    if res is not None:
+        u["in"] += res.prompt_tokens or 0
+        u["out"] += res.completion_tokens or 0
+    return await _orig_log(self, purpose, job_id, concept_id, attempt, model, body, res, latency, error)
+LLM._log = _count_log
+
+
+def usage_lines() -> list[str]:
+    if not USAGE:
+        return []
+    L = ["## 사용량", "", "| 모델 | 호출 | 오류 | 입력 토큰 | 출력 토큰 | 대략 비용 |", "| --- | --- | --- | --- | --- | --- |"]
+    for m, u in USAGE.items():
+        pr = model_price(m.split(":", 1)[-1])
+        cost = f"${(u['in'] * pr[0] + u['out'] * pr[1]) / 1e6:.2f}" if pr else "-"
+        L.append(f"| {m} | {u['calls']} | {u['errors']} | {u['in']:,} | {u['out']:,} | {cost} |")
+    return L + [""]
 
 
 def problem_text(src, rng) -> str:
@@ -288,11 +320,14 @@ def main() -> None:
     ap.add_argument("--bundles", default=None, help="이전 실행의 bundles.json (번들 생성 건너뜀)")
     ap.add_argument("--only", default=None, help="bundles | checks")
     ap.add_argument("--extract", action="store_true", help="B단계: 추출(genre·ops)도 잰다")
+    ap.add_argument("--first", type=int, default=0, help="앞에서 N개 문제만 (API 스모크용)")
     a = ap.parse_args()
     started = datetime.now()
     out = ROOT / "eval" / "results" / f"{started:%Y%m%d_%H%M%S}_{a.tag or 'A_' + a.set}"
     out.mkdir(parents=True)
     items = load_items(a.set)
+    if a.first:
+        items = items[:a.first]
     ext = asyncio.run(extract_eval(items, a.provider)) if a.extract else []
     if ext:
         (out / "extract.json").write_text(json.dumps(ext, ensure_ascii=False, indent=1))
@@ -309,6 +344,9 @@ def main() -> None:
                 f"- 문항 찾음 {sum(r['found'] for r in ext)}/{len(ext)}, genre 맞음 {sum(r['genre'] == r['want_genre'] for r in ext)}/{len(ext)}, "
                 f"연산 종류 맞음 {sum(r['op_name_ok'] for r in ext)}/{len(ext)}, 연산·열까지 맞음 {sum(r['ops_ok'] for r in ext)}/{len(ext)}\n\n"
                 + "\n".join(f"- {r['key']}: genre={r['genre']} ops={r['ops']}" for r in ext) + "\n")
+    if USAGE:
+        rep += "\n" + "\n".join(usage_lines())
+        (out / "usage.json").write_text(json.dumps(USAGE, ensure_ascii=False, indent=1))
     (out / "report.md").write_text(rep)
     print("→", out / "report.md")
 

@@ -129,7 +129,7 @@ def test_paste_and_ipynb(client):
 
 # ------------------------------------------------------------------ 실패 · 잘못된 요청
 
-@pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.txt", "E_UNSUPPORTED_TYPE"),
+@pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.rtf", "E_UNSUPPORTED_TYPE"),
                                        ("broken.ipynb", "E_IPYNB_INVALID"), ("empty.py", "E_EMPTY")])
 def test_ingest_failures(client, name, code):
     st = wait_job(client, upload(client, EDGE / name))

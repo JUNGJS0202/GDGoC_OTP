@@ -15,6 +15,7 @@ from collections import deque
 
 from otp_ai import LLM, BundleState, Chunk, JobResult, Source, run_job
 from otp_ai import settings as ai_settings
+from otp_ai.ingest.source import Document
 
 from .db import DB, WORKER_LOCK, now
 
@@ -24,12 +25,17 @@ JOB_STAGES = ["queued", "validating", "parsing", "chunking", "extracting", "gene
 
 
 def source_to_dict(src: Source) -> dict:
+    """Source(데이터클래스) → JSONB에 넣을 dict. documents(문서·구역)까지 전부."""
     return dataclasses.asdict(src)
 
 
 def source_from_dict(d: dict) -> Source:
+    """DB에서 되살리기. documents를 반드시 넘긴다: 비어 있으면 Source가 kind·cells로 다시 계산하는데,
+    그건 예전 형식(.py·.ipynb 한 파일)만 맞고 글(.txt·.md)·PDF·이미지·여러 문서는 틀어진다.
+    (documents가 없는 ai-0.2.0 시절 행은 그 재계산으로 그대로 동작)"""
     return Source(filename=d["filename"], kind=d["kind"], lines=d["lines"], cells=d.get("cells"),
-                  chunks=[Chunk(**c) for c in d.get("chunks") or []], meta=d.get("meta") or {})
+                  chunks=[Chunk(**c) for c in d.get("chunks") or []], meta=d.get("meta") or {},
+                  documents=[Document.from_dict(x) for x in d.get("documents") or []])
 
 
 class Runtime:

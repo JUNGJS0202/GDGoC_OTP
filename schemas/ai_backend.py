@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.14.0"
+SCHEMA_VERSION = "ai-0.15.0"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -466,6 +466,7 @@ class ImplItem(Model):
     text: str                                    # 루브릭 포인트 문장
     status: Literal["ok", "issue", "unknown"]
     comment: str = ""
+    severity: Literal["major", "minor"] | None = None   # ai-0.15.0 글 답안 점검의 issue 항목만: major(핵심)·minor(사소). 구현 점검은 None
 
 
 class ImplIssue(Model):
@@ -521,6 +522,7 @@ class SubmissionIssue(Model):
                   "structure", "error", "unit", "conclusion",                        # ai-0.12.0 실험 보고서
                   "distortion", "omission", "citation", "evidence", "issue", "rule",   # ai-0.13.0 읽기·사례
                   "requirement", "constraint", "normalization", "coverage", "feasibility", "clarity"] | None = None   # ai-0.14.0 설계·기획서
+    severity: Literal["major", "minor"] = "major"   # ai-0.15.0 핵심(답이 틀리거나 요구가 빠짐) / 사소(더 낫게 할 점). 모르면 major
 
 
 class ProofStep(Model):
@@ -530,6 +532,7 @@ class ProofStep(Model):
     quote: str                                   # 그 단계의 학생 글 (앞 60자)
     status: Literal["gap", "wrong"]              # 비약(근거 없이 넘어감) / 틀린 추론
     comment: str
+    severity: Literal["major", "minor"] = "major"   # ai-0.15.0 wrong은 항상 major, gap은 모델이 매김
 
 
 class SubmissionCheck(Model):
@@ -541,7 +544,8 @@ class SubmissionCheck(Model):
                                                  #  (루브릭 = 답의 핵심이라 보여 주지 않음). 못 갖춘 항목의 comment·issues·next_step은 답을 옮긴 문장을 걸러 냄
     issues: list[SubmissionIssue] = Field(default_factory=list, max_length=5)
     steps: list[ProofStep] = Field(default_factory=list, max_length=5)   # ai-0.10.0 증명만. 있으면 verdict는 looks_correct가 될 수 없음
-    verdict: Literal["looks_correct", "needs_work", "incomplete"]       # 외국어: 목표 언어로 쓰지 않았으면(target_lang 미달) incomplete
+    verdict: Literal["looks_correct", "needs_work", "incomplete"]       # ai-0.15.0 한 규칙: major(결정적 점검 미달·major 항목·이슈·단계)가 없으면
+                                                 #  looks_correct, 있으면 needs_work(모델이 incomplete라 하면 incomplete). 외국어 목표 언어 미달·빈 답은 incomplete
     next_step: str | None = None
     llm_ok: bool
 

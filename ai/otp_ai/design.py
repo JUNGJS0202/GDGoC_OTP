@@ -302,6 +302,7 @@ class SeqSpec:
     seq: list[str]          # 세는 순서 (마지막 다음은 처음)
     state: list[str]        # 상태 비트 이름, 첫 비트가 최상위 (예: Q2 Q1 Q0)
     self_start: bool        # 문제가 자가 시작 확인을 요구
+    self_start_mode: str = "require"   # require(자가 시작해야 함: "verify that … is self-starting") | analyze("whether or not", "worry about")
 
 
 def sequence_spec(problem: str) -> SeqSpec | None:
@@ -323,7 +324,21 @@ def sequence_spec(problem: str) -> SeqSpec | None:
         state = [f"Q{i}" for i in reversed(range(n))]
     if [int(x[1:]) for x in state] != sorted((int(x[1:]) for x in state), reverse=True):
         state = sorted(state, key=lambda x: -int(x[1:]))   # 첫 비트가 최상위 (Q2 Q1 Q0)
-    return SeqSpec(seq, state, bool(re.search(r"self[- ]?start|자가\s*시작|자기\s*시동", problem, re.I)))
+    ss = bool(re.search(r"self[- ]?start|자가\s*시작|자기\s*시동", problem, re.I))
+    analyze = bool(re.search(r"whether or not|worry about|check whether|인지 아닌지|여부를|걱정해야", problem, re.I))
+    return SeqSpec(seq, state, ss, "analyze" if analyze else "require")
+
+
+_CLAIM_NOT_SS = re.compile(r"자가 ?시작하지 (않|못)|자가 ?시작이 (안|되지 않|아니)|자기 ?시동이 (안|되지 않)|not self-starting|isn't self-starting|"
+                           r"is not self-starting|갇(힌|히|혀)|빠져나오지 못|정상 순서로 (돌아오지|들어가지) (않|못)", re.I)
+_CLAIM_SS = re.compile(r"자가 ?시작한다|자가 ?시작(을|이) (한다|된다|보장)|자가 ?시작(을|이) 걱정할 필요(가|는)? 없|걱정할 필요(가|는)? 없|"
+                       r"is self-starting|self-starting이다|정상 순서로 (들어간다|돌아온다|들어가므로)", re.I)
+
+
+def self_start_claim(text: str) -> bool | None:
+    """학생이 '자가 시작한다'고 했는지(True) '하지 않는다'고 했는지(False), 알 수 없음(None)."""
+    no, yes = bool(_CLAIM_NOT_SS.search(text)), bool(_CLAIM_SS.search(text))
+    return False if no and not yes else True if yes and not no else None
 
 
 def _next_state_exprs(spec: SeqSpec, answer: str) -> dict[str, str] | None:
@@ -371,6 +386,12 @@ def check_sequence(problem: str, answer: str) -> list[tuple[str, bool, str]]:
                 cur = step(cur)
             if cur not in spec.seq:
                 stuck.append(s)
-        out.append(("logic_selfstart", not stuck, "자가 시작: " + ("쓰지 않는 상태도 정상 순서로 들어가요" if not stuck
-                                                               else f"쓰지 않는 상태 {', '.join(stuck)}에서 정상 순서로 들어가지 않아요")))
+        if spec.self_start_mode == "require":
+            out.append(("logic_selfstart", not stuck, "자가 시작: " + ("쓰지 않는 상태도 정상 순서로 들어가요" if not stuck
+                                                                   else f"쓰지 않는 상태 {', '.join(stuck)}에서 정상 순서로 들어가지 않아요")))
+        else:   # 문제가 '자가 시작인지 판단하라'고 묻는 경우: 학생의 결론이 학생 식의 실제 동작과 맞는지만 (결과는 알려 주지 않음)
+            claim = self_start_claim(answer)
+            out.append(("logic_selfstart", None if claim is None else claim == (not stuck),
+                        "자가 시작 판단: " + ("결론을 찾지 못했어요" if claim is None else
+                                         "식의 실제 동작과 맞아요" if claim == (not stuck) else "식의 실제 동작과 달라요. 쓰지 않는 상태에서 한 클록씩 따라가 보세요")))
     return out

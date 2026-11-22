@@ -45,6 +45,7 @@ v2는 과제 유형을 넓히는 마지막 단계입니다. 마지막에 ai-1.0.
 | 0.12.0 | 0·2·3·5 | 데이터 분석·실험 보고서(B단계). `Concept.ops`(문항이 요구하는 계산), `Rubric.calc`(+`CalcResult`, `CalcValue`: 우리 코드가 데이터로 계산한 결과, 학생에게 보여 주지 않음). `Category`에 `method`·`assumption`·`interpret`·`limit`(data), `structure`·`result`·`error`(lab, + `conclusion`). `SubmissionIssue.type`에 `number`·`interpretation`·`method`·`assumption`·`structure`·`error`·`unit`·`conclusion`. `CheckItem.id`에 `data_numbers`·`lab_*` |
 | 0.13.0 | 0·5 | 읽기·사례 분석(C단계). `Category`에 `claim`·`evidence`·`accuracy`·`evaluation`(reading), `issue`·`rule`·`application`(case, + `conclusion`). `SubmissionIssue.type`에 `distortion`·`omission`·`citation`·`evidence`·`issue`·`rule`. `CheckItem.id`에 `grounding_*`·`case_facts` |
 | 0.14.0 | 0·5 | 설계·기획서(D단계). `Category`에 `constraint`·`rationale`(design, + `requirement`·`structure`), `coverage`·`feasibility`·`clarity`(proposal, + `evidence`). `SubmissionIssue.type`에 `requirement`·`constraint`·`normalization`·`coverage`·`feasibility`·`clarity`. `CheckItem.id`에 `ddl_parse`·`ddl_pk`·`ddl_fk`·`logic_expr`·`logic_seq`·`logic_selfstart`·`fsm_reset`·`outline_items` |
+| 0.15.0 | 0·5 | 글 답안 점검 판정을 한 규칙으로: `ImplItem.severity`(글 답안 점검의 issue 항목), `SubmissionIssue.severity`, `ProofStep.severity` = major·minor. major가 없으면 looks_correct (유형별 예외 규칙 없앰). `CheckItem.id` `logic_selfstart`는 문제가 '자가 시작인지 판단'을 물으면 학생 결론과 식의 실제 동작이 맞는지를 봄 |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 

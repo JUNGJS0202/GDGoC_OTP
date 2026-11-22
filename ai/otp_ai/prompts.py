@@ -609,8 +609,9 @@ PROOF_SUBMIT_NOTE = """[증명 점검] 학생 답안은 [1], [2]처럼 번호 �
 - 증명이 n(또는 x)의 특정 값에 기대지 않고 일반적으로 진행되면 '임의의 n에 대해 성립'이라고 따로 쓰지 않아도 됩니다. 그런 말을 더 쓰라는 것은 issue가 아닙니다.
 - 논리적으로 빈틈없는 증명이면 verdict는 looks_correct입니다. 더 깔끔하게 쓰는 방법(표현 다듬기)은 next_step에만 쓰세요.
 - 문제가 있는 단계가 없으면 "steps": [].
-출력 형식 (steps를 꼭 포함): {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "..."}],
- "steps": [{"n": 3, "status": "gap|wrong", "comment": "..."}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
+- [심각도] major = 틀린 단계(wrong), 증명이 성립하지 않게 만드는 비약, 기저·경우 누락, 순환 논증, 역을 증명함, 특수한 경우만 확인. minor = 가정·기호를 더 밝히기, 자명한 사실 한 줄 더, 표현 다듬기.
+출력 형식 (steps를 꼭 포함): {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "severity": "major|minor"}],
+ "steps": [{"n": 3, "status": "gap|wrong", "severity": "major|minor", "comment": "..."}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 # ------------------------------------------------------------------ B단계: 데이터 분석
 DATA_TASK_SYSTEM = f"""당신은 데이터 분석 과제를 돕는 튜터입니다. 학생이 아직 하지 않은 '분석 문항' 하나를 스스로 할 수 있게 안내하는 레슨과,
@@ -665,7 +666,8 @@ DATA_SUBMIT_NOTE = """[데이터 분석 점검] 아래 '계산 표'는 우리 �
   p값을 '0.001 미만'처럼 쓴 것, p값의 정의를 따로 쓰지 않은 것, 사소한 표현, 더 쓰면 좋을 점은 issue가 아니라 next_step에만 쓰세요.
 - 수치가 계산 표와 맞고 해석 오류가 없으면 verdict는 looks_correct입니다.
 - 각 issue에 "type": "number|interpretation|method|assumption" 중 하나를 붙이세요.
-출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "number"}],
+- [심각도] major = 계산 표와 다른 수치·부호, 인과로 바꾼 해석, p값·유의성 해석 오류, 질문에 맞지 않는 방법, 결론 누락. minor = 가정 확인을 더 보이기, 방법 서술 보충, 표기·반올림 방식.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "number", "severity": "major|minor"}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 
@@ -716,7 +718,8 @@ LAB_SUBMIT_NOTE = """[실험 보고서 점검] 아래 '계산 표'는 우리 코
   오차 원인이 구체적인지("측정 오차", "인적 오차"만 쓰면 막연함: 무엇이 어느 방향으로 결과를 바꿨는지 있어야 함), 결론이 목적에 답하는지.
 - 오차 원인이 구체적이고 이론값과 비교했으며 결론이 목적에 답하면, 개선 방안이 짧거나 표가 본문에 없어도 issue가 아닙니다(next_step에만).
 - 각 issue에 "type": "number|structure|error|unit|conclusion" 중 하나를 붙이세요.
-출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "error"}],
+- [심각도] major = 결과 수치·오차 계산·결론의 오류, 이론값과의 비교 누락, 막연한 오차 원인만 씀. minor = 절 이름·순서, 서술 보충, 그래프 설명 다듬기.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "error", "severity": "major|minor"}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 
@@ -770,7 +773,8 @@ READING_SUBMIT_NOTE = """[읽기 점검] 학생의 요약·비평을 원문과 �
 - 원문 문장을 대신 써 주지 마세요. 어느 부분을 다시 보라고만.
 - 왜곡이 없고 핵심 주장·근거를 담았으면 verdict는 looks_correct입니다. 표현을 더 다듬을 점은 next_step에만.
 - 각 issue에 "type": "distortion|omission|citation|logic" 중 하나를 붙이세요.
-출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "distortion"}],
+- [심각도] major = 왜곡(원문과 다른 수치, 원문보다 강한 인과·단정, 한쪽 주장만), 원문에 없는 인용, 문항이 요구한 핵심 주장·근거 누락, 근거 없는 평가. minor = 세부 근거를 더 넣기, 표현·순서, 분량 안에서 생략한 부차적 내용.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "distortion", "severity": "major|minor"}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 # ------------------------------------------------------------------ C단계: 사례 분석
@@ -820,7 +824,8 @@ CASE_SUBMIT_NOTE = """[사례 분석 점검] 결론은 여러 개가 맞을 수 
 - 학생과 다른 결론을 정답처럼 제시하지 마세요. 원문에 없는 법령 조문 번호를 지어내지 마세요.
 - 근거가 충분하면 결론이 어느 쪽이든 verdict는 looks_correct입니다. 더 다룰 수 있는 점은 next_step에만.
 - 각 issue에 "type": "evidence|logic|issue|rule" 중 하나를 붙이세요.
-출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "evidence"}],
+- [심각도] major = 핵심 쟁점 누락, 사례 사실과 다른 적용, 근거 없이 단정한 결론, 원문에 없는 사실·조문. minor = 결론 방향(어느 쪽이든 major가 아님), 더 다룰 수 있는 관점, 표현.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "evidence", "severity": "major|minor"}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 
@@ -873,7 +878,8 @@ DESIGN_SUBMIT_NOTE = """[설계 점검] 결정적 점검(DDL 구조: 기본 키�
 - 문제가 요구하지 않은 것을 더 넣으라는 제안(표에 행 추가, 설계 근거 문장, 다른 방식과의 비교, 더 자세한 설명)은 issue가 아닙니다.
   그 항목은 ok로 두고 제안은 next_step에. issue는 틀렸거나 문제가 요구한 것이 빠진 경우만.
 - 각 issue에 "type": "requirement|structure|constraint|normalization|logic" 중 하나를 붙이세요.
-출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "structure"}],
+- [심각도] major = 문제가 요구한 것의 누락, 틀린 식·구조·키·관계, 정규형 위반, 결정적 점검 미달. minor = 문제가 묻지 않은 설계 이유·추가 설명·표 형식, 더 나은 이름·표현.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "structure", "severity": "major|minor"}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 # ------------------------------------------------------------------ D단계: 기획서·제안서, 발표 자료
@@ -922,7 +928,8 @@ PROPOSAL_SUBMIT_NOTE = """[기획서·발표 점검] 결정적 점검(지침 항
 - 근거 내용(사례·연구·제도)이 있는데 서지 정보(연구자·연도·매체)만 없는 것은, 지침이 출처 표기를 요구하지 않으면 issue가 아니라 next_step입니다.
   evidence issue는 근거 없이 주장만 하거나 '다들 안다'처럼 근거를 대신하는 경우.
 - 각 issue에 "type": "coverage|evidence|feasibility|clarity" 중 하나를 붙이세요.
-출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "coverage"}],
+- [심각도] major = 지침이 요구한 항목 누락, 근거 없이 주장만 함, 실현할 수 없는 일정·예산, 분량 미달. minor = 서지 정보(지침이 요구하지 않을 때), 표현·슬라이드 다듬기, 더 넣을 수 있는 사례.
+출력 형식: {"items": [{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}], "issues": [{"quote": "...", "text": "...", "type": "coverage", "severity": "major|minor"}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}"""
 
 
@@ -988,8 +995,9 @@ LANGUAGE_SUBMIT_NOTE = """[외국어 점검] 목표 언어: {target}.
   더 쓰라고 하지 마세요. 'I think' 대신 'I believe'처럼 맞는 표현을 취향에 따라 바꾸라는 것은 issue가 아닙니다(next_step에만).
 - 문법·어휘·뜻 오류가 없고 과제가 요구한 것을 썼으면 verdict는 looks_correct입니다.
 - 오류는 issues에 최대 5개, 심각한 것부터. 오류가 없으면 issues는 [].
-출력 형식: {{"items": [{{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}}],
- "issues": [{{"quote": "...", "type": "grammar|vocabulary|spelling|meaning|style", "text": "..."}}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}}"""
+- [심각도] major = 문법·어휘·철자 오류, 뜻이 원문과 다름, 과제가 요구한 내용·형식 누락. minor = 문체 취향(예: I think → I believe), 더 자연스러운 표현, 빈칸이 요구하지 않은 내용.
+출력 형식: {{"items": [{{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}}],
+ "issues": [{{"quote": "...", "type": "grammar|vocabulary|spelling|meaning|style", "text": "...", "severity": "major|minor"}}], "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}}"""
 
 
 PLAN_GRADE_NOTE = ("이 과제는 '구현 계획 설명'입니다. 학생은 아직 코드를 쓰기 전이며 이 TODO를 어떻게 풀지 설명합니다. "
@@ -1041,14 +1049,18 @@ SUBMISSION_CHECK_SYSTEM = f"""당신은 학생이 문제에 대해 쓴 답안(�
 - status: "ok"(그 내용이 맞게 들어 있음) / "issue"(빠졌거나 틀림) / "unknown"(답안만으로 판단할 수 없음)
 - comment: 근거 한 문장. issue면 무엇이 부족한지와 고칠 방향(답을 대신 쓰지 말고 어디를 다시 볼지).
 issues: 체크리스트 밖의 구체적인 문제. quote에는 학생 답안에서 문제가 있는 부분을 20자 이내로 그대로 옮기세요(없으면 null). 최대 5개.
-verdict: "looks_correct"(핵심 포인트가 모두 ok, 큰 문제 없음) / "needs_work"(고칠 점 있음) / "incomplete"(비었거나 대부분 빠졌거나 문제와 무관)
+severity (issue 항목과 issues마다 반드시): "major"(핵심 — 답이 틀리거나 문제가 요구한 것이 빠져서 이대로 내면 안 됨) /
+"minor"(사소 — 맞는 답을 더 낫게 할 점: 표현·보충 설명·문제가 요구하지 않은 내용). 애매하면 '이 지적을 고치지 않아도 답이 맞는가'로 정하세요.
+판정은 우리 코드가 정합니다: major가 하나도 없으면 맞음. 그러니 사소한 것을 major로 올리지 말고, 진짜 오류를 minor로 내리지 마세요.
+체크리스트 항목이 문제가 실제로 요구하는 것보다 많은 내용을 요구하면(예: 빈칸 하나에 아웃라인의 다른 근거까지, 요약에 세부 사례까지) 그 항목은 문제 기준으로 판정하고, 빠진 것이 문제가 요구하지 않은 내용이면 minor입니다.
+verdict: "looks_correct"(major 없음) / "needs_work"(major 있음) / "incomplete"(비었거나 대부분 빠졌거나 문제와 무관)
 next_step: 학생이 다음에 할 일 한 문장.
 '결정적 점검' 결과(분량 등)가 주어지면 사실로 받아들이고 판정과 어긋나게 쓰지 마세요.
 정답 보호: comment·issues·next_step에 체크리스트 문장의 답 내용(공식·수치·결론·정의 문장)을 옮겨 쓰지 마세요. "무엇이 빠졌는지"는
 '정의가 정확하지 않아요', '표본 크기와의 관계를 다시 보세요'처럼 방향만 말합니다. 고쳐 쓴 문장이나 예시 문장도 주지 마세요(학생 글을 따옴표로 인용하는 것은 됩니다).
 {LANG_RULE}
 {INJECTION_RULE}
-출력 형식: {{"items": [{{"id": "p1", "status": "ok|issue|unknown", "comment": "..."}}], "issues": [{{"quote": "...", "text": "..."}}],
+출력 형식: {{"items": [{{"id": "p1", "status": "ok|issue|unknown", "severity": "major|minor", "comment": "..."}}], "issues": [{{"quote": "...", "text": "...", "severity": "major|minor"}}],
  "verdict": "looks_correct|needs_work|incomplete", "next_step": "..."}}
 {JSON_RULE}"""
 

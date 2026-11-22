@@ -41,7 +41,12 @@ SETS = {"proof": ("valset_proof.json", "valset_proof"), "language": ("valset_lan
         "reading_real": ("valset_reading_real.json", "valset_reading_real"), "case_real": ("valset_case_real.json", "valset_case_real"),
         # D단계: DB 설계(직접 작성), 논리회로(교재 연습문제), 기획서·발표(발제문 변형), 논문 읽기(arXiv) — 마지막 셋은 git 제외
         "design": ("valset_design.json", "valset_design"), "logic_real": ("valset_logic_real.json", "valset_logic_real"),
-        "proposal_real": ("valset_proposal_real.json", "valset_proposal_real"), "paper_real": ("valset_paper_real.json", "valset_paper_real")}
+        "proposal_real": ("valset_proposal_real.json", "valset_proposal_real"), "paper_real": ("valset_paper_real.json", "valset_paper_real"),
+        # v2 최종: 최신 technical report·FL·ZeRO 논문 (git 제외)
+        "paper2_real": ("valset_paper2_real.json", "valset_paper2_real"),
+        # v2 최종 반복 평가: 유형마다 지금까지 안 쓰거나 덜 쓴 자료 (git 제외)
+        **{f"final_{g}": (f"valset_final_{g}.json", f"valset_final_{g}")
+           for g in ("proof", "language", "data", "lab", "case", "design", "proposal", "question")}}
 
 # 증명: 틀린 이유를 짚었는지 (점검 글 전체에서 찾음)
 FLAW_PAT = {
@@ -140,7 +145,12 @@ async def run_checks(items, bundles: dict, provider: str) -> list[dict]:
             row = {"key": key, "name": it["label"]["name"], "genre": it["concept"]["genre"], "answer": kind, "verdict": r["verdict"],
                    "llm_ok": r["llm_ok"], "det": [(d["id"], d["ok"]) for d in r["deterministic"]],
                    "items": [(x["id"], x["status"]) for x in r["items"]], "steps": r.get("steps") or [], "issues": r["issues"],
-                   "comments": [x["comment"] for x in r["items"]], "next_step": r.get("next_step"), "seconds": round(time.time() - t0, 1)}
+                   "comments": [x["comment"] for x in r["items"]], "next_step": r.get("next_step"), "seconds": round(time.time() - t0, 1),
+                   # v2 심각도: 판정 근거 (major 수, minor 수 — 항목·이슈·단계 합)
+                   "major": sum(x.get("severity") == "major" for x in r["issues"] + (r.get("steps") or []))
+                            + sum(x["status"] == "issue" and x.get("severity") == "major" for x in r["items"]),
+                   "minor": sum(x.get("severity") == "minor" for x in r["issues"] + (r.get("steps") or []))
+                            + sum(x["status"] == "issue" and x.get("severity") == "minor" for x in r["items"])}
             text_all = blob(r).lower()
             if it["concept"]["genre"] == "proof":
                 if kind == "correct":
@@ -179,7 +189,7 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
         L.append("")
     if not rows:
         return "\n".join(L) + "\n"
-    if set_name.startswith("proof"):
+    if set_name.startswith("proof") or (rows and rows[0].get("genre") == "proof"):
         by = collections.defaultdict(list)
         for r in rows:
             by[r["answer"]].append(r)
@@ -207,7 +217,8 @@ def report(set_name: str, bundles: dict, rows: list[dict], started: str, provide
             by[p["type"]].append(p["found"])
         L += [{"data": "## 데이터 분석 답안 점검", "lab": "## 실험 보고서 초안 점검", "reading_real": "## 읽기 답안 점검",
                "case_real": "## 사례 분석 답안 점검", "design": "## 설계 답안 점검", "logic_real": "## 회로 설계 답안 점검",
-               "proposal_real": "## 기획서·발표 초안 점검", "paper_real": "## 논문 읽기 답안 점검"}.get(set_name, "## 외국어 답안 점검"), "",
+               "proposal_real": "## 기획서·발표 초안 점검", "paper_real": "## 논문 읽기 답안 점검"}.get(
+                  set_name, "## 외국어 답안 점검" if set_name.startswith("language") else "## 답안 점검"), "",
               f"- 심은 오류 탐지: {sum(p['found'] for _, p in pl)}/{len(pl)}",
               "- 종류별: " + ", ".join(f"{k} {sum(v)}/{len(v)}" for k, v in sorted(by.items())),
               f"- 깨끗한 답안의 문법·철자 지적(오탐 후보): {sum(r['fp_issues'] or 0 for r in rows if r['answer'] == 'clean')}개 / "

@@ -124,3 +124,15 @@ def test_required_reset_and_self_start_mentions():
     r = design_check(s2, c2, "N2 = Q2Q1' + Q2Q0 + Q2'Q1Q0', N1 = Q0', N0 = Q1Q0' + Q2'Q1이다.")
     ss = [d for d in r if d["id"] == "logic_selfstart"]
     assert len(ss) == 1 and ss[0]["ok"] is False and "안 보여요" in ss[0]["text"]
+
+
+def test_self_start_analyze_mode_compares_student_claim():
+    """'자가 시작인지 판단하라'(whether or not, worry about)는 문제: 학생 결론이 학생 식의 실제 동작과 맞는지만 본다 (v2 최종 교재 7.5·7.6)."""
+    from otp_ai.design import check_sequence, self_start_claim, sequence_spec
+    john = ("The 4-bit Johnson counter (state bits Q3 Q2 Q1 Q0) advances through the sequence 0000, 1000, 1100, 1110, 1111, 0111, 0011, 0001, "
+            "and repeats. Derive the next-state equations and check whether or not it is self-starting.")
+    assert sequence_spec(john).self_start_mode == "analyze" and sequence_spec(COUNTER).self_start_mode == "require"
+    eqs = "D3 = Q0', D2 = Q3, D1 = Q2, D0 = Q1. 쓰지 않는 상태 0100은 1010 → … → 0100으로 돌아 "
+    assert check_sequence(john, eqs + "정상 순서로 들어가지 않으므로 자가 시작하지 않는다.")[1][:2] == ("logic_selfstart", True)
+    assert check_sequence(john, eqs + "결국 정상 순서로 들어가므로 자가 시작한다.")[1][:2] == ("logic_selfstart", False)
+    assert self_start_claim("16개 상태를 모두 쓰므로 자가 시작을 걱정할 필요가 없다.") is True and self_start_claim("식은 위와 같다.") is None

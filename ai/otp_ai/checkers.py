@@ -15,6 +15,9 @@ _LEN_REQ = re.compile(r"(\d[\d,]*)\s*(글자|자(?=\s*(?:내외|정도|안팎|�
                       r"|(\d[\d,]*)\s*-\s*words?|(?:at least|minimum of)\s+(\d[\d,]*)\s+words?", re.I)
 
 
+_LEN_RANGE = re.compile(r"(\d[\d,]*)\s*[~∼〜\-–]\s*(\d[\d,]*)\s*(글자|자|단어|words?|문장|sentences?)", re.I)
+
+
 def _problem_text(src, concept: dict) -> str:
     return "\n".join(ln for s, e in concept.get("ranges") or [] for ln in src.lines[s - 1:e])
 
@@ -22,7 +25,17 @@ def _problem_text(src, concept: dict) -> str:
 def length_requirements(problem: str) -> list[tuple[int, str, str]]:
     """문제 글의 분량 요구 전부 → [(수, 단위 chars|words|sentences, 비교 about|max|min)]. 예: "5문장 이내로 요약 … 400자 내외"."""
     out = []
+    spans = []
+    for m in _LEN_RANGE.finditer(problem or ""):   # v2 최종: "2~3문장", "300-400자" → 최소 a, 최대 b
+        unit = m.group(3).lower()
+        unit = "chars" if unit in ("자", "글자") else "sentences" if unit in ("문장", "sentence", "sentences") else "words"
+        for r in ((int(m.group(1).replace(",", "")), unit, "min"), (int(m.group(2).replace(",", "")), unit, "max")):
+            if r not in out:
+                out.append(r)
+        spans.append(m.span())
     for m in _LEN_REQ.finditer(problem or ""):
+        if any(a <= m.start() < b for a, b in spans):
+            continue
         if m.group(4):
             r = (int(m.group(4).replace(",", "")), "words", "about")
         elif m.group(5):
@@ -326,6 +339,9 @@ def _sentences(text: str) -> list[str]:
     return [x.strip() for x in re.split(r"(?<=[.!?。])\s+|(?<=다\.)\s*|\n+", text or "") if x.strip()]
 
 
+_UNIT_NUM = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s?([BTMK])(?![A-Za-z])")   # 규모 단위가 붙은 수 (125B, 2.8T)
+
+
 def _hangul_share(t: str) -> float:
     """글자 중 한글 비율 (한글 + 라틴 문자만 셈)."""
     ko = len(re.findall(r"[가-힣]", t))
@@ -345,6 +361,12 @@ def grounding(src, concept: dict, text: str) -> list[dict]:
     for m in _NUM.finditer(text):
         xs = numbers_in(m.group())
         if xs and round(xs[0], 6) not in src_nums and not (xs[0].is_integer() and abs(xs[0]) < 10):
+            bad_nums.append(m.group())
+    # v2 최종: 단위가 붙은 규모 수(552B, 2.8T, 45T)는 수만이 아니라 '수+단위'가 원문에 그대로 있어야 함
+    # (긴 논문은 표·참고문헌에 수가 많아 바꾼 수 3.6이 다른 곳에 있으면 못 잡았음 — Kimi K3 3.6T)
+    src_units = {(round(float(m.group(1)), 6), m.group(2).upper()) for m in _UNIT_NUM.finditer(body)}
+    for m in _UNIT_NUM.finditer(text):
+        if (round(float(m.group(1)), 6), m.group(2).upper()) not in src_units and m.group() not in bad_nums:
             bad_nums.append(m.group())
     out.append({"id": "grounding_numbers", "ok": not bad_nums,
                 "text": "수치: " + (f"원문에 없는 수가 있어요 ({', '.join(bad_nums[:4])}). 원문과 다시 대조해 보세요." if bad_nums

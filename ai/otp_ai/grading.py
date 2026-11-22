@@ -583,7 +583,12 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
 
 # ------------------------------------------------------------------ v2-0-4: 제출물 점검 (코드가 아닌 유형)
 
-_ASKS_REASON = re.compile(r"explain|why|justify|reason|rationale|이유|근거|설명|왜", re.I)
+def _severity(v) -> str:
+    """이슈 심각도: major(핵심) | minor(사소). 빠지거나 모르는 값은 major (틀린 답을 통과시키지 않는 쪽으로)."""
+    t = str(v or "").strip().lower()
+    return "minor" if t in ("minor", "사소", "low", "trivial", "suggestion", "minor issue") else "major"
+
+
 ISSUE_TYPES = {"grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # A단계: 이슈 종류 (외국어 오류 종류 등)
                "number", "interpretation", "method", "assumption",                  # B단계: 데이터 분석
                "structure", "error", "unit", "conclusion",                          # B단계: 실험 보고서
@@ -659,12 +664,13 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
         if pid not in ids and i < len(ids):
             pid = list(ids)[i]
         if pid in ids and not any(x["id"] == pid for x in items):
-            items.append({"id": pid, "category": ids[pid].get("category"), "text": "",
-                          "status": _STATUS.get(str(it.get("status", "")).lower().strip(), "unknown"),
+            st = _STATUS.get(str(it.get("status", "")).lower().strip(), "unknown")
+            items.append({"id": pid, "category": ids[pid].get("category"), "text": "", "status": st,
+                          "severity": _severity(it.get("severity")) if st == "issue" else None,
                           "comment": str(it.get("comment") or "")[:400]})
     for pid, p in ids.items():
         if not any(x["id"] == pid for x in items):
-            items.append({"id": pid, "category": p.get("category"), "text": "", "status": "unknown",
+            items.append({"id": pid, "category": p.get("category"), "text": "", "status": "unknown", "severity": None,
                           "comment": "점검 결과가 없어요."})
     items.sort(key=lambda x: list(ids).index(x["id"]))
     # 정답 보호: 루브릭 포인트 문장은 답의 핵심이라 보여 주지 않고 "범주 n" 이름만. 아직 못 갖춘 항목의 댓글·이슈·다음 할 일에서
@@ -684,9 +690,10 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
             if body:
                 typ = str(it.get("type") or "").strip().lower()
                 issues.append({"quote": str(q)[:40] if isinstance(q, str) and q.strip() and q.strip() in text else None,
-                               "text": body[:400], "type": typ if typ in ISSUE_TYPES else None})
+                               "text": body[:400], "type": typ if typ in ISSUE_TYPES else None,
+                               "severity": _severity(it.get("severity"))})
         elif isinstance(it, str) and it.strip() and (body := scrub_leaks(it, ag, text, "")):
-            issues.append({"quote": None, "text": body[:400], "type": None})
+            issues.append({"quote": None, "text": body[:400], "type": None, "severity": "major"})
     verdict = str(obj.get("verdict") or "").strip()
     if verdict not in VERDICTS:
         st = [x["status"] for x in items]
@@ -704,30 +711,17 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
         st = {"비약": "gap", "틀림": "wrong", "error": "wrong", "missing": "gap"}.get(st, st)
         if 1 <= n <= len(steps_src) and st in ("gap", "wrong") and not any(x["n"] == n for x in steps):
             steps.append({"n": n, "quote": steps_src[n - 1][:60], "status": st,
+                          "severity": "major" if st == "wrong" else _severity(it.get("severity")),
                           "comment": scrub_leaks(str(it.get("comment") or ""), ag, text, "이 단계의 근거를 다시 보세요.")[:300]})
     steps = sorted(steps, key=lambda x: x["n"])[:5]
-    if (steps or any(d["ok"] is False for d in det)) and verdict == "looks_correct":   # 결정적 점검 미달·틀린 단계는 LLM이 뒤집지 못함
+    # v2 판정 (한 규칙): 핵심(major) 문제가 없으면 맞음. 핵심 = 결정적 점검 미달, major 단계·이슈·항목.
+    # 유형별 '남은 지적이 트집뿐이면 맞음' 예외는 없애고, 무엇이 major인지는 유형 안내(prompts의 [심각도])로 모델이 매긴다.
+    major = (any(d["ok"] is False for d in det) or any(x["severity"] == "major" for x in steps)
+             or any(x["severity"] == "major" for x in issues) or any(x["status"] == "issue" and x["severity"] == "major" for x in items))
+    if res.obj is not None:
+        verdict = "looks_correct" if not major else ("incomplete" if verdict == "incomplete" else "needs_work")
+    elif major and verdict == "looks_correct":
         verdict = "needs_work"
-    if g.name == "proof" and verdict == "needs_work" and not steps and not any(d["ok"] is False for d in det) \
-            and not any(x["status"] == "issue" and x.get("category") != "setup" for x in items):
-        verdict = "looks_correct"   # 증명: 논리(단계·빠짐없음·결론)에 문제가 없고 가정·기호 서술만 지적됐으면 맞는 증명 (A1 실측 12/15 ← 8/15)
-    if g.name in ("data", "lab") and verdict == "needs_work" and not any(d["ok"] is False for d in det):
-        # B단계: 수치가 계산 표와 맞고(결정적 점검 통과) 해석·수치 이슈와 '결과 해석·결과·오차·결론' 항목 지적이 없으면
-        # 가정·방법 서술 트집만 남은 것 → 맞음 (B1 실측: 맞는 답안 2/12만 맞음, 틀린 답안 통과 0/24는 그대로)
-        hard_cat = {"data": ("interpret",), "lab": ("result", "error", "conclusion")}[g.name]
-        hard_type = {"data": ("number", "interpretation"), "lab": ("number", "error", "conclusion")}[g.name]
-        if not any(i.get("type") in hard_type or i.get("type") is None for i in issues) \
-                and not any(x["status"] == "issue" and x.get("category") in hard_cat for x in items):
-            verdict = "looks_correct"
-    if g.name == "language" and verdict == "needs_work" and not any(d["ok"] is False for d in det) \
-            and all(i.get("type") == "style" for i in issues):
-        verdict = "looks_correct"   # 외국어: 문법·어휘·철자·뜻 오류가 없고 문체 취향 지적만 (A 실제 과제: 'I think' → 'I believe')
-    if g.name in ("reading", "case") and verdict == "needs_work" and not issues and not any(d["ok"] is False for d in det):
-        verdict = "looks_correct"   # C단계: 짚은 문제가 하나도 없는데 고칠 것 있음 (체크리스트 항목 트집만 남음)
-    if g.name == "design" and verdict == "needs_work" and not issues and not any(d["ok"] is False for d in det) \
-            and not _ASKS_REASON.search(_problem_text(src, concept)) \
-            and all(x["status"] == "ok" or x.get("category") in g.optional_cats for x in items):
-        verdict = "looks_correct"   # D단계: 문제가 이유를 묻지 않는데 '설계 이유' 항목만 지적 (D3 실측: 교재 회로 문제의 맞는 답 2개)
     if any(d["id"] == "target_lang" and d["ok"] is False for d in det):   # 목표 언어로 쓰지 않음
         verdict = "incomplete"
     if not text.strip():

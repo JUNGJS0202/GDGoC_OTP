@@ -911,9 +911,15 @@ def _split_top(seg: str) -> list[str]:
 _TEX_REL = {"\\geq": "≥", "\\ge": "≥", "\\leq": "≤", "\\le": "≤", "\\neq": "≠", "\\ne": "≠", "\\cdot": "*", "\\times": "*"}
 
 
+_SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₖₙₘₜᵢⱼ", "0123456789aeoxknmtij")
+
+
 def _light(s: str) -> str:
     """비교용 가벼운 정규화: 위첨자 글자, \\ge·\\le, 띄어쓰기·\\text·\\, 끝 구두점."""
-    s = s.translate(_SUP)
+    s = s.translate(_SUP).translate(_SUB)
+    # v2 최종: 아래첨자·모자 표기 통일 (q₀ = q_0 = q_{0}, δ̂ = \hat{\delta}) — 문제가 유니코드, 레슨이 LaTeX로 같은 명제를 쓰면 다른 식으로 보던 것
+    s = re.sub(r"\\hat\{\s*([^{}]*)\}", r"\1^", s).replace("\u0302", "^").replace("\\delta", "δ")
+    s = re.sub(r"_\{([^{}]*)\}", r"\1", s).replace("_", "")
     for k, v in _TEX_REL.items():
         s = re.sub(re.escape(k) + r"(?![A-Za-z])", v, s)
     s = re.sub(r"\\(?:text|mathrm|operatorname)\{([^}]*)\}", r"\1", s)

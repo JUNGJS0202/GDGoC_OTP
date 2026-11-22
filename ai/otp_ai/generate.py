@@ -476,6 +476,7 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
     assign_genres(ordered, src)
     return ordered, added
 
+
 def assign_genres(cs: list[dict], src: Source) -> None:
     """v2-0-2: task 개념의 과제 유형. 코드 TODO → code. 글 문제 → 모델이 낸 값, 없으면 문제 글의 규칙 힌트, 그래도 없으면 question.
     선행 개념(prereq)에는 붙이지 않는다 (가르치는 방식은 그것을 쓰는 task를 따름)."""
@@ -588,10 +589,13 @@ class AttemptRecord:
 async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: list[dict], goal: str,
                           instructions: str | None, ok_bundles: list[dict], job_id: str,
                           on_attempt: Callable[[AttemptRecord, Verdict | None], Awaitable[None]] | None = None,
-                          on_regen: Callable[[int], Awaitable[None]] | None = None
+                          on_regen: Callable[[int], Awaitable[None]] | None = None,
+                          regen: dict | None = None, max_attempts: int | None = None
                           ) -> tuple[dict | None, list[str], int]:
     """→ (bundle 또는 None, 마지막 반려 사유, 시도 횟수).
-    concept["role"]이 task/prereq면 과제 해결 모드 번들, 아니면 기존(파일 전체) 번들."""
+    concept["role"]이 task/prereq면 과제 해결 모드 번들, 아니면 기존(파일 전체) 번들.
+    regen (v3-0 학생 요청 재생성): {"keep": 남길 구성요소, "note": 사용자 메시지 끝에 붙일 재생성 지시}.
+    keep은 모든 시도에서 그대로(자동 부분 재생성 대신), 검증은 strict(남긴 루브릭에 대한 정답 문장 유출도 봄)."""
     mode = concept.get("role") if concept.get("role") in ("task", "prereq") else "default"
     by_id = {c["id"]: c for c in all_concepts}
     needs = [by_id[i] for i in concept.get("needs") or [] if i in by_id]
@@ -615,7 +619,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     keep: dict = {}
     reasons: list[str] = []
     last_v: Verdict | None = None
-    total = 1 + max(0, settings.max_regen)
+    total = max_attempts or (1 + max(0, settings.max_regen))
     fake_meta = {"concept": concept, "n_lines": src.n_lines, "lines": src.lines}
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
     problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
@@ -632,7 +636,20 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
         else:
             user = P.solve_bundle_user(concept, others, needs, used_by, excerpt, note, goal, instructions, reasons or None)
         keep = {}
-        if attempt > 1 and settings.regen_scope == "component" and last_v and last_v.bundle:
+        if regen is not None:
+            keep = dict(regen.get("keep") or {})
+            if "lesson" in keep and "rubric" in keep:
+                system = base_system + P.HINTS_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
+                user += "\n\n확정된 레슨:\n" + json.dumps(keep["lesson"], ensure_ascii=False)
+                user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
+            elif "lesson" in keep:
+                system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
+                user += "\n\n확정된 레슨:\n" + json.dumps(keep["lesson"], ensure_ascii=False)
+            elif "rubric" in keep:
+                system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
+                user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
+            user += "\n\n" + regen["note"]
+        elif attempt > 1 and settings.regen_scope == "component" and last_v and last_v.bundle:
             if last_v.failed_parts == {"rubric"}:
                 keep = {"lesson": last_v.bundle["lesson"]}
                 system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
@@ -641,7 +658,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 keep = {"rubric": last_v.bundle["rubric"], "hints": last_v.bundle["hints"]}
                 system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
                 user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
-        res = await call_json(llm, system, user, purpose="bundle" if attempt == 1 else "bundle_regen",
+        res = await call_json(llm, system, user, purpose="bundle_request" if regen is not None else "bundle" if attempt == 1 else "bundle_regen",
                               schema_hint=BUNDLE_SCHEMA, max_tokens=settings.max_tokens_bundle,
                               temperature=settings.temp_gen, reasoning=settings.reasoning_gen,
                               job_id=job_id, concept_id=concept["id"], attempt=attempt,
@@ -653,19 +670,19 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+                            allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text, regen is not None)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text, regen is not None)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2
         if not v.ok and attempt == total and v.bundle and v.reasons and all(x.startswith(PROOF_LEAK_PREFIX) for x in v.reasons):
             # A단계: 마지막 시도까지 증명 식 변형 유출로만 반려 → 그 식을 지우고 다시 검증 (A2 실측: p3 '2^{k+1} = 2·2^k'를 매번 씀)
             v2 = validate_bundle(redact_derivations(v.bundle, problem), concept, src.n_lines, settings.validation, ok_bundles, keep,
-                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text, regen is not None)
             if v2.ok:
                 v2.absorbed = v.absorbed + ["proof_redact"]
                 v = v2
@@ -716,7 +733,6 @@ def concept_calc(src: Source, concept: dict) -> list[dict]:
         except StatsError as e:
             out.append({"op": o, "error": str(e)})
     return out
-
 
 
 __all__ = ["ExtractResult", "finalize_solve", "extract_concepts", "generate_bundle", "ExtractError", "LLMError", "estimate_tokens", "plan_parts"]

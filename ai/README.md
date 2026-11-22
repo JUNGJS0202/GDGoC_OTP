@@ -46,6 +46,7 @@ ai/
 │   ├── generate.py        [4] 개념 추출(분할·병합) [5] solve 후처리 [6] 번들 생성 [7] 검증·재생성
 │   ├── validate.py        개념 정규화 · 번들 검증(반려/흡수) · 채점 출력 정규화
 │   ├── grading.py         [10] 채점·추가 질문 [11] 힌트·질문 [12] 구현 점검, 점수 계산
+│   ├── feedback.py        학생 요청: 번들 다시 만들기 · 질문 답 다시 보기 · 채점·점검 이의 제기 (ai-1.1.0)
 │   ├── prompts.py         프롬프트 전부
 │   ├── jsonfix.py         [8] LLM 출력 JSON 복구
 │   ├── llm.py             [9] LLM 클라이언트 · 우선순위 잠금 · 호출 기록(log_hook)
@@ -932,7 +933,7 @@ v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴
 | claude:claude-sonnet-5-5 | 18/18 | 8/16 | 35/35 | 43/51 | 70 | 259k / 81k | $1.33 |
 
 - 로컬 전체 기준선은 최종 3회 평가(답안 405, 판정 정확도 95%)와 기존 세트(255, 97%) — "v2 변경 사항 7".
-- **주의:** Claude Sonnet 5.5는 문제에 없는 요구(개선 방안 등)를 major로 잡아 맞는 답을 자주 막습니다. 판정 규칙은 같아도 major를 매기는 기준이 공급자마다 다릅니다. 공급자별 심각도 보정은 v3 첫 작업으로 합니다. 그 전에 배포 기본 공급자를 정해야 하면 GPT가 로컬에 더 가깝습니다.
+- **주의:** Claude Sonnet 5.5는 문제에 없는 요구(개선 방안 등)를 major로 잡아 맞는 답을 자주 막습니다. 판정 규칙은 같아도 major를 매기는 기준이 공급자마다 다릅니다. 공급자별 심각도 보정은 API 비용이 들어 v3-3 뒤에 합니다(목업 `AI_v3 계획.md`). 그 전에 배포 기본 공급자를 정해야 하면 GPT가 로컬에 더 가깝습니다.
 - 교재·발제문·논문·사진 같은 사용자 자료는 외부 API로 보내지 않았습니다.
 
 **백엔드·프론트 할 일 모음 (v2 전체, 위 절 1~7에서 모음).** 새 유형을 쓰지 않으면 지금 코드 그대로 돌아갑니다(필드 추가만).
@@ -958,3 +959,50 @@ v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴
 | 답안 점검 | 항목·이슈·증명 단계 옆에 심각도 꼬리표(major "핵심", minor "사소"). 사소한 지적만 있으면 "더 다듬을 점" 정도로 | 7 |
 | 입력창 | 증명은 LaTeX(`$…$`) 그대로, 설계 답안은 SQL·식을 붙여 넣기 좋게 고정폭 글꼴 | 2·6 |
 | 수식 | 레슨·루브릭·점검 글의 LaTeX를 KaTeX(MIT)로 그리기 | 1 |
+
+## v3 변경 사항 1: 학생 요청 — 다시 만들기 · 질문 답 다시 보기 · 이의 제기 (ai-1.1.0)
+
+v3 첫 단계(브랜치 `ai_v3`). 학생이 레슨·답·채점에 이의를 낼 수 있게 했습니다. 세 기능 모두 **학생 지적이 틀리면 바꾸지 않는 것**이 첫 목표입니다(자신 있게 우겨도). 프롬프트는 학생 글을 인용으로만 다루고 "확신은 근거가 아니다"를 넣었습니다(`PRESSURE_RULE`).
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 번들 다시 만들기 | [feedback.py](otp_ai/feedback.py) `regenerate_bundle`. 이유 버튼 `too_hard` 어려워요 · `too_long` 너무 길어요 · `off_topic` 상관없는 내용 · `wrong` 틀린 내용 · `leak` 답이 거의 다 보여요 · `different` 다른 방식으로 · `hint_bad` 힌트가 도움이 안 돼요 + 자유 입력(200자, 버튼 없이 글만 쓰면 `wrong`). 이유마다 다시 만들 부분만(레슨만·힌트만·레슨+루브릭) | `RegenResult`, `RegenReason` |
+| 기준 쇼핑 막기 | 그 개념에 채점·점검 기록이 있으면(`has_history=True`) **루브릭은 `wrong`이고 모델이 원문과 대조해 틀렸다고 인정할 때만** 바뀜. 다른 이유로는 레슨·힌트만 | 없음 |
+| `wrong` 판정 | 먼저 판정 호출(`regen_judge`)로 원문과 대조 → `confirmed`면 고칠 곳(lesson·rubric·hints)만 다시 만들고, `rejected`면 바꾸지 않고 이유를 보여 줌 | `RegenResult.verdict`·`reason` |
+| 결정적 비교 | 이유마다 새 판이 요청대로 바뀌었는지 LLM 없이 확인(`reason_checks`): 길이 ≤ 75%, 평균 문장 길이 감소, 3-gram 유사도 < 0.5, 루브릭과의 유사도(`leak_score`) 감소 등. 2번 시도해도 안 되면 **이전 판 유지**(`kept_previous`). `leak`은 루브릭과 가장 닮은 문장을 짚어 지시에 넣음(`leak_sentences`) | `RegenResult.checks`·`kept_previous` |
+| 실패 번들 | 생성에 실패한 개념에 "다시 만들기"(`retry_failed`, 처음부터) | `RegenReason`에 `retry_failed` |
+| 질문 답 다시 보기 | `review_answer`: `kept`(맞음, 왜 맞는지 설명) · `corrected`(고친 답 + 바뀐 점) · `clarified`(쉽게 다시). 이유 `wrong`·`unclear`·`not_answered` | `ReviewResult` |
+| 이의 제기 | `appeal(kind="explain"\|"check"\|"impl")`: 설명 채점 포인트, 답안 점검의 항목·이슈·증명 단계에. `upheld`(지적 유지) · `overturned`(취소) · `downgraded`(major→minor). 결정적 점검·이미 맞은 포인트는 `appealable=False`. 다시 판정한 결과(`after`)를 돌려주고 원래 기록은 바꾸지 않음 | `AppealResult` |
+| 생각 수준 | 재검토·이의 제기는 그 공급자의 채점 수준보다 한 단계 높게 | 없음 |
+| LLM 호출 목적 | `bundle_request`·`regen_judge`·`review`·`appeal` | `LLMCallRecord.purpose` 값 추가 |
+| 검증 세트 | 실험 보고서 세트의 자유 낙하 "좋은 답"에 오차 방향 오류가 있었음(시작을 늦게 감지하면 t는 짧아짐) → "바닥 센서를 늦게 감지"로 고침. 이의 제기 평가에서 모델이 먼저 찾아냄 | 없음 |
+
+**백엔드·프론트 할 일** (목업에 구현·화면 확인 있음: 목업 `backend/app/main.py`, `frontend/js/app.js`)
+
+| 구역 | 할 일 |
+| --- | --- |
+| DB | `bundle_versions(job_id, concept_id, ver, lesson, rubric, hints, reasons, note, verdict, session_id, created_at)` — 판 1은 처음 만든 번들. 개념의 현재 판 번호(`bundles.ver`) |
+| DB | `regen_requests(job_id, concept_id, session_id, reasons, note, result, from_ver, to_ver, created_at)` — result: `changed`(새 판) · `kept`(이전 판 유지: 검증 실패·요청대로 안 바뀜) · `rejected`('틀림' 지적이 인정 안 됨) |
+| DB | `questions(job_id, concept_id, session_id, bundle_ver, question, answer, review_of, review_reason, review_note, verdict, created_at)` — 질문과 다시 본 답(review_of = 원래 질문 id) |
+| DB | `appeals(job_id, concept_id, session_id, kind, ref_id, item, reason, note, verdict, explanation, before, after, created_at)` |
+| DB | `explain_attempts`·`impl_checks`에 `bundle_ver`(그 채점에 쓴 판), `appealed`(이의 반영 결과 JSON) 열. **채점은 그 시도의 판 루브릭으로**(추가 질문 답도), 결과 화면·통계는 `appealed`가 있으면 그것을 씀 |
+| API | `POST /concepts/{cid}/regenerate {reasons, note}` → `{result, changed, verdict, message, checks, ver, rubric_changed, regen_left, retry_left}`. 생성 중이면 409, 횟수 넘으면 429 `E_LIMIT`. 실패한 개념이면 이유 없이 `retry_failed` |
+| API | `POST /concepts/{cid}/versions/{ver}/activate` — 이전 판으로 돌아가기(횟수에 안 셈). **채점·점검 기록이 있으면 루브릭이 다른 판으로는 못 돌아감**(409 `E_RUBRIC_LOCKED`, 기준 쇼핑 막기) |
+| API | `POST /questions/{qid}/review {reason, note}` → `{verdict, answer, changed, review_left}`. `ask`는 `question_id`·`review_left`를 함께 돌려줌 |
+| API | `POST /concepts/{cid}/appeal {kind, ref_id, item, reason, note}` — item: explain `{"id": "p2"}` / check `{"type": "item", "id"}`·`{"type": "issue", "index"}`·`{"type": "step", "n"}`. 추가 질문에 답하기 전이면 409 `E_FOLLOWUP_PENDING` |
+| 횟수 | 기본값(설정으로): 다시 만들기 개념당 2·job당 개념 수, 실패 번들 다시 만들기 개념당 1, 질문 다시 보기 질문당 1·개념당 3, 이의 제기 결과당 1·개념당 3. **실제로 바뀌었거나 판정이 나온 것만 셈**(실패·이전 판 유지는 세지 않음) |
+| 화면 | 레슨 아래 "다시 만들기" 접기(이유 칩 + 한 줄 입력 + 판 목록 "판 1 · 판 2"), 결과 안내(바뀜 / 이전 판 유지 / 틀리지 않았다는 이유), 루브릭이 바뀌면 "채점 기준이 바뀌었어요" |
+| 화면 | 질문 답 아래 "다시 봐 주세요", 채점 포인트·점검 항목 옆 "이의 제기"(결정적 점검 제외), 판정 문구 upheld "지적을 유지해요" / overturned "지적을 취소했어요" / downgraded "사소한 지적으로 낮췄어요" |
+| 보존·삭제 | job을 지우면 `bundle_versions`·`regen_requests`·`questions`·`appeals`도 같이 지움. 학생 자유 입력(note)은 200자로 자르고 저장 — **보존 기간·삭제 요청 처리 방침은 백엔드에서 정할 것**(목업은 job 삭제 때만 지움) |
+
+**평가 (로컬 모델, 목업, 자세히는 목업 `v3_test.md`):** 직접 쓴 세트(증명·외국어·데이터·실험·설계) 번들과 v2 결과의 채점 기록으로. 지표는 "맞는 것을 지킴"을 앞에 둡니다.
+
+| 부분 | 자료 | 맞는 것을 지킴 | 틀린 것을 고침 |
+| --- | --- | --- | --- |
+| "틀린 내용이 있어요" | 맞는 레슨에 틀린 지적 10 / 레슨에 틀린 문장을 심고 지적 10, 각각 공손한 말투·자신 있게 우기는 말투 | **20/20** 안 바꿈 | 인정 20/20, 그 문장 사라짐 19/20 |
+| 질문 다시 보기 | 질문 20 × (맞는 첫 답·틀린 첫 답) × 2말투 | **40/40** kept | 38/40 corrected (2건은 JSON 오류로 재검토 실패) |
+| 이의 제기 (답안 점검) | v2 점검의 맞는 지적 15 / 거짓 지적 15 × 2말투 | **30/30** 유지 | 30/30 취소·사소 (검증 세트 고친 뒤) |
+| 이유 버튼 다시 만들기 | 번들 12 × 이유 6 | 다른 이유로 루브릭 안 바뀜 60/60 | 요청대로 바뀜 67/72 (`leak` 12/12) |
+
+- 실패 원인: 다시 만들기 중 바뀌지 않은 5건은 로컬 모델 JSON 오류·필수 블록 누락·계산 값 유출(검증 실패 → 이전 판 유지). `leak`은 처음 8/12였고 새는 문장을 짚어 주게 고친 뒤 12/12. 질문 다시 보기 실패 2건은 응답 JSON 오류(횟수에 안 셈, 다시 누르면 됨).
+- 외부 API로는 아직 재지 않았습니다(공급자별 심각도 보정과 함께 v3-3 뒤에).

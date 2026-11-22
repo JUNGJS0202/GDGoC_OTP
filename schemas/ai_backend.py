@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-1.0.0"   # v2 마무리 (2026-11-22). 0.15.0과 필드가 같음 — 버전만 고정
+SCHEMA_VERSION = "ai-1.1.0"   # v3-0 학생 요청: 재생성·질문 재검토·이의 제기 (필드 추가만)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -551,6 +551,48 @@ class SubmissionCheck(Model):
 
 
 # ──────────────────────────────────────────────────────────────
+# 5-2. 학생 요청 (ai-1.1.0, v3-0) — 번들 다시 만들기 · 질문 답 다시 보기 · 채점·점검 이의 제기
+#      공통: 학생 지적이 틀리면 바꾸지 않는다. 횟수 제한·판 저장·기록은 백엔드가 한다 (ai/README "v3 변경 사항 1").
+# ──────────────────────────────────────────────────────────────
+
+RegenReason = Literal["too_hard", "too_long", "off_topic", "wrong", "leak", "different", "hint_bad", "retry_failed"]
+ReviewReason = Literal["wrong", "unclear", "not_answered"]
+AppealReason = Literal["covered", "not_required", "wrong_claim"]
+
+
+class RegenResult(Model):
+    """regenerate_bundle 결과. kept_previous면 bundle은 이전 판 그대로 (요청대로 안 바뀌었거나 '틀림' 지적이 인정되지 않음)."""
+
+    bundle: dict[str, Any] | None                # 새 판 또는 이전 판 {lesson, rubric, hints} (retry_failed 실패면 None)
+    changed: list[Literal["lesson", "rubric", "hints"]] = Field(default_factory=list)
+    kept_previous: bool
+    verdict: Literal["confirmed", "rejected"] | None = None   # 'wrong'일 때 판정 (원문과 대조해 실제로 틀렸는가)
+    reason: str | None = None                    # 판정 이유 (rejected면 학생에게 보여 줄 설명)
+    checks: dict[str, bool] = Field(default_factory=dict)     # 이유별 결정적 비교 (too_long: 글자 수 ≤ 75% 등)
+    attempts: int = 0
+    reasons: list[RegenReason] = Field(default_factory=list)
+    message: str | None = None
+
+
+class ReviewResult(Model):
+    """review_answer 결과. verdict None = 재검토 실패 (횟수에 세지 않음)."""
+
+    verdict: Literal["kept", "corrected", "clarified"] | None
+    answer: str
+    changed: list[str] = Field(default_factory=list)          # corrected일 때 바뀐 점
+
+
+class AppealResult(Model):
+    """appeal 결과. after는 다시 판정해 반영한 기록 (explain: {points, score} / check: SubmissionCheck / impl: ImplCheck 모양).
+    원래 기록은 바꾸지 않는다. 결정적 점검·이미 맞은 포인트는 appealable=False."""
+
+    verdict: Literal["upheld", "overturned", "downgraded"] | None
+    reason: str
+    after: dict[str, Any]
+    appealable: bool
+
+
+# ──────────────────────────────────────────────────────────────
 # 6. LLM 호출 기록 — LLM(log_hook=f) 이면 호출마다 f(record). 저장은 백엔드가 맡는다
 # ──────────────────────────────────────────────────────────────
 
@@ -562,6 +604,7 @@ class LLMCallRecord(Model):
                                                  # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json),
                                                  # ocr, ocr_figure (ai-0.7.0, 받아쓰기), submission_check (ai-0.9.0, 글 답안 점검)
                                                  # ocr_orient (ai-0.11.0, 사진 방향 판별)
+                                                 # bundle_request·regen_judge·review·appeal (ai-1.1.0, 학생 요청)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None
@@ -616,13 +659,23 @@ class AIModule(Protocol):
     async def check_submission(self, llm: Any, src: Any, concept: dict, rubric: dict, text: str, *,
                                job_id: str) -> dict: ...                                    # → SubmissionCheck (ai-0.9.0, genre가 code가 아닌 task)
 
+    # 학생 요청 (ai-1.1.0, v3-0). has_history: 그 개념에 채점·점검 기록이 있음 → 루브릭은 'wrong'이 인정될 때만 바뀜
+    async def regenerate_bundle(self, llm: Any, src: Any, concept: dict, all_concepts: list[dict], bundle: dict | None,
+                                reasons: list[str], note: str = "", *, has_history: bool, goal: Goal, instructions: str | None,
+                                ok_bundles: list[dict], job_id: str) -> dict: ...         # → RegenResult
+    async def review_answer(self, llm: Any, src: Any, concept: dict, lesson: dict, question: str, answer: str, reason: str,
+                            note: str = "", *, job_id: str) -> dict: ...                 # → ReviewResult
+    async def appeal(self, llm: Any, src: Any, concept: dict, rubric: dict, kind: Literal["explain", "check", "impl"], record: dict,
+                     item: dict, answer: str, reason: str, note: str = "", *, hints_used: int = 0, job_id: str) -> dict: ...   # → AppealResult
+
 
 # ──────────────────────────────────────────────────────────────
 # JSON Schema 내보내기:  python schemas/ai_backend.py  →  schemas/jsonschema/ai_backend/*.json
 # (다른 언어 쪽에서 참고하거나 프론트 타입을 만들 때 사용. 생성물은 .gitignore)
 # ──────────────────────────────────────────────────────────────
 
-EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck, LLMCallRecord)
+EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck,
+           RegenResult, ReviewResult, AppealResult, LLMCallRecord)
 
 if __name__ == "__main__":
     import json

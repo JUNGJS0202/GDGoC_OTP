@@ -692,14 +692,27 @@ def scrub_leaks(text: str, ag: set[str], student: str, fallback: str, fix_words:
         q = re.sub(r"\s+", " ", m.group(1)).strip()
         return "[예시 생략]" if len(q.split()) >= max(4, fix_words + 1) and q not in st else m.group(0)
     text = _QUOTED.sub(quote, text or "")
-    keep = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip() and len(_grams(s) & ag) < hits]
+    keep = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip() and not _leaky(s, ag, hits)]
     return " ".join(keep) or fallback
 
 
+def _leaky(sent: str, ag: set[str], hits: int) -> bool:
+    """정답을 옮긴 문장: '답에만 있는 3-gram'이 hits개 이상이고, 문장 3-gram의 25% 이상이거나 12개 이상.
+    공급자 보정(2026-11-23): 개수만 보던 규칙은 '근거가', '으므로' 같은 흔한 글자 조각 때문에 정답이 없는 지적
+    ('기저 사례의 확인이 빠져 있으므로 보완하세요')까지 지워, 못 갖춘 항목 댓글의 GPT 29%·Claude 19%·로컬 60%가 일반 안내만 남았다.
+    지워진 GPT 원문 댓글은 비율 25% 미만이 57/58, 정답 문장을 넣은 합성 댓글 924개는 916개를 여전히 잡음 (eval/scrub_probe.py)."""
+    from .validate import _grams
+    g = _grams(sent)
+    h = len(g & ag)
+    return h >= hits and (h >= 0.25 * len(g) or h >= 12)
+
+
 _PLACEHOLDER = "[예시 생략]"
-HOLLOW_RETRY = ("\n\n[다시 점검] 직전 점검의 지적이 따옴표 속 고친 문장·예시를 지우고 나니 내용이 남지 않았습니다. "
-                "고친 문장이나 예시를 따옴표로 쓰지 말고, 답안의 어느 부분이 무엇 때문에 틀렸는지 말로 설명하세요.")
+HOLLOW_RETRY = ("\n\n[다시 점검] 직전 점검의 지적 중 일부가 정답 문장이나 따옴표 속 고친 문장·예시를 담고 있어 지우고 나니 내용이 남지 않았습니다. "
+                "정답·고친 문장·예시를 쓰지 말고, 답안의 어느 부분이 무엇 때문에 부족하거나 틀렸는지 말로 설명하세요.")
 HOLLOW_FALLBACK = "이 부분에 고칠 곳이 있어요. 레슨의 해당 부분을 다시 보고 직접 고쳐 보세요."
+ITEM_FALLBACK = "이 항목이 빠졌거나 정확하지 않아요. 레슨의 해당 부분을 다시 보세요."
+GENERIC_COMMENTS = {HOLLOW_FALLBACK, ITEM_FALLBACK}   # 내용 없이 일반 안내만 남은 지적 (이의 제기 → 다시 점검)
 
 
 def is_hollow(text: str) -> bool:
@@ -717,14 +730,20 @@ def _unhollow(text: str, fallback: str) -> str:
 
 
 def _hollow_texts(obj: dict, ag: set[str], student: str, fix_words: int, hits: int) -> list[str]:
-    """모델 출력에서 학생에게 보일 지적 글(못 갖춘 항목 댓글·이슈·단계 댓글·다음 할 일) 중, 예시를 지운 뒤 빈 것."""
+    """모델 출력에서 학생에게 보일 지적 글(못 갖춘 항목 댓글·이슈·단계 댓글·다음 할 일) 중, 예시·정답 문장을 지운 뒤 빈 것."""
     raw = [str(it.get("comment") or "") for it in (obj.get("items") if isinstance(obj.get("items"), list) else [])
            if isinstance(it, dict) and str(it.get("status", "")).lower().strip() not in ("ok", "met", "충족", "맞음")]
     raw += [str(it.get("text") or "") if isinstance(it, dict) else str(it)
             for it in (obj.get("issues") if isinstance(obj.get("issues"), list) else [])[:5]]
     raw += [str(it.get("comment") or "") for it in (obj.get("steps") if isinstance(obj.get("steps"), list) else []) if isinstance(it, dict)]
     raw.append(str(obj.get("next_step") or ""))
-    return [t for t in raw if t.strip() and is_hollow(scrub_leaks(t, ag, student, "", fix_words, hits))]
+    out = []
+    for t in raw:
+        if t.strip():
+            left = scrub_leaks(t, ag, student, "", fix_words, hits)
+            if not left or is_hollow(left):   # 통째로 지워짐(정답을 옮김)도 학생에게는 빈 지적
+                out.append(t)
+    return out
 
 
 async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> dict:
@@ -792,7 +811,7 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
     for n, x in enumerate(items, 1):
         x["text"] = f"{CATEGORY_LABEL.get(x.get('category') or '', '항목')} {n}"
         if x["status"] != "ok":
-            x["comment"] = scrub_leaks(x["comment"], ag, text, "이 항목이 빠졌거나 정확하지 않아요. 레슨의 해당 부분을 다시 보세요.",
+            x["comment"] = scrub_leaks(x["comment"], ag, text, ITEM_FALLBACK,
                                        g.fix_words, g.submit_leak_hits)
             if is_hollow(x["comment"]):   # 다시 점검해도 빈 지적 → 판정은 두고 글만 일반 안내로
                 x["comment"] = HOLLOW_FALLBACK

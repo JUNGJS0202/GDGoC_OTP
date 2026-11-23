@@ -235,11 +235,19 @@ def _favors(issue: dict, x: dict) -> str:
 def _map_labels(text: str, issue: dict) -> str:
     """판정 이유의 '진술 1·2'를 학생에게 보여 줄 말로."""
     if issue["mode"] != "pair":
-        return re.sub(r"진술\s*1?", "이 내용", text)
+        return _fix_josa(re.sub(r"진술\s*1?", "이 내용", text))
     st = issue["student"]
     mt = "2" if st == "1" else "1"
     text = re.sub(rf"진술\s*{st}", "말씀하신 내용", text)
-    return re.sub(rf"진술\s*{mt}", "지금 내용", text)
+    return _fix_josa(re.sub(rf"진술\s*{mt}", "지금 내용", text))
+
+
+# '진술 1는'(숫자 '일' 뒤 조사를 모델이 '는'으로 씀)을 바꾸면 '내용는'이 된다 → 받침 있는 '내용'에 맞는 조사로 (공급자 보정 때 Claude에서 봄)
+_JOSA = {"는": "은", "가": "이", "를": "을", "와": "과", "로": "으로", "라고": "이라고", "였": "이었"}
+
+
+def _fix_josa(text: str) -> str:
+    return re.sub(r"(말씀하신 내용|지금 내용|이 내용)(라고|는|가|를|와|로|였)", lambda m: m.group(1) + _JOSA[m.group(2)], text)
 
 
 async def adjudicate(llm: LLM, issues: list[dict], *, source: Source, cited: str, context: str,

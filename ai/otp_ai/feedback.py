@@ -428,12 +428,14 @@ async def appeal(llm: LLM, src: Source, concept: dict, rubric: dict, kind: str, 
                 "appealable": False, "claims": []}
     reason = reason if reason in APPEAL_REASONS else "wrong_claim"
     criterion, finding = tgt
-    from .grading import check_submission, is_hollow
+    from .grading import GENERIC_COMMENTS, check_submission, is_hollow
     body = re.sub(r"^인용: .*? — ", "", finding)
     body = re.sub(r"^(gap|wrong): | \(인용: [^()]*\)$", "", body)
-    if kind == "check" and is_hollow(body):   # 예시를 지운 뒤 내용이 없는 지적 = 시스템 오류 → 판정 대신 같은 답안을 다시 점검
+    # 예시를 지운 뒤 내용이 없는 지적, 정답 가림으로 일반 안내만 남은 지적 = 무엇을 판정할지 없음 → 같은 답안을 다시 점검
+    # (공급자 보정 2026-11-23: GPT 이의 제기에서 '이 항목이 빠졌거나 정확하지 않아요…'에 대한 이의가 '대상 불명확'으로 유지됨)
+    if kind == "check" and (is_hollow(body) or body.strip() in GENERIC_COMMENTS):
         new = await check_submission(llm, src, concept, rubric, answer, job_id=job_id)
-        return {"verdict": "rechecked", "reason": "지적 내용이 비어 있어서(예시를 지운 뒤 남은 내용이 없음) 같은 답안을 다시 점검했어요.",
+        return {"verdict": "rechecked", "reason": "지적에 구체적인 내용이 남아 있지 않아서 같은 답안을 다시 점검했어요.",
                 "after": new, "appealable": True, "claims": []}
     claims = await A.extract_claims(llm, "채점 지적", f"채점 기준: {criterion}\n지적: {finding}", note, ("finding",),
                                     job_id=job_id, concept_id=concept["id"])

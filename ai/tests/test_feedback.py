@@ -112,7 +112,7 @@ def test_adjudicate_rules():
     assert A._favors(A.material_issue("c0", "첫 답"), {"s1": "false"}) == "neither" and A._favors(A.material_issue("c0", "첫 답"), {"s1": "true"}) == "material"
     assert A._favors(A.make_issue("c2", "학생", None), {"s1": "true"}) == "student"
     t = A._map_labels(f"진술 {a['student']}이 맞고 진술 {other}는 틀려요", a)
-    assert t == "말씀하신 내용이 맞고 지금 내용는 틀려요"
+    assert t == "말씀하신 내용이 맞고 지금 내용은 틀려요"   # 조사도 '내용'에 맞춤
 
 
 def test_adjudicate_needs_evidence(monkeypatch):
@@ -195,3 +195,40 @@ def test_appeal_on_hollow_flag_rechecks(monkeypatch):
                                                "comment": "문제에서 [예시 생략]을 요구했다."}], "issues": [], "steps": [], "verdict": "needs_work"}
     r = asyncio.run(FB.appeal(None, src, c, rub, "check", record, {"type": "item", "id": "p1"}, "I go to school.", "wrong_claim", job_id="t"))
     assert r["verdict"] == "rechecked" and r["after"]["verdict"] == "looks_correct" and [p for p, _ in calls] == ["submission_check"]
+
+
+def test_leak_rule_keeps_plain_guidance_and_drops_answer():
+    """공급자 보정(2026-11-23): 흔한 글자 조각만 겹친 지적은 남기고, 정답 문장을 옮긴 지적은 지움."""
+    from otp_ai.grading import _answer_grams, scrub_leaks
+    rub = {"points": [{"text": "기저 사례 n = 1에서 좌변과 우변이 모두 1임을 확인한다"},
+                      {"text": "귀납 가설을 써서 k+1일 때 좌변에 2k+1을 더하면 (k+1)²이 됨을 보인다"}]}
+    student = "모든 n에 대해 성립한다고 가정하면 n+1에서도 성립한다."
+    ag = _answer_grams(rub, "1+3+…+(2n-1) = n²을 수학적 귀납법으로 증명하시오.", student)
+    plain = "기저 사례의 확인이 빠져 있으므로 증명의 출발점을 보완하세요."
+    assert scrub_leaks(plain, ag, student, "FB") == plain
+    assert scrub_leaks("k+1일 때 좌변에 2k+1을 더하면 (k+1)²이 됨을 보이지 않았어요.", ag, student, "FB") == "FB"
+
+
+def test_scrubbed_comment_regenerates(monkeypatch):
+    """정답을 옮겨 통째로 지워지는 지적도 빈 지적 → 다시 점검 한 번."""
+    import asyncio
+    leak = {"items": [{"id": "p1", "status": "issue", "severity": "major", "comment": "시제를 맞게 쓴다."}],
+            "issues": [], "verdict": "needs_work", "next_step": "다시 써 보세요."}
+    good = {"items": [{"id": "p1", "status": "issue", "severity": "major", "comment": "동사 형태가 문제 문장의 때와 맞지 않아요."}],
+            "issues": [], "verdict": "needs_work", "next_step": "다시 써 보세요."}
+    G, src, c, rub, calls = _hollow_setup(monkeypatch, [leak, good])
+    rub["points"][0]["text"] = "현재 시제 동사 go를 써서 I go to school로 옮긴다"
+    leak["items"][0]["comment"] = "현재 시제 동사 go를 써서 I go to school로 옮겨야 해요."
+    r = asyncio.run(G.check_submission(None, src, c, rub, "I went to school.", job_id="t"))
+    assert [p for p, _ in calls] == ["submission_check", "submission_check:retry"] and "동사 형태" in r["items"][0]["comment"]
+
+
+def test_appeal_on_generic_comment_rechecks(monkeypatch):
+    import asyncio
+    from otp_ai import feedback as FB
+    good = {"items": [{"id": "p1", "status": "ok", "comment": "맞아요."}], "issues": [], "verdict": "looks_correct", "next_step": ""}
+    G, src, c, rub, calls = _hollow_setup(monkeypatch, [good])
+    record = {"checker": "question", "items": [{"id": "p1", "category": "accuracy", "text": "범주 1", "status": "issue", "severity": "major",
+                                               "comment": G.ITEM_FALLBACK}], "issues": [], "steps": [], "verdict": "needs_work"}
+    r = asyncio.run(FB.appeal(None, src, c, rub, "check", record, {"type": "item", "id": "p1"}, "I go to school.", "wrong_claim", job_id="t"))
+    assert r["verdict"] == "rechecked" and [p for p, _ in calls] == ["submission_check"]

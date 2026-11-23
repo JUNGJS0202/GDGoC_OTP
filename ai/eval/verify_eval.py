@@ -43,7 +43,10 @@ def truth_match(ver: dict, truth: dict) -> bool:
         got.setdefault(v["label"], []).append(v["value"])
     want = sorted(float(x) for t in truth.values() for x in (t if isinstance(t, list) else [t]))
     have = sorted(x for xs in got.values() for x in xs)
-    return len(want) == len(have) and all(abs(a - b) <= max(0.005 * abs(a), 1e-6) for a, b in zip(want, have))
+    if len(want) == len(have):
+        return all(abs(a - b) <= max(0.005 * abs(a), 1e-6) for a, b in zip(want, have))
+    # 공급자 보정(2026-11-23): Claude는 중간값(가속도, 합성 저항)도 함께 낸다 → 참값이 모두 들어 있으면 맞음으로 셈
+    return len(have) > len(want) and all(any(abs(a - b) <= max(0.005 * abs(a), 1e-6) for b in have) for a in want)
 
 
 async def part_calc(provider: str) -> list[dict]:

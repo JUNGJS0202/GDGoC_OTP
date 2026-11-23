@@ -1,0 +1,157 @@
+{
+ "_doc": "B단계 데이터 분석 검증셋 (samples/valset_data, 공개 데이터 + 직접 쓴 과제·답안). make_answers.py로 만듦",
+ "assignments": [
+  {
+   "md": "tasks_penguins.md",
+   "data": [
+    "penguins.csv"
+   ],
+   "labels": [
+    {
+     "name": "날개 길이로 몸무게 회귀",
+     "find": "## 문항 1",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ols(y=body_mass_g, x=[flipper_length_mm])"
+     ],
+     "answers": "pg1"
+    },
+    {
+     "name": "성별 몸무게 t검정",
+     "find": "## 문항 2",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ttest(y=body_mass_g, by=sex)"
+     ],
+     "answers": "pg2"
+    },
+    {
+     "name": "종·섬 카이제곱",
+     "find": "## 문항 3",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "chi2(a=species, b=island)"
+     ],
+     "answers": "pg3"
+    }
+   ]
+  },
+  {
+   "md": "tasks_student.md",
+   "data": [
+    "student_mat.csv"
+   ],
+   "labels": [
+    {
+     "name": "G1·G3 상관",
+     "find": "## 문항 1",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "pearson(x=G1, y=G3)"
+     ],
+     "answers": "st1"
+    },
+    {
+     "name": "공부 시간·결석으로 G3 회귀",
+     "find": "## 문항 2",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ols(y=G3, x=[studytime, absences])"
+     ],
+     "answers": "st2"
+    },
+    {
+     "name": "성별 G3 t검정",
+     "find": "## 문항 3",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ttest(y=G3, by=sex)"
+     ],
+     "answers": "st3"
+    }
+   ]
+  },
+  {
+   "md": "tasks_bike.md",
+   "data": [
+    "bike_day.csv"
+   ],
+   "labels": [
+    {
+     "name": "기온으로 대여 수 회귀",
+     "find": "## 문항 1",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ols(y=cnt, x=[temp])"
+     ],
+     "answers": "bk1"
+    },
+    {
+     "name": "근무일 대여 수 t검정",
+     "find": "## 문항 2",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ttest(y=cnt, by=workingday)"
+     ],
+     "answers": "bk2"
+    },
+    {
+     "name": "습도·대여 수 스피어먼",
+     "find": "## 문항 3",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "spearman(x=hum, y=cnt)"
+     ],
+     "answers": "bk3"
+    }
+   ]
+  },
+  {
+   "md": "tasks_wine.md",
+   "data": [
+    "wine_red.csv"
+   ],
+   "labels": [
+    {
+     "name": "알코올·품질 상관",
+     "find": "## 문항 1",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "pearson(x=alcohol, y=quality)"
+     ],
+     "answers": "wn1"
+    },
+    {
+     "name": "알코올·휘발산으로 품질 회귀",
+     "find": "## 문항 2",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "ols(y=quality, x=[alcohol, volatile acidity])"
+     ],
+     "answers": "wn2"
+    },
+    {
+     "name": "알코올 기술 통계",
+     "find": "## 문항 3",
+     "lines_after": 1,
+     "genre": "data",
+     "ops": [
+      "describe(col=alcohol)"
+     ],
+     "answers": "wn3"
+    }
+   ]
+  }
+ ]
+}

@@ -47,13 +47,13 @@ class Settings:
     claude_fallbacks: bool = field(default_factory=lambda: _env("OTP_CLAUDE_FALLBACKS", "1") == "1")
 
     # 파이프라인 실험 변수
-    # 원문을 한 번에 넣을 수 있는 예산. 로컬(strata, 서버 문맥 196k)은 128k, 외부 API는 비용 때문에 32k.
-    # 가짜 LLM은 예전 값(32k)을 그대로 써서 결정적 스냅샷이 바뀌지 않게 한다 (generate.context_budget)
+    # 원문을 한 번에 넣을 수 있는 예산(호출당). 로컬(strata, 서버 문맥 196k)은 128k.
+    # 외부 API도 크레딧을 충전한 뒤 128k로 올릴 예정(OTP_API_CONTEXT_TOKENS=131072). 그 전까지는 32k라 긴 원문은 나눠 추출한다.
+    # 가짜 LLM은 32k(api 값)를 써서 결정적 스냅샷이 바뀌지 않게 한다 (generate.context_budget)
     context_tokens: int = field(default_factory=lambda: int(_env("OTP_CONTEXT_TOKENS", "131072")))
     api_context_tokens: int = field(default_factory=lambda: int(_env("OTP_API_CONTEXT_TOKENS", "32768")))
-    # 입력 길이 제한 (예상 토큰 = 원문 글자 수 기준 추정). 넘으면 거부. API 한도를 넘으면 로컬로만 처리 (ai/limits.py)
+    # 입력 길이 제한 (예상 토큰 = 원문 글자 수 기준 추정). 넘으면 거부. 모든 공급자에 같게 (v2: 로컬 전환 없앰, ai/limits.py)
     max_input_tokens: int = field(default_factory=lambda: int(_env("OTP_MAX_INPUT_TOKENS", "120000")))
-    api_max_input_tokens: int = field(default_factory=lambda: int(_env("OTP_API_MAX_INPUT_TOKENS", "30000")))
     json_mode: str = field(default_factory=lambda: _env("OTP_JSON_MODE", "direct"))          # direct | two_stage
     bundle_source: str = field(default_factory=lambda: _env("OTP_BUNDLE_SOURCE", "range"))   # full | range
     regen_scope: str = field(default_factory=lambda: _env("OTP_REGEN_SCOPE", "bundle"))      # bundle | component
@@ -80,12 +80,17 @@ class Settings:
     max_py_bytes: int = 2 * 1024 * 1024
     max_ipynb_bytes: int = 20 * 1024 * 1024
     max_pdf_bytes: int = 20 * 1024 * 1024          # 3단계: PDF (텍스트 레이어)
-    max_pdf_pages: int = 70                       # 넘으면 거부
-    api_max_pdf_pages: int = 30                   # 넘으면 외부 API로 보내지 않고 로컬로만
+    max_pdf_pages: int = 70                       # 넘으면 거부 (모든 공급자)
     max_image_bytes: int = 10 * 1024 * 1024        # 4단계: 이미지 파일
+    max_data_bytes: int = 5 * 1024 * 1024          # v2-0-3: .csv .tsv .xlsx
+    max_office_bytes: int = 20 * 1024 * 1024       # v2-0-3: .docx .pptx
     max_tokens_ocr: int = field(default_factory=lambda: int(_env("OTP_MAX_TOKENS_OCR", "4096")))
     # 4단계: 텍스트 PDF 속 큰 그림(스크린샷·도표)도 받아쓸지 (그림마다 LLM 호출 1번, 문서당 최대 20개)
     ocr_figures: bool = field(default_factory=lambda: _env("OTP_OCR_FIGURES", "1").lower() not in ("0", "false", "no"))
+    # v2-1: 이미지 파일을 받아쓰기 전에 방향(0·90·180·270)을 판별해 바로 세울지 (사진마다 작은 호출 2~3번)
+    ocr_orient: bool = field(default_factory=lambda: _env("OTP_OCR_ORIENT", "1").lower() not in ("0", "false", "no"))
+    # v2-1: 스캔·사진 쪽마다 가운데 띠를 한 번 더 받아써서 지어낸 글·번역을 잡을지 (쪽마다 호출 1번, 걸리면 1번 더)
+    ocr_xcheck: bool = field(default_factory=lambda: _env("OTP_OCR_XCHECK", "1").lower() not in ("0", "false", "no"))
     max_paste_chars: int = 300_000
     max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
     max_instructions_chars: int = 20_000

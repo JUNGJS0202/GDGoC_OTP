@@ -514,9 +514,8 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `OTP_CLAUDE_MODEL` / `OTP_CLAUDE_CONCURRENCY` | `claude-opus-5-5` / `4` | Claude 모델 / 동시 호출 수 |
 | `OTP_CLAUDE_FALLBACKS` | `1` | 과부하 때 서버 쪽 대체 모델 사용 (지원 모델만) |
 | `OTP_CONTEXT_TOKENS` | `131072` | 로컬 모델로 원문을 한 번에 넣을 수 있는 예산 (서버 컨텍스트 196k) |
-| `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 예산 (비용 때문에 작게) |
-| `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`) |
-| `OTP_API_MAX_INPUT_TOKENS` | `30000` | 외부 API인데 넘으면 로컬로만 처리 |
+| `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 호출당 예산. 크레딧 충전 후 `131072`로 올릴 예정, 그 전까지 긴 원문은 나눠 추출 |
+| `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`, 모든 공급자) |
 | `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
 | `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
 | `OTP_REGEN_SCOPE` | `bundle` | 재생성 시 `bundle`(전체) / `component`(실패한 lesson 또는 rubric만) |
@@ -776,3 +775,186 @@ v1의 마무리입니다. 계획 파일 이름이 `AI_v0 계획.md`(목업), `AI
 
 
 **평가 (로컬 모델):** [pdf2_solve](eval/results/20261120_143554_pdf2_solve/report.md) — PDF 세트 실패 0, 75쪽 `E_TOO_LARGE`, 35쪽은 쪽수로 거부되지 않음(채움 문장뿐이라 `E_NO_CONCEPTS`). [ocr2_local](eval/results/20261120_151205_ocr2_local/report.md) — 받아쓰기 CER 그대로(0~1.5%), 실제 PDF 그림 28개 실패 0. [switch_check](eval/results/20261120_151757_switch_check/report.md) — GPT를 고른 35쪽 PDF의 LLM 호출이 모두 로컬(GPT 호출 0). 실제 수업 PDF 4개(50쪽 포함)도 로컬로 모두 ready·실패 0. 128k 컨텍스트로 긴 수업 과제 노트북 2개가 분할·병합 없이 한 번에 추출되고 첫 레슨이 최대 절반으로 빨라짐(수업 과제라 리포트는 올리지 않음).
+
+## v2 요약 (브랜치 `ai_v2`, 완료 · 규약 ai-1.0.0)
+
+v2는 **과제 유형**을 넓혔습니다. v1이 입력 형식(코드 언어·글·PDF·이미지)을 넓혔다면, v2는 같은 입력이라도 과제 성격에 맞게 가르치고 채점합니다. 단계별 내용은 아래 "v2 변경 사항 1~8" 절에, 백엔드·프론트 할 일 전체는 "v2 변경 사항 8"의 체크리스트에 모았습니다.
+
+| 구분 | v1 | v2 |
+| --- | --- | --- |
+| 과제 유형 | 코드 TODO(`todo`), 글 문제(`question`) | 증명, 실험 보고서, 데이터 분석(CSV·엑셀), 읽기 기반(요약·비평), 사례 분석, 설계(DB·논리회로·시스템), 외국어, 기획서·발표. 개념마다 `genre` |
+| 입력 형식 | .py .ipynb, 다른 코드 언어, .txt .md, .pdf, 이미지 | + `.csv` `.tsv` `.xlsx`(데이터 문서: 요약만 프롬프트에, 계산은 코드로), `.docx`, `.pptx`(슬라이드 `[s.N]`), `.tex` |
+| 레슨·루브릭·힌트 | `todo`/`question` 두 갈래 | 유형 프로파일 표 하나(필수 블록, 루브릭 범주, 힌트 단계, 정답 유출 규칙, 결정적 점검) |
+| 제출물 점검 | 코드 구현 점검(`ImplCheck`) | 유형별 점검(`SubmissionCheck`): SQL DDL 파싱, 데이터 수치 대조, 증명 형식, 목표 언어, 목차 대조. 코드 과제는 `ImplCheck` 그대로 |
+| 수식 | 글 그대로 | 레슨·루브릭에 LaTeX, 화면은 KaTeX |
+| 공급자 정책 | 긴 입력(30쪽·약 30k토큰 초과)은 외부 API 대신 로컬로 전환 | **로컬 전환 없앰.** 배포 때 로컬 모델은 빠지고 외부 API만 남으므로 모든 공급자에 같은 제한(70쪽·약 120k토큰 넘으면 `E_TOO_LARGE`)과 같은 처리. API 컨텍스트는 나중에 128k로 올리되, **지금은 호출당 32k**(`OTP_API_CONTEXT_TOKENS`)로 두어 긴 원문은 나눠 추출 |
+| 이미지 | 합성 샘플·실제 PDF 속 그림으로 확인 | 실제 촬영 사진·스캔·수식·도표·저해상도 사진으로 검증(로컬 모델만, 실제 사진은 외부 API로 보내지 않음). 손글씨는 자료가 없어 재지 않음 |
+
+**규약 (ai-1.0.0):** `Concept.genre` 추가, `Document.kind`에 `data`(슬라이드는 `text` + `meta.pages[].unit == "slide"`), `SubmissionCheck` 추가, 오류 코드 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID`. `JobResult.input_note`는 로컬 전환이 없어져 v2부터 항상 `None`(호환 때문에 필드는 남김). 지우는 필드는 없습니다.
+
+**하지 않는 것:** 학생 코드·LLM이 만든 코드 실행(데이터 계산은 정해진 연산만), 표절·AI 작성 판별, 성적 확정, 보고서·번역·증명 대필. 손글씨 받아쓰기는 자료가 없어 재지 않았습니다.
+
+## v2 변경 사항 1: 공통 틀 (ai-0.9.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 공급자 정책 | 긴 입력의 로컬 전환 없앰. 모든 공급자 70쪽·약 120k토큰 넘으면 `E_TOO_LARGE`. 외부 API 호출당 컨텍스트는 충전 전까지 32k(`OTP_API_CONTEXT_TOKENS`) | `JobResult.input_note`는 항상 `None` |
+| 유형 프로파일 | [genres.py](otp_ai/genres.py): 레슨 필수 블록·루브릭 범주·힌트 단계·정답 유출 규칙·질문/채점 안내·task 프롬프트를 유형 표로. 지금은 `code`·`question` 두 줄(v1과 같은 동작, 요청 바이트 동일 확인) | 없음 |
+| 유형 판별 | 글 문제 task마다 `genre` (추출 호출이 판별, 없으면 키워드 규칙, 그래도 없으면 `question`). 코드 TODO는 `code` | `Concept.genre` (새 필드, `Genre` 10종) |
+| 새 입력 형식 | `.csv` `.tsv` `.xlsx` → 데이터 문서(요약과 앞 20행만 프롬프트에, xlsx는 시트마다), `.docx`(제목 → `##`, 표, 그림 받아쓰기는 본문 자리 `[그림 k]`), `.pptx`(`[s.N]`, 발표자 노트, `[그림 s.N-k]`, 슬라이드 수가 쪽 제한), `.tex` | `Document.kind`에 `data`, `meta.pages[].unit == "slide"`, 오류 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID` |
+| 글 답안 점검 | `check_submission`: 결정적 점검([checkers.py](otp_ai/checkers.py), 빈 답안·문제 글의 분량 요구) + 루브릭 항목별 판정. 결정적 미달이면 `looks_correct` 불가. 코드 과제는 `check_implementation` 그대로 | `SubmissionCheck`, `CheckItem`, `AIModule.check_submission`, `LLMCallRecord.purpose`에 `submission_check` |
+| 수식 | 글 문제 레슨에 "수식은 LaTeX" 안내, 정답 유출·중복 비교에서 LaTeX 표기 차이 무시 | 없음 |
+| 원본 그림 | `ingest.images.original_image(raw, name, page, fig)`: 받아쓴 쪽·그림의 원본 PNG (원문 뷰어 "원본 보기"용) | 없음 (함수 추가) |
+
+**백엔드·프론트 할 일:** ① 업로드 `accept`에 `.tex .csv .tsv .xlsx .docx .pptx`, 안내 문구의 쪽 제한 30쪽 → 70쪽 ② 오류 코드 3개 메시지 ③ 원문 뷰어: 데이터 문서는 고정폭 표, `[s.N]` 슬라이드 머리줄, `[그림 k]`·`[그림 s.N-k]` 그림 머리줄 ④ 글 문제(task, `genre != "code"`)에도 "답안 점검" — `check_submission` 결과(`deterministic`은 "자동 점검"으로 먼저, `issues[].quote`는 답안 인용) ⑤ (선택) 원본 보기: `original_image`로 PNG를 돌려주는 API ⑥ 새 의존성 `openpyxl`·`python-docx`·`python-pptx`(모두 MIT, `pip install -e ai`로 설치됨).
+
+**평가 (로컬 모델, 목업):** 유형 판별 99/99(직접 쓴 문제 33개 × 3회, 기존 글·PDF 문제 오탐 0), 글 세트 v1 기준선과 같은 수준(재현율 1.0, 실패 0, 채점 정답 세트 9/9), 새 형식 5개 모두 처리, 답안 점검 판정 9/9. 귀납 증명 문제 1개는 "일반 지식 ≤ 2/3" 규칙에 걸려 실패 — v2 A단계(증명 프로파일)에서 다룸. 답안 점검의 정답 유출(루브릭 문장 옮기기, 고쳐 쓴 문장)을 찾아 걸러 내도록 고침.
+
+
+## v2 변경 사항 2: 증명·외국어 (ai-0.10.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 증명 프로파일 (`genre="proof"`) | 레슨: requirement(보일 것) → tools(쓰는 정의·정리) → `strategy`(증명법과 이유) → `goals`(보여야 할 것) → pitfall. 루브릭 범주 setup(가정·기호)·steps·completeness(기저·모든 경우)·conclusion. 일반 지식 포인트 상한 0.8 | `Category`에 3개, 블록 `strategy`·`goals` |
+| 외국어 프로파일 (`genre="language"`) | 설명은 한국어, 예시는 목표 언어 짧은 구. 목표 언어는 문제 지시("영어로", "한국어로 번역")나 문제 글의 언어 | 없음 |
+| 정답 유출 규칙 | 증명: 레슨·힌트에 양쪽이 모두 식인 변형 두 개 이상(또는 이어진 식)이면 반려, 마지막 시도엔 그 식을 지움. 외국어: 번역 과제는 7단어 이상 목표 언어 문장, 작문은 모범 문단 | 없음 |
+| 결정적 점검 | `proof_shape`(귀납: 기저·가정·단계 / 귀류: 부정 가정·모순 / 대우 언급 / 결론 문장), `target_lang`(목표 언어로 썼는지) | `CheckItem.id`에 `proof_*`, `target_lang` |
+| 답안 점검 | 증명: 문제 있는 단계만 `steps[{n, quote, status, comment}]`, 있으면 `looks_correct` 불가. 외국어: 이슈마다 `type`, 고친 표현 8단어까지, 목표 언어가 아니면 `incomplete` | `SubmissionCheck.steps`(`ProofStep`), `SubmissionIssue.type` |
+
+**백엔드·프론트 할 일:** ① 레슨 블록 `strategy`(글 블록, 제목 "증명 전략")·`goals`(`approach`와 같은 목록, 제목 "보여야 할 것") 그리기. 증명이면 `tools` 제목을 "쓰는 정의·정리", 외국어면 `tools` "쓸 표현·문법"·`approach` "구성"으로 ② 루브릭 범주 이름 `setup` 가정·기호, `completeness` 빠짐없음, `conclusion` 결론 ③ 답안 점검 결과에 `steps`("n단계 · 비약/틀림" + 학생 글 인용 + 댓글)와 `issues[].type`(문법·어휘·철자·뜻·문체·논리) 표시 ④ 증명 답안 입력란은 LaTeX(`$…$`) 그대로 받음.
+
+**평가 (로컬 모델, 목업, 직접 쓴 문제):** 유형 판별 62/62(증명 19, 외국어 16). 외국어 답안 점검: 심은 오류 36/37(문법 23/23, 뜻 8/9), 판정 19/20, 깨끗한 답안의 문법 오탐 0. 증명(15문제, 틀린 증명 45개): 번들 15/15, 맞는 증명 15/15를 맞다고 함, 틀린 증명 통과 0/45, 틀린 이유를 짚음 44/45. 한계: 직접 쓴 짧은 문제라 실제 교재 문제로 다시 재야 함, 외→한 번역 유출은 결정적으로 못 잡음. 평가 [eval/genre_a_eval.py](eval/genre_a_eval.py), 세트 `samples/valset_proof`·`samples/valset_language`.
+
+## v2 변경 사항 3: 실제 사진 받아쓰기 (ai-0.11.0)
+
+v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴대폰으로 찍은 실제 사진 59장(대부분 두 쪽 펼침, 영·한·일·서)과 스캔 PDF로 쟀습니다. 사진·정답·받아쓴 글은 저작권·개인 자료라 저장소에 올리지 않습니다(`samples/real_ocr/`, `eval/results/**/gold_*.txt`는 git 제외).
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| EXIF 방향 | 이미지 파일의 EXIF 회전 태그를 적용 (전에는 무시해서 옆으로 누운 그림을 보냄) | 없음 |
+| 방향 판별 | 같은 조각을 0·90·180·270도로 돌린 2×2 격자에서 "바로 선 칸"을 고르게 함(세 조각 다수결, 둘이 같으면 끝). 이미지 파일만, `OTP_OCR_ORIENT`로 끔 | `LLMCallRecord.purpose`에 `ocr_orient` |
+| 교차 확인 | 쪽 가운데 가로 띠를 따로 받아써서 전체 받아쓰기와 글자 3-gram 일치율을 봄. 0.7 미만이면 다시 받아쓰고(띠와 글자 체계가 다르면 "이 쪽은 일본어 글" 안내), 그래도 낮으면 쪽 첫 줄에 `[확인 필요] …`. 스캔 PDF·이미지 쪽, `OTP_OCR_XCHECK`로 끔 | 받아쓴 글에 `[확인 필요]` 줄, `meta.documents[]`의 `ocr_*` |
+| 받아쓰기 프롬프트 | "보이는 언어 그대로(번역 금지)", "비친 뒷면·옆 쪽의 잘린 글자는 옮기지 않음" | 없음 |
+
+**백엔드·프론트 할 일:** ① 원문 뷰어에서 `[확인 필요]`로 시작하는 줄을 눈에 띄게(목업: 배경 강조), `[판독 불가]`가 든 줄은 밑줄 ② '원본 보기'(쪽 원본 그림)는 `meta.documents[].ocr_rotations[쪽-1]`도(반시계 각도)만큼 돌려서 보여 주기 — `otp_ai.ingest.images.rotate_png(png, deg)` ③ `ocr_suspect`가 있으면 "N쪽은 사진이 흐리거나 작아 받아쓰기가 원본과 다를 수 있어요 — 더 가까이·밝게 다시 찍어 올려 주세요" 안내 ④ 사진 한 장 처리 시간이 늘어남(로컬 기준 쪽당 30초 → 45~60초: 방향 2~3번 + 받아쓰기 + 띠 확인).
+
+**평가 (로컬 모델, 목업):** CER(낮을수록 좋음)
+
+| 세트 | 방향 판별 없음 | 방향 판별 | + 교차 확인 |
+| --- | --- | --- | --- |
+| 실제 촬영 9장 (TOEFL·스페인어·JLPT·생물) | 0.164 | 0.115 (일본어 쪽 하나를 한국어로 번역) | **0.013** |
+| 수식 7개 (공학수학·선형대수·물리 사진, 문제 PDF) | 0.153 (수식 118/156) | 0.023 (152/156) | **0.021 (152/156)** |
+| 저해상도 8장 (긴 변 1000px·흐림·JPEG 30) | 0.458 | 0.208 | 0.235 — 크게 틀린 3장(0.77·0.49·0.10)은 모두 `[확인 필요]` |
+
+방향 판별: 실제 사진 59장 중 57장(틀린 2장은 '돌리지 않음'으로 나옴), 사진당 호출 2.08번. 도표(논리회로 교재 그림 8 + 사진 속 도표 1): 옮겨야 할 항목 46/47. 실제 스캐너로 스캔한 시험지 2쪽: CER 0.053. 정상 쪽이 교차 확인에 잘못 걸린 경우 0/16. 평가 [eval/ocr_gold.py](eval/ocr_gold.py), [eval/orient_eval.py](eval/orient_eval.py). 한계: 손글씨 세트 없음, 정답은 모델 초안을 사람이 고친 것, 교차 확인은 쪽 가운데만 봄(위·아래만 지어내면 못 잡음).
+
+## v2 변경 사항 4: 데이터 분석·실험 보고서 (ai-0.12.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 계산 모듈 `otp_ai/stats.py` | 기술 통계·그룹 평균·피어슨·스피어먼·다중 OLS·t검정(Welch/등분산·대응)·카이제곱·`error`(측정 평균·표준오차·상대 오차). 의존성 없음(표준 라이브러리), 열 대신 식(`4*pi^2*L/T^2`)도 받음(AST 화이트리스트) | 없음 |
+| 연산 추출 | 추출 호출이 genre `data`·`lab` 문항에 `ops`(예: `ols(y=score, x=[hours])`)를 냄 | `Concept.ops` |
+| 계산 결과 | 번들 생성 때 원본 표로 계산해 `rubric.calc`에 붙임. 채점·답안 점검에만 쓰고 학생에게 보이지 않음. 레슨·힌트에 계산 값이 있으면 반려 | `Rubric.calc`(`CalcResult`, `CalcValue`) |
+| 데이터 분석 프로파일 (`genre="data"`) | 레슨: 문항이 원하는 것 → 쓸 분석 방법 → 분석 순서 → 흔한 실수(인과 혼동, p값 오해). 범주 method·assumption·interpret·limit | `Category`에 4개 |
+| 실험 보고서 프로파일 (`genre="lab"`) | 레슨: 요구 → 쓸 식·오차 계산 → 보고서 순서 → 흔한 실수. 범주 structure·result·error·conclusion | `Category`에 3개 |
+| 결정적 점검 | `data_numbers`(학생 수치 ↔ 계산 결과, 값 이름만 알려 줌), `lab_sections`·`lab_sigfigs`·`lab_units`·`lab_error_source` | `CheckItem.id` |
+| 답안 점검 이슈 종류 | number·interpretation·method·assumption, structure·error·unit·conclusion | `SubmissionIssue.type` |
+
+**백엔드·프론트 할 일:** ① **원본 표:** `Source.tables`는 저장되지 않는 속성이라, 저장된 원문으로 data·lab 번들을 다시 만들 때(재시도·재생성) `otp_ai.ingest.source.data_tables(업로드 파일 목록)`을 `src.tables`에 넣고 부를 것 (`run_job` 안에서는 자동) ② `rubric.calc`는 학생 화면에 보여 주지 않기(정답) ③ 범주 이름: method 분석 방법, assumption 가정 확인, interpret 결과 해석, limit 한계, structure 보고서 구성, result 결과·비교, error 오차 분석 ④ 레슨 블록 제목: data는 tools "쓸 분석 방법"·approach "분석 순서", lab은 tools "쓸 식·오차 계산"·approach "보고서 순서" ⑤ 이슈 종류 라벨(수치·해석·방법·가정·구성·오차·단위·결론).
+
+**평가 (로컬 모델, 목업):** 데이터 분석 — 공개 데이터 4종(펭귄 CC0, UCI 학생 성적·자전거 대여·와인 품질 CC BY 4.0, `samples/valset_data/LICENSES.md`), 12문항 × 답안 3개. 추출(유형·연산·열) 12/12, 번들 12/12, 맞는 답안 10/12, 틀린 답안 통과 0/24, 심은 오류(수치·인과·p값 오해·부호·왜도) 24/24. 실험 보고서 — 직접 만든 실험 4개(진자·옴·자유 낙하·적정), 번들 4/4, 맞는 초안 3/4, 틀린 초안 통과 0/8, 심은 오류 7/8. 평가 `eval/genre_a_eval.py --set data|lab --extract`.
+
+**A단계 실제 문제 재측정:** 사용자 교재·과제의 증명 12문제(답안 36): 맞는 증명 12/12, 틀린 증명 통과 0/24. 교재 사진의 외국어 과제 5개(답안 10): 깨끗한 답안 4/4, 심은 오류 14/14. (문제는 저작권 때문에 저장소에 없음)
+
+### 사진 여러 장 → PDF 한 개 (ai-0.12.0, 규약 변화 없음)
+
+학생이 과제를 여러 쪽 사진으로 올리는 경우를 위해, 사진이 2장 이상이면 PDF 한 개로 합쳐 파일 하나로 셉니다(사용자 결정, 여러 형식의 파일을 그대로 받는 것은 v3).
+- `otp_ai.ingest.images.merge_photos(items)`: `[(이름, 바이트, 붙여넣기)]` → 이미지 2장 이상이면 올린 순서대로 `사진 N장.pdf`로 합쳐 첫 이미지 자리에 둠(EXIF 방향 적용, 긴 변 2000px, 30장 ≈ 14MB).
+- 받아쓰기는 이 PDF를 스캔 PDF로 다루되 쪽마다 방향 판별을 함(PDF 제목 "OTP 사진 묶음"으로 알아봄).
+
+**백엔드·프론트 할 일:** ① 업로드 파일을 `merge_photos`로 합친 **뒤에** 파일 수 제한(5개)을 셀 것, 사진은 최대 30장 ② 업로드 화면: 사진 여러 장을 고르면 "사진 N장은 PDF 한 개로 합쳐서 받아써요" 안내 ③ 원본 보기는 쪽 번호로 그대로 동작(돌린 각도 `ocr_rotations[쪽-1]`).
+
+## v2 변경 사항 5: 읽기·사례 분석 (ai-0.13.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 읽기 프로파일 (`genre="reading"`) | 요약·비평·리뷰. 레슨은 요약 문장을 쓰지 않고 '읽을 때 볼 것·비평 질문·쓰는 순서'만. 범주 claim·evidence·accuracy·evaluation | `Category`에 4개 |
+| 원문 대조 `grounding` | 학생 글의 수 중 원문에 없는 것, 원문에 없는 따옴표 인용(결정적), 원문과 거의 겹치지 않는 문장(확인 필요). 점검 프롬프트에 원문 글 전체를 넣음 | `CheckItem.id` `grounding_*`, 이슈 `distortion`·`omission`·`citation` |
+| 사례 분석 프로파일 (`genre="case"`) | IRAC: 범주 issue·rule·application·conclusion. **결론은 여러 개가 맞을 수 있어 방향으로 감점하지 않음**. 레슨·루브릭에 원문에 없는 조문 번호가 있으면 반려 | `Category`에 3개, 이슈 `evidence`·`issue`·`rule` |
+| 사례 사실 `case_facts` | 답에 사례의 구체적 사실(원문에서 드문 낱말·수)이 5개 이상이면 통과, 아니면 '확인 필요' | `CheckItem.id` `case_facts` |
+
+**백엔드·프론트 할 일:** ① 범주 이름: claim 핵심 주장, evidence 근거, accuracy 정확성, evaluation 평가, issue 쟁점, rule 기준, application 적용 ② 레슨 블록 제목: reading은 tools "읽을 때 볼 것"·approach "쓰는 순서", case는 tools "쓸 원칙·기준"·approach "분석 순서" ③ case 레슨 화면에 "학습용 사례 분석이에요. 실제 법률·투자 자문이 아니에요" 안내 ④ 이슈 종류 라벨(왜곡·빠짐·인용·근거·쟁점·기준).
+
+**평가 (로컬 모델, 목업, 사용자 토론 발제문을 변형한 세트 — 저장소에 없음):** 읽기 8문항(답안 24): 맞는 답 7/8, 틀린 답 통과 0/16, 심은 왜곡(수치·인과 과장·한쪽만·원문에 없는 인용·근거 없는 단정) 16/16. 사례 3개(답안 9): 결론이 서로 반대인 맞는 답 5/6 통과, 근거 약한 답 통과 0/3.
+
+## v2 변경 사항 6: 설계·기획서·발표, 논문 PDF (ai-0.14.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 설계 프로파일 (`genre="design"`) | DB 스키마·논리회로·시스템 설계. 범주 requirement·structure·constraint·rationale(rationale은 문제가 이유를 물을 때만). 레슨·힌트에 CREATE TABLE 2개 이상, 명세와 같은 논리식, 맞는 다음 상태 식 전부가 있으면 반려(`full_schema`) | `Category`에 `constraint`·`rationale` |
+| 설계 점검 `design_check` (`otp_ai/design.py`) | DDL(CREATE TABLE) → 기본 키 없음·없는 테이블·열 참조. 문제의 Σm/∏M(+d) 명세 → 학생 식 진리표 검산. 카운터 문제의 세는 순서 → 다음 상태 식으로 한 바퀴, 자가 시작. 문제가 요구한 리셋 상태·자가 시작 확인이 답에 없으면 표시. 정답 식은 보여 주지 않음 | `CheckItem.id` `ddl_parse`·`ddl_pk`·`ddl_fk`·`logic_expr`·`logic_seq`·`logic_selfstart`·`fsm_reset` |
+| 기획서·발표 프로파일 (`genre="proposal"`) | 범주 coverage·evidence·feasibility·clarity. `outline`: 지침의 "포함할 항목: …"(없으면 기본 틀)과 초안 제목 줄 대조. 첨삭은 위치 지적까지(대필 금지) | `Category`에 `coverage`·`feasibility`·`clarity`, `CheckItem.id` `outline_items` |
+| 이슈 종류 | 설계·기획서 이슈 | `SubmissionIssue.type`에 `requirement`·`constraint`·`normalization`·`coverage`·`feasibility`·`clarity` |
+| PDF 추출 (논문) | '(cid:N)'만 나오는 쪽은 스캔으로, 세로 글자 제외, 띄어쓰기 글자 없이 붙은 라틴 단어만 글자 크기 비례로 다시 나눔(한글은 그대로), 가운데 간격 8pt 미만 줄은 2단으로 나누지 않음 | 없음 |
+| 읽기 `grounding` | 영어 원문 ↔ 한국어 요약처럼 언어가 다르면 글 겹침 경고(`grounding_sentences`)를 띄우지 않음 | 없음 |
+
+**백엔드·프론트 할 일:** ① 범주 이름: constraint 제약·최소화, rationale 설계 이유, coverage 지침 항목, feasibility 실현 가능성, clarity 구성·메시지 (structure는 실험 보고서와 같이 쓰므로 "구성·구조") ② 레슨 블록 제목: design은 requirement "설계 요구사항"·tools "쓸 설계 방법"·approach "설계 순서", proposal은 requirement "지침이 요구하는 것"·tools "쓸 구성 요소"·approach "작성 순서" ③ 이슈 종류 라벨(요구사항·제약·정규화·항목 누락·실현 가능성·명확성) ④ 설계 답안 입력창은 SQL·식을 그대로 붙여 넣을 수 있게 고정폭 글꼴 권장.
+
+**평가 (로컬 모델, 목업):** DB 설계 4개(직접 작성, `samples/valset_design`, 답안 12): 맞는 답 4/4, 심은 오류(다대다·2NF·FK·PK) 7/8. 교재 논리회로 4문제(답안 12, 저장소에 없음): 맞는 답 4/4, 심은 오류 8/8. 기획서·발표 지침 2개(발제문 변형, 답안 6): 맞는 답 2/2, 항목 누락·근거 없음 4/4. arXiv 논문 3편(Transformer·ResNet·BERT) 요약·비평(답안 18, 저장소에 없음): 맞는 답 4/6, 틀린 답 통과 0/12, 왜곡 12/12. **코딩 과제 회귀:** 코드 채점 정답 세트 15/17(기준선과 같음), 알고리즘·글 과제·PDF 채점 5/5·9/9·2/2, CAS 노트북·실제 PDF TODO 덮음 그대로 — 하락 없음.
+
+## v2 변경 사항 7: 판정 규칙 통일(심각도), 최종 반복 평가 (ai-0.15.0)
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 글 답안 점검 판정 | 유형별 예외 규칙(증명 setup, 외국어 문체, 데이터·실험 서술, 읽기·사례 무이슈, 설계 이유)을 없애고 한 규칙: 결정적 점검 통과 + major 없음 → `looks_correct`. 모델이 issue 항목·이슈·증명 단계마다 심각도를 매김(빠지면 major). 무엇이 major인지는 유형 안내에 | `ImplItem.severity`(글 답안 점검의 issue 항목), `SubmissionIssue.severity`, `ProofStep.severity` = `major`·`minor` |
+| 분량 요구 | "2~3문장", "300-400자" → 최소·최대 두 점검 | 없음 (`length_*`가 둘 나올 수 있음) |
+| 설계 자가 시작 | 문제가 '자가 시작인지 판단'을 물으면 학생 결론이 식의 실제 동작과 맞는지 봄 | `CheckItem.id` `logic_selfstart` 뜻 넓어짐 |
+| 읽기 수치 대조 | 552B·2.8T처럼 규모 단위가 붙은 수는 수+단위가 원문에 그대로 있어야 함 | 없음 (`grounding_numbers`) |
+| 증명 유출 규칙 | 아래첨자·모자 표기(q₀ = q_0, δ̂ = \hat{\delta}) 통일 — 문제의 가정을 다시 쓴 것을 식 변형으로 보던 오탐 | 없음 |
+
+**백엔드·프론트 할 일:** ① 점검 결과의 항목·이슈·증명 단계 옆에 심각도 꼬리표(major "핵심", minor "사소") ② 판정 문구는 그대로("잘 된 것 같아요"는 핵심 지적이 없을 때), 사소한 지적만 있으면 "더 다듬을 점" 정도로 보여 주기를 권장.
+
+**평가 (로컬 모델, 목업, 자세한 표는 목업 `v2_test.md`):** 판정 규칙을 바꾼 뒤 기존 세트 12개(답안 255) 판정 정확도 97%(예외 규칙 때와 비슷). 유형마다 안 쓰거나 덜 쓴 자료(오토마타·논리회로 교재, JLPT·TOEFL·스페인어, UCI 공개 데이터, 새 실험, 발제문, 분산학습 중간 문제, 최신 technical report 3편과 Krum·FedProx·ZeRO)로 3회 반복: 답안 405 판정 정확도 95%(92~97%), 틀린 답 막음 97%, 심은 오류 짚음 96%. 코드 긴 과제·CAS 노트북 3회 하락 없음. 저장소에는 직접 쓴 세트만 있고 교재·발제문·논문 세트는 없음.
+
+## v2 변경 사항 8: v2 마무리 — 공급자별 기준선, 규약 ai-1.0.0
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 규약 | ai-1.0.0으로 고정(0.15.0과 필드 같음). JSON Schema 내보내기(`python schemas/ai_backend.py`)에 `SubmissionCheck` 추가 | 버전만 |
+| 평가 | [eval/genre_a_eval.py](eval/genre_a_eval.py) `--first N`(앞 N문제만, API 스모크용), 공급자 실행이면 리포트에 호출 수·토큰 표와 `usage.json` | 없음 |
+
+**공급자별 기준선 (목업, 직접 쓴 세트 5개의 앞부분 18문제·답안 51개, 1회, 자세히는 목업 `v2_test.md` §12):**
+
+| 공급자:모델 | 번들 통과 | 맞는 답 통과 | 틀린 답 막음 | 판정 정확도 | 호출 | 입력 / 출력 토큰 | 대략 비용 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| local (Qwen3.8-Flash-Next) | (재사용) | 16/16 | 34/35 | 50/51 | — | — | — |
+| gpt:gpt-6.1-terra | 18/18 | 13/16 | 34/35 | 47/51 | 70 | 158k / 39k | $0.35 |
+| claude:claude-sonnet-5-5 | 18/18 | 8/16 | 35/35 | 43/51 | 70 | 259k / 81k | $1.33 |
+
+- 로컬 전체 기준선은 최종 3회 평가(답안 405, 판정 정확도 95%)와 기존 세트(255, 97%) — "v2 변경 사항 7".
+- **주의:** Claude Sonnet 5.5는 문제에 없는 요구(개선 방안 등)를 major로 잡아 맞는 답을 자주 막습니다. 판정 규칙은 같아도 major를 매기는 기준이 공급자마다 다릅니다. 공급자별 심각도 보정은 v3 첫 작업으로 합니다. 그 전에 배포 기본 공급자를 정해야 하면 GPT가 로컬에 더 가깝습니다.
+- 교재·발제문·논문·사진 같은 사용자 자료는 외부 API로 보내지 않았습니다.
+
+**백엔드·프론트 할 일 모음 (v2 전체, 위 절 1~7에서 모음).** 새 유형을 쓰지 않으면 지금 코드 그대로 돌아갑니다(필드 추가만).
+
+| 구역 | 할 일 | 처음 나온 절 |
+| --- | --- | --- |
+| 업로드 | `accept`에 `.tex .csv .tsv .xlsx .docx .pptx`. 안내 문구의 쪽 제한 70쪽, `E_TOO_LARGE` 메시지(쪽수·토큰)는 그대로 보여 주기 | 1 |
+| 업로드 | 사진 여러 장은 `merge_photos`로 합친 **뒤에** 파일 수(5개)를 셈, 사진 최대 30장, "사진 N장은 PDF 한 개로 합쳐서 받아써요" 안내 | 4(사진) |
+| 업로드 | 외부 API를 고르면 이미지도 그쪽으로 보낸다는 안내(v1) | v1-5 |
+| 오류 | `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID` 메시지 | 1 |
+| 의존성 | `openpyxl`·`python-docx`·`python-pptx`(MIT, `pip install -e ai`) | 1 |
+| 저장 | `Source.tables`는 저장되지 않음 → 저장된 원문으로 data·lab 번들을 다시 만들 때 `data_tables(업로드 파일 목록)`을 `src.tables`에 넣고 부름 | 4 |
+| 저장 | `JobResult.input_note`는 항상 `None` → v1의 "로컬로 처리했어요" 안내는 뜨지 않음(코드는 남겨도 됨) | 요약 |
+| 원문 뷰어 | 데이터 문서는 고정폭 표, `[s.N]` 슬라이드 머리줄, `[그림 k]`·`[그림 s.N-k]` 그림 머리줄 | 1 |
+| 원문 뷰어 | `[확인 필요]`로 시작하는 줄 강조, `[판독 불가]` 밑줄, `ocr_suspect`가 있으면 다시 찍기 안내, 원본 보기는 `ocr_rotations[쪽-1]`만큼 돌려서(`rotate_png`) | 3 |
+| 레슨 | 새 블록 `strategy`(글, "증명 전략")·`goals`(`approach` 모양, "보여야 할 것") | 2 |
+| 레슨 | 블록 제목을 유형별로: proof tools "쓰는 정의·정리" / language tools "쓸 표현·문법"·approach "구성" / data tools "쓸 분석 방법"·approach "분석 순서" / lab tools "쓸 식·오차 계산"·approach "보고서 순서" / reading tools "읽을 때 볼 것"·approach "쓰는 순서" / case tools "쓸 원칙·기준"·approach "분석 순서" / design requirement "설계 요구사항"·tools "쓸 설계 방법"·approach "설계 순서" / proposal requirement "지침이 요구하는 것"·tools "쓸 구성 요소"·approach "작성 순서" | 2·4·5·6 |
+| 레슨 | case 레슨에 "학습용 사례 분석이에요. 실제 법률·투자 자문이 아니에요" | 5 |
+| 루브릭 | 범주 이름: setup 가정·기호, completeness 빠짐없음, conclusion 결론, method 분석 방법, assumption 가정 확인, interpret 결과 해석, limit 한계, structure 구성·구조, result 결과·비교, error 오차 분석, claim 핵심 주장, evidence 근거, accuracy 정확성, evaluation 평가, issue 쟁점, rule 기준, application 적용, constraint 제약·최소화, rationale 설계 이유, coverage 지침 항목, feasibility 실현 가능성, clarity 구성·메시지 | 2·4·5·6 |
+| 루브릭 | `rubric.calc`는 학생 화면에 보여 주지 않음(정답) | 4 |
+| 답안 점검 | 글 문제(task, `genre != "code"`)에 "답안 점검" 버튼 → `check_submission`. `deterministic`은 "자동 점검"으로 먼저, `issues[].quote`는 학생 답 인용 | 1 |
+| 답안 점검 | 증명은 `steps`("n단계 · 비약/틀림" + 인용 + 댓글), 이슈 종류 라벨(문법·어휘·철자·뜻·문체·논리·수치·해석·방법·가정·구성·오차·단위·결론·왜곡·빠짐·인용·근거·쟁점·기준·요구사항·제약·정규화·항목 누락·실현 가능성·명확성) | 2·4·5·6 |
+| 답안 점검 | 항목·이슈·증명 단계 옆에 심각도 꼬리표(major "핵심", minor "사소"). 사소한 지적만 있으면 "더 다듬을 점" 정도로 | 7 |
+| 입력창 | 증명은 LaTeX(`$…$`) 그대로, 설계 답안은 SQL·식을 붙여 넣기 좋게 고정폭 글꼴 | 2·6 |
+| 수식 | 레슨·루브릭·점검 글의 LaTeX를 KaTeX(MIT)로 그리기 | 1 |

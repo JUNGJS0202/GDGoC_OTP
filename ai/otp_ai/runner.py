@@ -21,7 +21,7 @@ from .ingest.images import is_image_name
 from .ingest.source import ingest_many, IngestError, Source, ingest
 from .ocr import transcribe_inputs
 from .limits import check_limits, count_pages, source_tokens
-from .llm import LLM, LLMError, active_provider, provider_model, set_provider, use_provider
+from .llm import LLM, LLMError, active_provider, provider_model, use_provider
 from .validate import Verdict
 
 
@@ -52,7 +52,7 @@ class JobResult:
     bundles: dict[str, BundleState] = field(default_factory=dict)
     attempt_log: list[dict] = field(default_factory=list)   # 번들 시도별 {concept_id, attempt, verdict, reasons, absorbed, raw}
     notes: list[str] = field(default_factory=list)          # 개념 추출 중 안내 (분할 추출, 재시도 등)
-    input_note: str | None = None       # ai-0.8.0: 긴 입력이라 외부 API 대신 로컬로 바꿨으면 그 안내 (화면에 보여 줄 것)
+    input_note: str | None = None       # ai-0.8.0에서 로컬 전환 안내였으나 v2에서 전환을 없애 항상 None (호환용)
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
 
@@ -63,13 +63,6 @@ Cb = Callable[..., Awaitable[None]] | None
 async def _call(cb: Cb, *args: Any) -> None:
     if cb:
         await cb(*args)
-
-
-def _switch_local(job: "JobResult", note: str) -> None:
-    """긴 입력: 이 job을 로컬 모델로 (이후 생성은 로컬. 채점·질문도 job.provider로 부르면 로컬)."""
-    set_provider("local")
-    job.provider, job.model, job.input_note = "local", provider_model("local"), note
-    job.notes.append(note)
 
 
 async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = False,
@@ -118,15 +111,12 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
             try:
                 # 2단계: 안내문 + 파일 여러 개 → 문서 리스트. 파일 하나에 안내문이 없으면 ingest()와 같다
                 items = ([(filename, raw, pasted)] if raw is not None else []) + [(n, b, False) for n, b in files or []]
-                # 입력 길이 제한: 쪽수는 받아쓰기 전에 (긴 PDF·스캔본을 외부 API로 보내지 않게), 토큰은 원문을 만든 뒤에
+                # 입력 길이 제한 (모든 공급자 같음): 쪽수는 받아쓰기 전에, 토큰은 원문을 만든 뒤에
                 pages = count_pages(items)
-                verdict, msg = check_limits(pages, None, active_provider())
-                if verdict == "reject":
+                if msg := check_limits(pages, None):
                     return await fail("E_TOO_LARGE", msg)
-                if verdict == "to_local":
-                    _switch_local(job, msg)
                 ocr = None
-                if any(n and (n.lower().endswith(".pdf") or is_image_name(n)) for n, _, _ in items):
+                if any(n and (n.lower().endswith((".pdf", ".docx", ".pptx")) or is_image_name(n)) for n, _, _ in items):
                     # 4단계: 스캔 PDF·이미지는 페이지 전체, 텍스트 PDF 속 큰 그림은 그 영역을 받아쓴다 (LLM)
                     await stage("parsing")
                     try:
@@ -134,11 +124,8 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
                     except LLMError as e:
                         return await fail("E_LLM_UNAVAILABLE", str(e)[:500])
                 source = ingest_many(items, instructions, ocr=ocr)
-                verdict, msg = check_limits(pages, source_tokens(source), active_provider())
-                if verdict == "reject":
+                if msg := check_limits(pages, source_tokens(source)):
                     return await fail("E_TOO_LARGE", msg)
-                if verdict == "to_local":
-                    _switch_local(job, msg)
             except IngestError as e:
                 return await fail(e.code, e.message)
             await stage("parsing")

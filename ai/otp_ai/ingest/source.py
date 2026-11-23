@@ -185,8 +185,12 @@ def _looks_binary(raw: bytes) -> bool:
     return ctrl / len(head) > 0.05
 
 
-SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md, .pdf, .png, .jpg 등"
+SUPPORTED_NOTE = ".py, .ipynb, .java, .c, .h, .cpp, .js, .ts, .go, .rs, .txt, .md, .tex, .pdf, .png, .jpg, .csv, .xlsx, .docx, .pptx 등"
 TEXT_EXTS = (".txt", ".md")
+DATA_EXTS = (".csv", ".tsv", ".xlsx")          # v2-0-3: 데이터 문서
+OFFICE_EXTS = (".docx", ".pptx")              # v2-0-3: 글 문서 (그림은 받아쓰기)
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+MULTI_PATH_EXTS = TEXT_EXTS + (".tex", ".pdf") + IMAGE_EXTS + DATA_EXTS + OFFICE_EXTS   # ingest_many의 문서 경로로 가는 형식
 
 
 def detect_kind(filename: str | None, raw: bytes) -> str:
@@ -200,6 +204,14 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
             return "code"
         if ext in TEXT_EXTS:   # 2단계: 지시문(글) 문서
             return "text"
+        if ext == ".tex":      # v2-0-3: LaTeX 원문 (글 문서, 절 명령 → ##)
+            return "tex"
+        if ext in (".csv", ".tsv"):
+            return "csv"
+        if ext in (".xlsx", ".docx", ".pptx"):
+            return ext[1:]
+        if ext == ".xls":
+            raise IngestError("E_UNSUPPORTED_TYPE", "옛 엑셀 형식(.xls)은 받지 않습니다. .xlsx나 .csv로 저장해서 올려 주세요.")
         if ext == ".pdf":      # 3단계: PDF (텍스트 레이어)
             return "pdf"
         if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):   # 4단계: 이미지 (받아쓰기)
@@ -220,16 +232,19 @@ def detect_kind(filename: str | None, raw: bytes) -> str:
 def validate(raw: bytes, filename: str | None, pasted: bool) -> tuple[str, str]:
     """→ (kind, decoded_text). 실패 시 IngestError."""
     kind = detect_kind(filename, raw)
-    if kind in ("pdf", "image"):   # 바이너리라 글자 검사·디코딩은 하지 않음 (pdf.py · images.py가 연다)
-        limit = settings.max_pdf_bytes if kind == "pdf" else settings.max_image_bytes
+    if kind in ("pdf", "image", "xlsx", "docx", "pptx"):   # 바이너리라 글자 검사·디코딩은 하지 않음 (pdf.py · images.py · office.py가 연다)
+        limit = {"pdf": settings.max_pdf_bytes, "image": settings.max_image_bytes,
+                 "xlsx": settings.max_data_bytes}.get(kind, settings.max_office_bytes)
         if len(raw) > limit:
             raise IngestError("E_TOO_LARGE", f"파일이 너무 큽니다 ({len(raw) / 1e6:.1f} MB > {limit / 1e6:.0f} MB).")
         if not raw.strip():
             raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
         return kind, ""
     limit = settings.max_ipynb_bytes if kind == "ipynb" else settings.max_py_bytes
-    if kind == "text":
+    if kind in ("text", "tex"):
         limit = settings.max_py_bytes
+    if kind == "csv":
+        limit = settings.max_data_bytes
     if len(raw) > limit:
         raise IngestError("E_TOO_LARGE", f"파일이 너무 큽니다 ({len(raw) / 1e6:.1f} MB > {limit / 1e6:.0f} MB).")
     if not raw.strip():
@@ -534,7 +549,7 @@ def chunk(source: Source) -> list[Chunk]:
 
 def ingest(raw: bytes, filename: str | None, pasted: bool = False) -> Source:
     kind, text = validate(raw, filename, pasted)
-    if kind in ("text", "pdf", "image"):   # 2단계: .txt / .md 글 문서 하나, 3단계: PDF, 4단계: 이미지(받아쓰기 결과 필요)
+    if kind in ("text", "pdf", "image", "tex", "csv", "xlsx", "docx", "pptx"):   # 글·PDF·이미지·데이터·오피스 문서 (ingest_many)
         return ingest_many([(filename, raw, pasted)])
     name = filename or ("pasted.ipynb" if kind == "ipynb" else "pasted.py")
     if not filename and kind == "py":   # 붙여넣기: 파이썬으로 파싱되지 않으면 언어를 추측
@@ -670,7 +685,12 @@ def _ocr_part(name: str, doc) -> _Part:
             for a, b, label in split_problems(lines, 1)]
     return _Part(name, "text", None, lines, segs, {"source": "ocr", "pages": len(doc.pages), "page_lines": page_map,
                                                    "running_lines_removed": 0, "hyphen_joined": 0,
-                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed, "ocr_duplicates": doc.duplicates})
+                                                   "ocr_calls": doc.calls, "ocr_failed": doc.failed, "ocr_duplicates": doc.duplicates,
+                                                   # v2-1: 돌린 각도, 교차 확인 일치율·다시 받아쓴 쪽·확인 필요 쪽
+                                                   "ocr_rotations": getattr(doc, "rotations", []),
+                                                   "ocr_agreement": getattr(doc, "agreement", []),
+                                                   "ocr_retried": getattr(doc, "retried", 0),
+                                                   "ocr_suspect": getattr(doc, "suspect", [])})
 
 
 def _with_figures(lines: list[str], pages: list[tuple[int, int, int]], figures: dict) -> tuple[list[str], list[tuple[int, int, int]], int]:
@@ -708,21 +728,74 @@ def _pdf_part(name: str, raw: bytes, ocr=None) -> _Part:
     return _Part(name, "text", None, lines, segs, {**meta, "page_lines": pages})
 
 
-def _part_of(raw: bytes, filename: str | None, pasted: bool, ocr: dict | None = None) -> _Part:
+def _office_part(name: str, kind: str, raw: bytes, text: str, ocr=None) -> list[_Part]:
+    """v2-0-3: csv·xlsx → 데이터 문서(시트마다), docx·pptx·tex → 글 문서."""
+    from . import office as OF
+    try:
+        if kind == "csv":
+            tables = [OF.read_csv(name, text, "\t" if name.lower().endswith(".tsv") else None)]
+        elif kind == "xlsx":
+            tables = OF.read_xlsx(name, raw)
+        elif kind == "tex":
+            return [_text_part(name, OF.tex_text(text))]
+        elif kind == "docx":
+            lines, meta = OF.docx_lines(name, raw)
+            figs = {idx: [_clean_line(x) for x in fl]
+                    for idx, fl in (ocr.figures.get(1, []) if ocr is not None and ocr.kind == "figures" else [])}
+            lines, nf = OF.place_figures(lines, figs)   # 그림 받아쓰기를 본문의 그 자리에
+            lines = [y for x in lines for y in _wrap_text_line(_clean_line(x))]
+            while lines and not lines[-1].strip():
+                lines.pop()
+            segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
+                    for a, b, label in split_problems(lines, 1)]
+            return [_Part(name, "text", None, lines, segs, {**meta, "figures": nf, **_ocr_meta(ocr)})]
+        else:   # pptx
+            slides = OF.pptx_slides(name, raw)
+            lines, pages, nf = [], [], 0
+            figs = ocr.figures if ocr is not None and ocr.kind == "figures" else {}
+            for no, sl in enumerate(slides, 1):
+                start = len(lines) + 1
+                lines.append(OF.SLIDE_HEAD.format(n=no))
+                lines.extend(y for x in sl for y in _wrap_text_line(_clean_line(x)))
+                for idx, fl in figs.get(no, []):
+                    lines += ["", f"[그림 s.{no}-{idx}]"] + [_clean_line(x) for x in fl]
+                    nf += 1
+                pages.append((no, start, len(lines)))
+            segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
+                    for a, b, label in split_problems(lines, 1)]
+            return [_Part(name, "text", None, lines, segs, {"source": "pptx", "slides": len(slides), "page_lines": pages,
+                                                            "page_unit": "slide", "figures": nf, **_ocr_meta(ocr)})]
+    except OF.OfficeError as e:
+        raise IngestError(e.code, e.message) from e
+    parts = []
+    for tb in tables:
+        lines, meta = OF.table_lines(tb)
+        meta["_table"] = (tb.header, tb.rows)   # B단계: 계산용 원본 표 (Source.tables로만, 저장·직렬화 안 함)
+        parts.append(_Part(tb.name, "data", None, lines, [Segment("text", 1, len(lines), "데이터")], meta))
+    return parts
+
+
+def _ocr_meta(ocr) -> dict:
+    return {"ocr_calls": ocr.calls, "ocr_failed": ocr.failed, "ocr_duplicates": ocr.duplicates} if ocr is not None else {}
+
+
+def _parts_of(raw: bytes, filename: str | None, pasted: bool, ocr: dict | None = None) -> list[_Part]:
     kind, text = validate(raw, filename, pasted)
     name = PurePath(filename or "upload").name
     if kind == "text":
-        return _text_part(PurePath(filename or "pasted.txt").name, text)
+        return [_text_part(PurePath(filename or "pasted.txt").name, text)]
+    if kind in ("tex", "csv", "xlsx", "docx", "pptx"):
+        return _office_part(name, kind, raw, text, (ocr or {}).get(filename))
     if kind == "pdf":
-        return _pdf_part(name, raw, (ocr or {}).get(filename))
+        return [_pdf_part(name, raw, (ocr or {}).get(filename))]
     if kind == "image":
         doc = (ocr or {}).get(filename)
         if doc is None or not doc.pages:
             raise IngestError("E_OCR_REQUIRED", "이미지는 받아쓰기(OCR)를 거쳐야 읽을 수 있습니다.")
-        return _ocr_part(name, doc)
+        return [_ocr_part(name, doc)]
     src = ingest(raw, filename, pasted)
     d = src.documents[0]
-    return _Part(src.filename, "code", d.lang, src.lines, d.segments, dict(src.meta))
+    return [_Part(src.filename, "code", d.lang, src.lines, d.segments, dict(src.meta))]
 
 
 def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str | None = None, ocr: dict | None = None) -> Source:
@@ -735,18 +808,18 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
     items = [it for it in items if it[1] is not None]
     if len(items) == 1 and not (instructions and instructions.strip()):
         name, raw, pasted = items[0]
-        if not (name and PurePath(name).suffix.lower() in TEXT_EXTS + (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")):
+        if not (name and PurePath(name).suffix.lower() in MULTI_PATH_EXTS):
             return ingest(raw, name, pasted)
     parts: list[_Part] = []
     if instructions and instructions.strip():
         parts.append(_text_part("과제 안내문", instructions))
     for name, raw, pasted in items:
-        parts.append(_part_of(raw, name, pasted, ocr))
+        parts.extend(_parts_of(raw, name, pasted, ocr))
     if not parts:
         raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
     if len(parts) == 1:   # 글 문서 하나 (.txt / .md 또는 지시문만)
         p = parts[0]
-        doc = Document("d1", p.name, "text", None, 1, len(p.lines), p.segments)
+        doc = Document("d1", p.name, p.kind if p.kind == "data" else "text", None, 1, len(p.lines), p.segments)
         src = Source(filename=p.name, kind="text", lines=p.lines, documents=[doc])
     else:
         lines: list[str] = []
@@ -768,18 +841,40 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
                               **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {}),
                               **({"source": p.meta["source"], "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
                                   "hyphen_joined": p.meta["hyphen_joined"],
-                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed", "ocr_duplicates") if k in p.meta}}
-                                 if p.meta.get("source") in ("pdf", "ocr") else {})}
+                                  **{k: p.meta[k] for k in ("figures", "ocr_calls", "ocr_failed", "ocr_duplicates", "ocr_rotations", "ocr_agreement", "ocr_retried", "ocr_suspect") if k in p.meta}}
+                                 if p.meta.get("source") in ("pdf", "ocr") else {}),
+                              # v2-0-3: 데이터·오피스 문서
+                              **({k: p.meta[k] for k in ("source", "rows", "cols", "columns", "sheet", "delimiter", "tables", "slides",
+                                                         "figures", "ocr_calls", "ocr_failed", "ocr_duplicates") if k in p.meta}
+                                 if p.meta.get("source") in ("data", "docx", "pptx") else {})}
                              for p in parts]
     # 3단계: PDF 페이지 → 전역 줄 범위 [{doc, page, start, end}] (원문 뷰어의 페이지 경계·인용 위치)
     pages = []
     for d, p in zip(src.documents, parts):
         off = d.start if len(parts) > 1 else 0   # 여러 문서면 문서 머리줄 다음부터
         for no, a, b in p.meta.get("page_lines") or []:
-            pages.append({"doc": d.id, "page": no, "start": a + off, "end": b + off})
+            pages.append({"doc": d.id, "page": no, "start": a + off, "end": b + off,
+                          **({"unit": "slide"} if p.meta.get("page_unit") == "slide" else {})})
     if pages:
         src.meta["pages"] = pages
     src.chunks = chunk(src)
     src.meta["n_lines"] = len(src.lines)
     src.meta["n_chunks"] = len(src.chunks)
+    src.tables = {p.name: p.meta["_table"] for p in parts if "_table" in p.meta}   # B단계 (dataclass 필드가 아님 → 저장 안 됨)
     return src
+
+
+def data_tables(items: list[tuple[str | None, bytes, bool]]) -> dict[str, tuple[list[str], list[list[str]]]]:
+    """B단계: 업로드 파일 중 데이터 파일(.csv .tsv .xlsx)의 원본 표 {문서 이름: (열 이름, 행)}.
+    저장된 원문을 다시 불러온 뒤(서버 재시작 등) 계산 표를 만들 때 쓴다."""
+    out: dict = {}
+    for name, raw, pasted in items:
+        if raw is None or not name or PurePath(name).suffix.lower() not in (".csv", ".tsv", ".xlsx"):
+            continue
+        try:
+            for p in _parts_of(raw, name, pasted):
+                if "_table" in p.meta:
+                    out[p.name] = p.meta["_table"]
+        except IngestError:
+            continue
+    return out

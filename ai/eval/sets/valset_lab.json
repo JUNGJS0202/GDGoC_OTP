@@ -1,0 +1,79 @@
+{
+ "_doc": "B단계 실험 보고서 검증셋 (samples/valset_lab, 직접 만든 실험·데이터·초안). make_lab.py로 만듦",
+ "assignments": [
+  {
+   "md": "guide_pendulum.md",
+   "data": [
+    "pendulum.csv"
+   ],
+   "labels": [
+    {
+     "name": "단진자의 주기로 중력 가속도 구하기",
+     "find": "## 보고서 과제",
+     "lines_after": 1,
+     "genre": "lab",
+     "ops": [
+      "error(col=4*pi^2*L_m/T_s^2, true=9.80)",
+      "ols(y=T_s^2, x=[L_m])"
+     ],
+     "answers": "pendulum"
+    }
+   ]
+  },
+  {
+   "md": "guide_ohm.md",
+   "data": [
+    "ohm.csv"
+   ],
+   "labels": [
+    {
+     "name": "옴의 법칙으로 저항 값 구하기",
+     "find": "## 보고서 과제",
+     "lines_after": 1,
+     "genre": "lab",
+     "ops": [
+      "error(col=V_V/I_A, true=100)",
+      "ols(y=V_V, x=[I_A])"
+     ],
+     "answers": "ohm"
+    }
+   ]
+  },
+  {
+   "md": "guide_freefall.md",
+   "data": [
+    "freefall.csv"
+   ],
+   "labels": [
+    {
+     "name": "자유 낙하 시간으로 중력 가속도 구하기",
+     "find": "## 보고서 과제",
+     "lines_after": 1,
+     "genre": "lab",
+     "ops": [
+      "error(col=2*1.200/t_s^2, true=9.80)"
+     ],
+     "answers": "freefall"
+    }
+   ]
+  },
+  {
+   "md": "guide_titration.md",
+   "data": [
+    "titration.csv"
+   ],
+   "labels": [
+    {
+     "name": "산염기 적정으로 NaOH 농도 구하기",
+     "find": "## 보고서 과제",
+     "lines_after": 1,
+     "genre": "lab",
+     "ops": [
+      "error(col=0.1000*25.00/V_NaOH_mL, true=0.100)"
+     ],
+     "answers": "titration"
+    }
+   ]
+  }
+ ]
+}

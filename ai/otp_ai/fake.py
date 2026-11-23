@@ -72,6 +72,51 @@ def _question_bundle(c: dict) -> dict:
     }
 
 
+def _data_bundle(c: dict) -> dict:
+    """B단계: 데이터 분석 유형 가짜 번들 (requirement → tools → approach → pitfall, 범주 method·assumption·interpret·limit)."""
+    s, e = c["ranges"][0]
+    return {
+        "lesson": {"title": c["name"], "blocks": [
+            {"type": "requirement", "text": f"{c['name']}: 어떤 변수 사이의 관계를 보는지 정리해 봐요."},
+            {"type": "tools", "items": [{"name": "단순 선형 회귀", "why": "한 변수로 다른 변수를 예측할 때"}]},
+            {"type": "approach", "steps": ["결측·이상값을 확인한다", "회귀를 적합한다", "잔차로 가정을 확인한다", "계수의 뜻을 해석한다"]},
+            {"type": "pitfall", "text": "상관이나 회귀 계수를 인과로 읽기 쉬워요."},
+            {"type": "code_ref", "lines": [s, e], "note": "문항"},
+        ]},
+        "rubric": {"task": f"{c['name']}을(를) 어떻게 분석하고 해석할지 설명해 보세요",
+                   "points": [{"category": "method", "basis": "source", "text": "알맞은 분석 방법과 변수를 고른다", "lines": [s, e]},
+                              {"category": "assumption", "basis": "general", "text": "선형성·잔차 가정을 확인한다"},
+                              {"category": "interpret", "basis": "general", "text": "기울기의 부호와 단위를 해석한다"},
+                              {"category": "limit", "basis": "general", "text": "관계가 인과를 뜻하지 않음을 밝힌다"}],
+                   "misconceptions": ["상관을 인과로 해석"]},
+        "hints": ["무엇으로 무엇을 예측하는 문항인지 적어 보세요.", "두 수 변수의 관계면 회귀를 생각해 보세요.",
+                  "데이터 확인 → 적합 → 가정 확인 → 해석 순서로 해 보세요."],
+    }
+
+
+def _proof_bundle(c: dict) -> dict:
+    """A단계: 증명 유형 가짜 번들 (requirement → tools → strategy → goals → pitfall, 범주 setup·steps·completeness·conclusion)."""
+    s, e = c["ranges"][0]
+    return {
+        "lesson": {"title": c["name"], "blocks": [
+            {"type": "requirement", "text": f"{c['name']}: 가정과 보여야 할 결론을 나눠 봐요."},
+            {"type": "tools", "items": [{"name": "쓰는 정의", "why": "가정을 식으로 옮길 때"}]},
+            {"type": "strategy", "text": "자연수 전체에 대한 명제라 수학적 귀납법이 자연스러워요."},
+            {"type": "goals", "steps": ["기저 사례가 성립함", "P(k)를 가정하면 P(k+1)이 성립함"]},
+            {"type": "pitfall", "text": "기저 사례를 빠뜨리기 쉬워요."},
+            {"type": "code_ref", "lines": [s, e], "note": "명제"},
+        ]},
+        "rubric": {"task": f"{c['name']}을(를) 어떻게 증명할지 설명해 보세요",
+                   "points": [{"category": "setup", "basis": "source", "text": "보일 명제와 증명법을 밝힌다", "lines": [s, e]},
+                              {"category": "steps", "basis": "general", "text": "귀납 가정을 써서 다음 경우로 넘어간다"},
+                              {"category": "completeness", "basis": "general", "text": "기저 사례를 확인한다 (없으면 귀납이 시작되지 않음)"},
+                              {"category": "conclusion", "basis": "general", "text": "모든 자연수에서 성립함을 결론짓는다"}],
+                   "misconceptions": ["결론을 가정으로 씀"]},
+        "hints": ["무엇을 보여야 하는지 한 문장으로 적어 보세요.", "자연수 전체에 대한 명제면 귀납법을 생각해 보세요.",
+                  "기저 사례 → 귀납 가정 → 다음 경우 순서로 보여야 해요."],
+    }
+
+
 def _task_bundle(c: dict) -> dict:
     s, e = c["ranges"][0]
     return {
@@ -98,6 +143,8 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     base = purpose.split(":")[0]
     if base == "ocr":   # 4단계: 페이지 받아쓰기 (글 과제처럼 문제 두 개)
         return "```\n가짜 받아쓰기 과제\n\n문제 1\n첫째 문제를 설명하세요.\n\n문제 2\n둘째 문제를 풀어 보세요.\n```"
+    if base == "ocr_orient":   # v2-1: 방향 격자 → 1번 칸(그대로)
+        return "1"
     if base == "ocr_figure":
         return "$ python3 run.py\nResult: 42\n[그림 설명] 터미널에서 프로그램을 실행한 화면"
     if base == "extract" and meta.get("scope") == "solve":
@@ -109,7 +156,26 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
                            "issues": [] if st == "ok" else [{"line": 1, "text": "반환값이 없어요."}],
                            "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 TODO로 넘어가세요."},
                           ensure_ascii=False)
+    if base == "submission_check":   # v2-0-4: 글 답안 점검 (답안이 40자 넘으면 ok)
+        st = "ok" if len(meta.get("text") or "") > 40 else "issue"
+        return json.dumps({"items": [{"id": p["id"], "status": st, "comment": "가짜 점검"} for p in meta["rubric"]["points"]],
+                           "issues": [] if st == "ok" else [{"quote": None, "text": "설명이 너무 짧아요.", "type": "logic"}],
+                           "steps": [] if st == "ok" or meta.get("genre") != "proof" else [{"n": 1, "status": "gap", "comment": "근거가 없어요."}],
+                           "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 문제로 넘어가세요."},
+                          ensure_ascii=False)
     if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
+        if meta["concept"].get("genre") == "proof":
+            return json.dumps(_proof_bundle(meta["concept"]), ensure_ascii=False)
+        cats = {"lab": ("structure", "result", "error", "conclusion"), "reading": ("claim", "evidence", "accuracy", "evaluation"),
+                "case": ("issue", "rule", "application", "conclusion"), "design": ("requirement", "structure", "constraint", "rationale"),
+                "proposal": ("coverage", "evidence", "feasibility", "clarity")}   # B·C·D단계: 유형별 범주 (레슨 모양은 데이터 분석과 같음)
+        if meta["concept"].get("genre") in ("data",) + tuple(cats):
+            b = _data_bundle(meta["concept"])
+            s0, e0 = meta["concept"]["ranges"][0]
+            for pt, cat in zip(b["rubric"]["points"], cats.get(meta["concept"].get("genre"), ())):
+                pt["category"] = cat
+                pt.update({"basis": "source", "lines": [s0, e0]})   # 읽기는 근거 줄이 있는 포인트가 필요
+            return json.dumps(b, ensure_ascii=False)
         if meta["concept"].get("kind") == "question":
             return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)
         return json.dumps(_task_bundle(meta["concept"]), ensure_ascii=False)

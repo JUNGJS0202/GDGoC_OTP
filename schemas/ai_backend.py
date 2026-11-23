@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-0.8.0"
+SCHEMA_VERSION = "ai-1.0.0"   # v2 마무리 (2026-11-22). 0.15.0과 필드가 같음 — 버전만 고정
 
 
 # ──────────────────────────────────────────────────────────────
@@ -51,15 +51,26 @@ BundleStatus = Literal["pending", "generating", "regenerating", "ok", "failed"]
 Goal = Literal["flow", "explain", "exam"]               # 학습 목표: 흐름만 이해(50점) / 설명할 수 있게(70점) / 시험 대비(85점)
 Scope = Literal["solve", "full"]                        # 학습 범위: 과제 해결에 필요한 것만 / 파일 전체
 ConceptKind = Literal["todo", "done", "theory", "question"]   # 구현 필요 / 구현됨 / 이론(마크다운 등) / 글 문제 (ai-0.5.0)
+Genre = Literal["code", "question", "proof", "lab", "data", "reading", "case", "design", "language", "proposal"]
+# ai-0.9.0 과제 유형 (task 개념만): 코드 TODO / 글 문제 일반 / 증명 / 실험 보고서 / 데이터 분석 / 읽기(요약·비평) / 사례 분석 /
+# 설계(DB·논리회로·시스템) / 외국어 / 기획서·발표. 가르치는 방식(레슨·루브릭·힌트·점검)이 유형마다 다르다 (otp_ai/genres.py)
 Provider = Literal["local", "gpt", "claude", "fake"]   # LLM 공급자: 로컬(OpenAI 호환 서버) / OpenAI / Anthropic / 가짜(테스트)
 Role = Literal["task", "prereq"]                        # solve 모드만: 풀어야 할 TODO / 선행 개념
-Category = Literal["requirement", "io", "steps", "caution", "concept"]   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
+Category = Literal["requirement", "io", "steps", "caution", "concept",
+                   "setup", "completeness", "conclusion",
+                   "method", "assumption", "interpret", "limit",     # ai-0.12.0 데이터 분석(genre=data): 분석 방법 / 가정 확인 / 결과 해석 / 한계
+                   "structure", "result", "error",                   # ai-0.12.0 실험 보고서(genre=lab): 보고서 구성 / 결과·비교 / 오차 분석 (+ conclusion)
+                   "claim", "evidence", "accuracy", "evaluation",    # ai-0.13.0 읽기(genre=reading): 핵심 주장 / 근거 / 정확성(왜곡 없음) / 평가
+                   "constraint", "rationale",                        # ai-0.14.0 설계(genre=design): 제약·최소화 / 설계 이유 (+ requirement, structure)
+                   "coverage", "feasibility", "clarity",             # ai-0.14.0 기획서·발표(genre=proposal): 지침 항목 / 실현 가능성 / 구성·메시지 (+ evidence)
+                   "issue", "rule", "application"]                   # ai-0.13.0 사례 분석(genre=case): 쟁점 / 기준 / 적용 (+ conclusion: 근거와 일관된 결론, 방향 무관)   # ai-0.10.0 증명(genre=proof): 가정·기호 / 빠짐없음(기저·모든 경우) / 결론   # task 루브릭 범주: 요구사항 / 입출력 / 핵심 단계 / 주의점
                                                                          # 글 문제(question)는 requirement / concept(핵심 개념) / steps / caution (ai-0.5.0)
 PointResult = Literal["met", "partial", "missing"]      # 채점 결과: 1 / 0.5 / 0점
 ErrorCode = Literal[
     "E_EMPTY", "E_UNSUPPORTED_TYPE", "E_TOO_LARGE", "E_BINARY", "E_DECODE", "E_IPYNB_INVALID",   # 검증
     "E_PDF_NO_TEXT", "E_PDF_INVALID",                                                       # 검증: PDF (ai-0.6.0)
     "E_OCR_REQUIRED",                                                                       # 검증: 이미지인데 받아쓰기 결과 없음 (ai-0.7.0)
+    "E_DATA_INVALID", "E_DATA_TOO_LARGE", "E_OFFICE_INVALID",                               # 검증: 데이터(csv·xlsx)·오피스(docx·pptx) (ai-0.9.0)
     "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
     "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
     "E_INTERNAL",                                                                                 # 예상 못 한 오류
@@ -118,8 +129,14 @@ class Document(Model):
 
     id: Id                                       # "d1", "d2", …
     name: str                                    # 파일 이름
-    kind: Literal["code", "text"]                # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0,
-                                                 #  ai-0.7.0: 이미지·스캔 PDF 받아쓰기 — meta.documents[].source == "ocr", 텍스트 PDF 속 그림은 "[그림 p.N-k]" 줄)
+    kind: Literal["code", "text", "data"]        # 코드 파일(.py · .ipynb · 다른 코드 언어) / 글(붙여 넣은 안내문 · .txt · .md ai-0.5.0, .pdf ai-0.6.0,
+                                                 #  ai-0.7.0: 이미지·스캔 PDF 받아쓰기 — meta.documents[].source == "ocr", 텍스트 PDF 속 그림은 "[그림 p.N-k]" 줄,
+                                                 #  ai-0.9.0: .docx .pptx .tex — source "docx"·"pptx", 슬라이드 머리줄 "[s.N]", 그림 "[그림 k]"·"[그림 s.N-k]")
+                                                 #  ai-0.11.0: 받아쓴 쪽(스캔 PDF·이미지)의 교차 확인 — 다시 받아써도 원본과 다를 수 있는 쪽은
+                                                 #  "[p.N]" 다음 첫 줄이 "[확인 필요] …" 안내. meta.documents[] 에 ocr_rotations(쪽마다 돌린 각도, 반시계 0·90·180·270),
+                                                 #  ocr_agreement(쪽마다 교차 확인 일치율 0~1 또는 null), ocr_retried(다시 받아쓴 쪽 수), ocr_suspect(확인 필요 쪽 번호)
+                                                 # / data (ai-0.9.0): .csv .tsv .xlsx(시트마다 문서). 줄은 요약(열·형식·결측·통계)과 앞 20행만.
+                                                 #  meta.documents[] 에 source "data", rows, cols, columns[{name, type 수|글|-, missing}], sheet
     lang: str | None = None                      # "python" | "java" | "c" | "cpp" | "javascript" | "typescript" | "tsx" | "go" | "rust" (ai-0.4.0). text면 None
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄
@@ -172,6 +189,9 @@ class Concept(Model):
     needs: list[Id] = Field(default_factory=list)     # (task) 필요한 선행 개념 id
     used_by: list[Id] = Field(default_factory=list)   # (prereq) 이 개념을 쓰는 task id
     origin: Literal["rule", "split"] | None = None    # 규칙으로 추가된 TODO 개념 / 함수별로 나뉜 개념
+    genre: Genre | None = None                   # ai-0.9.0. solve 모드의 task만: todo → "code", 글 문제 → 추출 호출이 판별(없으면 규칙, 그래도 없으면 "question")
+    ops: list[str] | None = None                 # ai-0.12.0. genre data·lab만: 이 문항이 요구하는 계산 (예: "ols(y=score, x=[hours])",
+                                                 #  "error(col=4*pi^2*L/T^2, true=9.80)"). 우리 코드가 계산해 Rubric.calc로 붙인다
 
     @model_validator(mode="after")
     def _check(self) -> Concept:
@@ -211,7 +231,7 @@ class ExtractResult(Model):
 #
 #   Bundle
 #   ├── lesson: Lesson
-#   │   └── blocks: Block[]          블록 타입별 모양은 아래 10종
+#   │   └── blocks: Block[]          블록 타입별 모양은 아래 12종 (ai-0.10.0: strategy·goals 추가)
 #   ├── rubric: Rubric
 #   │   └── points: RubricPoint[]    채점 기준 (채점 전까지 화면에 숨김)
 #   └── hints: str[]
@@ -221,9 +241,10 @@ class ExtractResult(Model):
 class TextBlock(Model):
     """글 하나로 된 블록. LLM이 만든 글이므로 화면에는 textContent(마크다운은 정화 후)로 넣는다."""
 
-    type: Literal["explain", "pitfall", "check", "requirement", "link"]
+    type: Literal["explain", "pitfall", "check", "requirement", "link", "strategy"]
     # explain: 설명 문단(마크다운, 수식 $…$) / pitfall: 주의할 점 / check: 스스로 확인할 질문
     # requirement: (task) TODO가 요구하는 것 / link: (prereq) 어느 TODO에서 어떻게 쓰이는지
+    # strategy (ai-0.10.0, 증명): 어떤 증명법을 왜 쓰는지
     text: str
 
 
@@ -277,9 +298,9 @@ class ToolsBlock(Model):
 
 
 class ApproachBlock(Model):
-    """(task) 풀이 방향 단계 (자연어, 코드 없음)."""
+    """(task) 풀이 방향 단계 (자연어, 코드 없음). goals (ai-0.10.0, 증명): '무엇을' 보여야 하는지 목록 (식 변형 없음)."""
 
-    type: Literal["approach"]
+    type: Literal["approach", "goals"]
     steps: list[str] = Field(min_length=1, max_length=8)
 
 
@@ -306,6 +327,22 @@ class RubricPoint(Model):
                                                  # (general이면 lines는 문제 진술 범위에 묶어 둔 값. 화면은 "일반 지식"으로 표시)
 
 
+class CalcValue(Model):
+    label: str                                   # 값 이름 (예: "계수 hours", "R²", "p (Welch)", "상대 오차(%)")
+    value: float
+
+
+class CalcResult(Model):
+    """ai-0.12.0: 데이터 분석·실험 보고서 문항의 계산 결과 하나 (otp_ai.stats). 채점·답안 점검에만 쓰고 레슨에는 쓰지 않는다."""
+
+    op: str                                      # describe | group_mean | pearson | spearman | ols | ttest | paired_t | chi2 | error (계산 실패면 원래 연산 문자열)
+    args: dict[str, Any] = Field(default_factory=dict)
+    values: list[CalcValue] = Field(default_factory=list)
+    text: str | None = None                      # 사람이 읽는 요약 (채점 프롬프트에 들어감)
+    table: str | None = None                     # 계산에 쓴 데이터 문서 이름
+    error: str | None = None                     # 계산하지 못한 이유 (열 이름이 없음 등)
+
+
 class Rubric(Model):
     """개념 하나의 설명 과제와 채점 기준."""
 
@@ -313,6 +350,7 @@ class Rubric(Model):
     task: str                                    # 설명하기 화면에 보여 줄 과제 문구 (프론트의 explain_task.prompt)
     points: list[RubricPoint] = Field(min_length=2, max_length=7)   # full 2~6개, task 3~7개, prereq 2~6개 (검증 강도 normal)
     misconceptions: list[str] = Field(default_factory=list, max_length=3)   # 흔한 오해
+    calc: list[CalcResult] | None = None         # ai-0.12.0 genre data·lab: 우리 코드가 데이터로 계산한 결과 (학생에게 보여 주지 않음)
 
     @model_validator(mode="after")
     def _check(self) -> Rubric:
@@ -378,8 +416,8 @@ class JobResult(Model):
     bundles: dict[str, BundleState] = Field(default_factory=dict)
     attempt_log: list[AttemptRecord] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)   # 개념 추출 중 안내
-    input_note: str | None = None                # ai-0.8.0. 긴 입력(30쪽 또는 약 30k토큰 초과)이라 외부 API 대신 로컬로
-                                                 #  바꿔 처리했으면 그 안내. 이때 provider·model도 "local"로 바뀐다 (채점·질문도 job.provider로)
+    input_note: str | None = None                # ai-0.8.0. 긴 입력을 외부 API 대신 로컬로 바꿔 처리했다는 안내였으나,
+                                                 #  v2(ai_v2)에서 로컬 전환을 없애 항상 None. 호환 때문에 남김
     started_at: float
     finished_at: float | None = None
 
@@ -428,6 +466,7 @@ class ImplItem(Model):
     text: str                                    # 루브릭 포인트 문장
     status: Literal["ok", "issue", "unknown"]
     comment: str = ""
+    severity: Literal["major", "minor"] | None = None   # ai-0.15.0 글 답안 점검의 issue 항목만: major(핵심)·minor(사소). 구현 점검은 None
 
 
 class ImplIssue(Model):
@@ -460,6 +499,57 @@ class ImplCheck(Model):
     llm_ok: bool                                 # False면 LLM 점검 실패, 문법 검사만 유효
 
 
+class CheckItem(Model):
+    """제출물의 결정적 점검 하나 (LLM 없이, ai-0.9.0). 예: 분량 요구, 증명 형식·목표 언어 (ai-0.10.0), (예정) DDL 파싱·데이터 수치."""
+
+    id: str                                      # nonempty, length_chars, length_words, length_sentences, … / ai-0.10.0: proof_method,
+                                                 # proof_base, proof_hyp, proof_step, proof_contra, proof_contrapos, proof_conclusion, target_lang
+                                                 # ai-0.12.0: data_numbers(학생 수치 ↔ 계산 결과, 값 이름만 알려 줌), lab_sections, lab_sigfigs,
+                                                 #  lab_units, lab_error_source
+                                                 # ai-0.13.0: grounding_numbers(원문에 없는 수), grounding_quotes(원문에 없는 인용),
+                                                 #  grounding_sentences(원문과 겹치지 않는 문장, ok=None), case_facts(사례 사실 인용, ok=True|None)
+                                                 # ai-0.14.0: ddl_parse, ddl_pk(기본 키 없음), ddl_fk(없는 테이블·열 참조), logic_expr(Σm/∏M 명세와 식 검산), logic_seq·logic_selfstart(카운터 세는 순서·자가 시작), fsm_reset(요구한 리셋 상태),
+                                                 #  outline_items(지침 항목 ↔ 초안 제목)
+    ok: bool | None                              # None = 확인할 수 없음
+    text: str
+
+
+class SubmissionIssue(Model):
+    quote: str | None = None                     # 학생 답안에서 문제가 있는 부분 (답안에 실제로 있는 글만)
+    text: str
+    type: Literal["grammar", "vocabulary", "spelling", "meaning", "style", "logic",   # ai-0.10.0 (외국어 오류 종류 등)
+                  "number", "interpretation", "method", "assumption",               # ai-0.12.0 데이터 분석
+                  "structure", "error", "unit", "conclusion",                        # ai-0.12.0 실험 보고서
+                  "distortion", "omission", "citation", "evidence", "issue", "rule",   # ai-0.13.0 읽기·사례
+                  "requirement", "constraint", "normalization", "coverage", "feasibility", "clarity"] | None = None   # ai-0.14.0 설계·기획서
+    severity: Literal["major", "minor"] = "major"   # ai-0.15.0 핵심(답이 틀리거나 요구가 빠짐) / 사소(더 낫게 할 점). 모르면 major
+
+
+class ProofStep(Model):
+    """(ai-0.10.0, 증명) 문제가 있는 단계 하나. 학생 답안을 줄(줄이 2개 이하면 문장)로 나눈 번호."""
+
+    n: int = Field(ge=1)                         # 단계 번호 (1부터)
+    quote: str                                   # 그 단계의 학생 글 (앞 60자)
+    status: Literal["gap", "wrong"]              # 비약(근거 없이 넘어감) / 틀린 추론
+    comment: str
+    severity: Literal["major", "minor"] = "major"   # ai-0.15.0 wrong은 항상 major, gap은 모델이 매김
+
+
+class SubmissionCheck(Model):
+    """글 답안(초안) 점검 결과 (ai-0.9.0). 코드 과제(genre=code)는 ImplCheck. 점수 없음, 정답을 주지 않음."""
+
+    checker: Genre                               # 점검한 유형 (프로파일이 아직 없는 유형은 question으로 점검)
+    deterministic: list[CheckItem] = Field(default_factory=list)   # 결정적 점검. ok=False가 있으면 verdict는 looks_correct가 될 수 없음
+    items: list[ImplItem]                        # 루브릭 포인트별 판정 (구현 점검과 같은 모양). text는 포인트 문장이 아니라 "핵심 개념 2" 같은 이름
+                                                 #  (루브릭 = 답의 핵심이라 보여 주지 않음). 못 갖춘 항목의 comment·issues·next_step은 답을 옮긴 문장을 걸러 냄
+    issues: list[SubmissionIssue] = Field(default_factory=list, max_length=5)
+    steps: list[ProofStep] = Field(default_factory=list, max_length=5)   # ai-0.10.0 증명만. 있으면 verdict는 looks_correct가 될 수 없음
+    verdict: Literal["looks_correct", "needs_work", "incomplete"]       # ai-0.15.0 한 규칙: major(결정적 점검 미달·major 항목·이슈·단계)가 없으면
+                                                 #  looks_correct, 있으면 needs_work(모델이 incomplete라 하면 incomplete). 외국어 목표 언어 미달·빈 답은 incomplete
+    next_step: str | None = None
+    llm_ok: bool
+
+
 # ──────────────────────────────────────────────────────────────
 # 6. LLM 호출 기록 — LLM(log_hook=f) 이면 호출마다 f(record). 저장은 백엔드가 맡는다
 # ──────────────────────────────────────────────────────────────
@@ -470,7 +560,8 @@ class LLMCallRecord(Model):
 
     purpose: str                                 # extract, extract_merge, bundle, bundle_regen, lang_fix, grade1, grade2,
                                                  # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json),
-                                                 # ocr, ocr_figure (ai-0.7.0, 받아쓰기)
+                                                 # ocr, ocr_figure (ai-0.7.0, 받아쓰기), submission_check (ai-0.9.0, 글 답안 점검)
+                                                 # ocr_orient (ai-0.11.0, 사진 방향 판별)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None
@@ -522,6 +613,8 @@ class AIModule(Protocol):
     async def ask(self, llm: Any, src: Any, concept: dict, lesson: dict, question: str, *, job_id: str) -> str: ...
     async def check_implementation(self, llm: Any, src: Any, concept: dict, rubric: dict, code: str, *,
                                    job_id: str) -> dict: ...                                # → ImplCheck
+    async def check_submission(self, llm: Any, src: Any, concept: dict, rubric: dict, text: str, *,
+                               job_id: str) -> dict: ...                                    # → SubmissionCheck (ai-0.9.0, genre가 code가 아닌 task)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -529,7 +622,7 @@ class AIModule(Protocol):
 # (다른 언어 쪽에서 참고하거나 프론트 타입을 만들 때 사용. 생성물은 .gitignore)
 # ──────────────────────────────────────────────────────────────
 
-EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, LLMCallRecord)
+EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck, LLMCallRecord)
 
 if __name__ == "__main__":
     import json

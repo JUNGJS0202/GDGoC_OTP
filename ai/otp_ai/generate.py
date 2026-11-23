@@ -13,8 +13,9 @@ from .ingest.todos import TodoSite, _def_spans, covered, find_questions, find_to
 from .llm import LLM, PRIORITY_GENERATE, LLMError
 from . import prompts as P
 from .jsonfix import JSONExtractError, extract_json
-from .validate import (LANG_REASON_PREFIX, Verdict, _is_cjk_ideograph, _merge_ranges, normalize_concepts, similarity,
+from .validate import (LANG_REASON_PREFIX, PROOF_LEAK_PREFIX, redact_derivations, Verdict, _is_cjk_ideograph, _merge_ranges, normalize_concepts, similarity,
                        text_slots, validate_bundle)
+from .genres import genre_of, rule_genre
 
 SYSTEM_OVERHEAD = 2500
 JSON_SYNTAX_REASON = ("JSON 문법 오류: 괄호 짝이 맞지 않거나 문자열 안에 이스케이프하지 않은 큰따옴표가 있습니다. "
@@ -170,9 +171,9 @@ async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
                  "lines": src.lines, "scope": scope, "sites": sites}
     system = P.with_docs(P.with_lang(P.SOLVE_EXTRACT_SYSTEM if solve else P.EXTRACT_SYSTEM, src.lang), src)
     if solve and sites and all(x["kind"] == "question" for x in sites):
-        system += P.QUESTION_EXTRACT_NOTE
+        system += P.QUESTION_EXTRACT_NOTE + P.genre_note()
     elif solve and not sites and any(d.kind == "text" for d in src.documents):
-        system += P.QUESTION_FIND_NOTE   # 2단계 LLM 대체: 번호 없는 글 과제는 문제 경계를 추출 호출에서 받음
+        system += P.QUESTION_FIND_NOTE + P.genre_note()   # 2단계 LLM 대체: 번호 없는 글 과제는 문제 경계를 추출 호출에서 받음
         fake_meta["find_questions"] = True
     no_todo_votes = 0
 
@@ -472,7 +473,22 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
     for c in ordered:
         if c["role"] == "prereq":
             c["used_by"] = [t["id"] for t in ordered if c["id"] in (t.get("needs") or [])]
+    assign_genres(ordered, src)
     return ordered, added
+
+def assign_genres(cs: list[dict], src: Source) -> None:
+    """v2-0-2: task 개념의 과제 유형. 코드 TODO → code. 글 문제 → 모델이 낸 값, 없으면 문제 글의 규칙 힌트, 그래도 없으면 question.
+    선행 개념(prereq)에는 붙이지 않는다 (가르치는 방식은 그것을 쓰는 task를 따름)."""
+    for c in cs:
+        if c.get("role") != "task":
+            c.pop("genre", None)
+        elif c["kind"] == "todo":
+            c["genre"] = "code"
+        elif not c.get("genre"):
+            text = "\n".join(ln for s, e in c["ranges"] for ln in src.lines[s - 1:e])
+            c["genre"] = rule_genre(text) or "question"
+        if c.get("genre") not in ("data", "lab"):   # B단계: 연산 목록은 데이터 분석·실험 보고서 문항에만
+            c.pop("ops", None)
 
 
 # ------------------------------------------------------------------ [5][6] 번들 원문 범위
@@ -587,9 +603,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     if len(src.documents) > 1:
         extra = list(extra) + [(d.start + 1, d.end) for d in src.documents if d.kind == "text" and d.end - d.start <= 80]
     excerpt, note = bundle_excerpt(src, concept, instructions, extra)
-    base_system = {"task": P.SOLVE_TASK_SYSTEM, "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
-    if mode == "task" and concept.get("kind") == "question":
-        base_system = P.QUESTION_TASK_SYSTEM
+    base_system = {"task": getattr(P, genre_of(concept).task_system), "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
     base_system = P.with_docs(base_system, src)
     lnote = P.lang_note(src.lang)
     # 루브릭 근거로 허용할 추가 범위: 앞의 마크다운 안내 셀 + (선행 개념이면) 그것을 쓰는 TODO 범위
@@ -604,6 +618,11 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     total = 1 + max(0, settings.max_regen)
     fake_meta = {"concept": concept, "n_lines": src.n_lines, "lines": src.lines}
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
+    problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
+    calc = concept_calc(src, concept) if mode == "task" else []   # B단계: 데이터 분석 문항의 계산 표
+    src_text = "\n".join(src.lines)   # C단계: 조문 번호가 원문에 있는지
+    if calc:   # 데이터 요약 줄의 수(평균 등)와 과제 글에 주어진 수(이론값·장치 값)는 학생도 보는 값이라 유출로 세지 않음
+        problem += "\n" + "\n".join(ln for d in src.documents for ln in src.lines[d.start - 1:d.end])
     for attempt in range(1, total + 1):
         if attempt > 1 and on_regen:
             await on_regen(attempt)
@@ -634,15 +653,22 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode, settings.hint_leak_limit)
+                            allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode, settings.hint_leak_limit)
+                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2
+        if not v.ok and attempt == total and v.bundle and v.reasons and all(x.startswith(PROOF_LEAK_PREFIX) for x in v.reasons):
+            # A단계: 마지막 시도까지 증명 식 변형 유출로만 반려 → 그 식을 지우고 다시 검증 (A2 실측: p3 '2^{k+1} = 2·2^k'를 매번 씀)
+            v2 = validate_bundle(redact_derivations(v.bundle, problem), concept, src.n_lines, settings.validation, ok_bundles, keep,
+                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+            if v2.ok:
+                v2.absorbed = v.absorbed + ["proof_redact"]
+                v = v2
         if not v.ok and any(f.startswith("truncated") for f in res.fixes) and res.finish_reason != "length":
             # 잘리지 않았는데 괄호 닫기로만 읽힌 출력이 검증에서 떨어짐 → 중간이 깨진 JSON. 엉뚱한 사유 대신 정확한 사유로 반려
             v.reasons = [JSON_SYNTAX_REASON]
@@ -651,9 +677,46 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
             await on_attempt(AttemptRecord(attempt, "ok" if v.ok else "reject", v.reasons,
                                            res.fixes + v.absorbed, res.raw), v)
         if v.ok:
+            if calc:
+                v.bundle["rubric"]["calc"] = calc   # 채점·점검에서만 씀 (레슨에는 없음)
             return v.bundle, [], attempt
         reasons, last_v = v.reasons[:8], v
     return None, reasons, total
+
+
+def concept_calc(src: Source, concept: dict) -> list[dict]:
+    """B단계: 개념의 ops를 원본 표로 계산 → [{op, args, values, text, table}] (계산 못 한 연산은 error만).
+    표는 ops의 열 이름이 모두 있는 첫 데이터 문서."""
+    from .stats import StatsError, compute, expr_columns, parse_op
+    tables = getattr(src, "tables", None) or {}
+    if concept.get("genre") not in ("data", "lab") or not concept.get("ops") or not tables:
+        return []
+    out = []
+    for o in concept["ops"]:
+        try:
+            op = parse_op(o)
+        except StatsError as e:
+            out.append({"op": o, "error": str(e)})
+            continue
+        cols = [x for k, v in op.args.items() if k not in ("true", "groups") for x in (v if isinstance(v, list) else [v]) if x]
+
+        def has(h, c):   # 열 이름 또는 열로 된 식 (실험 보고서: 4*pi^2*L/T^2)
+            try:
+                return c.lower() in [x.strip().lower() for x in h] or bool(expr_columns(c, h))
+            except StatsError:
+                return False
+        name = next((n for n, (h, _) in tables.items() if all(has(h, c) for c in cols)), None)
+        if name is None:
+            out.append({"op": o, "error": "열 이름이 데이터에 없습니다: " + ", ".join(cols)})
+            continue
+        try:
+            r = compute(op, *tables[name])
+            r["table"] = name
+            out.append(r)
+        except StatsError as e:
+            out.append({"op": o, "error": str(e)})
+    return out
+
 
 
 __all__ = ["ExtractResult", "finalize_solve", "extract_concepts", "generate_bundle", "ExtractError", "LLMError", "estimate_tokens", "plan_parts"]

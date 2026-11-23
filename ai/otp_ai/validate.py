@@ -8,19 +8,52 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .genres import LANG_NAME, TRANSLATE_PAT, genre_of, norm_genre, target_lang
+
 BLOCK_TYPES = {"explain", "code_ref", "math", "pitfall", "check",
-               "requirement", "io", "tools", "approach", "link"}          # 뒤 5개: 과제 해결 모드
+               "requirement", "io", "tools", "approach", "link",          # 과제 해결 모드
+               "strategy", "goals"}                                       # A단계: 증명 (증명 전략, 보여야 할 것)
 ROLES = {"task", "prereq"}
-CATEGORIES = ("requirement", "io", "steps", "caution")
-CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "핵심 단계", "caution": "주의점", "concept": "핵심 개념"}
-CATEGORIES_Q = ("requirement", "concept", "steps", "caution")   # 2단계: 글 문제(kind=question)의 루브릭 범주
-GENERAL_MAX_RATIO = 2 / 3                                         # 글 문제에서 일반 지식(basis=general) 포인트 상한
+CATEGORIES = ("requirement", "io", "steps", "caution")       # 코드 task (genres.GENRES["code"].rubric_cats와 같음)
+CATEGORY_LABEL = {"requirement": "요구사항", "io": "입출력", "steps": "핵심 단계", "caution": "주의점", "concept": "핵심 개념",
+                  "setup": "가정·기호", "completeness": "빠짐없음", "conclusion": "결론",
+                  "method": "분석 방법", "assumption": "가정 확인", "interpret": "결과 해석", "limit": "한계",
+                  "structure": "보고서 구성", "result": "결과·비교", "error": "오차 분석",
+                  "claim": "핵심 주장", "evidence": "근거", "accuracy": "정확성", "evaluation": "평가",
+                  "issue": "쟁점", "rule": "기준", "application": "적용",
+                  "constraint": "제약·최적화", "rationale": "설계 이유", "coverage": "요구 항목", "feasibility": "실현 가능성", "clarity": "구성·메시지"}
+#   setup·completeness·conclusion: 증명(A단계), method·assumption·interpret·limit: 데이터 분석(B단계)
+CATEGORIES_Q = ("requirement", "concept", "steps", "caution")   # 2단계: 글 문제 (genres.GENRES["question"]과 같음, 호환용)
+GENERAL_MAX_RATIO = 2 / 3                                         # 글 문제에서 일반 지식(basis=general) 포인트 상한 (유형별: Genre.general_max)
 _CAT_ALIAS = {"concept": "concept", "concepts": "concept", "핵심 개념": "concept", "개념": "concept", "theory": "concept",
               "requirement": "requirement", "requirements": "requirement", "요구사항": "requirement", "요구": "requirement",
               "goal": "requirement", "io": "io", "입출력": "io", "shape": "io", "input_output": "io", "inputs": "io",
               "steps": "steps", "step": "steps", "핵심 단계": "steps", "단계": "steps", "approach": "steps", "algorithm": "steps",
               "caution": "caution", "주의점": "caution", "주의": "caution", "pitfall": "caution", "pitfalls": "caution",
-              "edge_case": "caution", "warning": "caution"}
+              "edge_case": "caution", "warning": "caution",
+              "setup": "setup", "가정": "setup", "가정·기호": "setup", "assumption": "setup", "assumptions": "setup",
+              "definitions": "setup", "notation": "setup", "completeness": "completeness", "빠짐없음": "completeness",
+              "완전성": "completeness", "base_case": "completeness", "기저": "completeness", "cases": "completeness",
+              "conclusion": "conclusion", "결론": "conclusion",
+              "method": "method", "분석 방법": "method", "interpret": "interpret", "interpretation": "interpret",
+              "결과 해석": "interpret", "해석": "interpret", "limit": "limit", "limitation": "limit", "limitations": "limit", "한계": "limit",
+              "structure": "structure", "보고서 구성": "structure", "구성": "structure", "result": "result", "results": "result",
+              "결과": "result", "error": "error", "errors": "error", "오차": "error", "오차 분석": "error",
+              "claim": "claim", "claims": "claim", "핵심 주장": "claim", "주장": "claim", "evidence": "evidence", "근거": "evidence",
+              "accuracy": "accuracy", "정확성": "accuracy", "evaluation": "evaluation", "평가": "evaluation", "critique": "evaluation",
+              "비평": "evaluation", "issue": "issue", "issues": "issue", "쟁점": "issue", "rule": "rule", "rules": "rule", "기준": "rule",
+              "원칙": "rule", "application": "application", "analysis": "application", "적용": "application",
+              "constraint": "constraint", "constraints": "constraint", "제약": "constraint", "normalization": "constraint",
+              "rationale": "rationale", "이유": "rationale", "근거 이유": "rationale", "coverage": "coverage", "항목": "coverage",
+              "feasibility": "feasibility", "실현 가능성": "feasibility", "clarity": "clarity", "구성": "clarity", "명확성": "clarity"}
+
+
+def _cat(raw: object, concept: dict) -> str | None:
+    """루브릭 범주 이름 → 표준 이름. 이 유형의 범주 이름이면 그대로(데이터 분석의 assumption은 증명의 setup이 아님)."""
+    t = _txt(raw).lower().strip()
+    if t in genre_of(concept).rubric_cats:
+        return t
+    return _CAT_ALIAS.get(t)
 _FENCE_CODE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 KINDS = {"todo", "done", "theory", "question"}
 _RANGE_STR = re.compile(r"L?\s*(\d+)\s*(?:[-~–:,]|to)\s*L?\s*(\d+)|L?\s*(\d+)")
@@ -119,8 +152,20 @@ def _txt(v: Any) -> str:
     return ""
 
 
+_LATEX_NOISE = re.compile(r"\\(left|right|big|Big|bigg|Bigg|displaystyle|,|;|!|:|quad|qquad)(?![A-Za-z])|[${}]")
+
+
+def latex_norm(s: str) -> str:
+    """v2-0-5: 유출·중복 비교용 수식 정규화. `$x^{2}$`와 `x^2`, `\\left(`와 `(`를 같게 본다.
+    수식 표기($·역슬래시)가 없는 글은 그대로 (v1 비교 결과가 바뀌지 않게)."""
+    if "$" not in s and "\\" not in s:
+        return s
+    s = _LATEX_NOISE.sub("", s)
+    return s.replace("\\cdot", "*").replace("\\times", "*").replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+
+
 def _grams(s: str) -> set[str]:
-    s = re.sub(r"\s+", "", s.lower())
+    s = re.sub(r"\s+", "", latex_norm(s).lower())
     return {s[i:i + 3] for i in range(max(0, len(s) - 2))} or {s}
 
 
@@ -174,8 +219,23 @@ def normalize_concepts(obj: Any, n_lines: int, max_concepts: int) -> tuple[list[
         role = role if role in ROLES else ("task" if role in ("todo", "tasks") else ("prereq" if "pre" in role else None))
         needs = item.get("needs") or item.get("depends_on") or []
         needs = [t for x in (needs if isinstance(needs, list) else [needs]) if (t := _txt(x))][:4]
-        out.append({"name": name, "summary": _txt(item.get("summary") or item.get("description"))[:200],
-                    "kind": kind, "ranges": ranges, "role": role, "needs": needs})
+        c = {"name": name, "summary": _txt(item.get("summary") or item.get("description"))[:200],
+             "kind": kind, "ranges": ranges, "role": role, "needs": needs}
+        if (g := norm_genre(item.get("genre"))):   # v2-0-2: 글 문제의 과제 유형 (목록 밖 값은 버리고 나중에 규칙으로)
+            c["genre"] = g
+        ops = item.get("ops")
+        if ops:   # B단계: 데이터 분석 문항이 원하는 연산 (읽을 수 있는 것만, 최대 4개)
+            from .stats import StatsError, parse_op
+            good = []
+            for o in (ops if isinstance(ops, list) else [ops]):
+                try:
+                    parse_op(_txt(o))
+                    good.append(_txt(o))
+                except StatsError:
+                    continue
+            if good:
+                c["ops"] = good[:4]
+        out.append(c)
     out = dedupe_concepts(out, notes)
     if len(out) > max_concepts:
         notes.append(f"truncate:{len(out)}->{max_concepts}")
@@ -259,12 +319,16 @@ def normalize_lesson(obj: Any, concept: dict, n_lines: int, level: str, v: Verdi
             t = "requirement"
         if t in ("input_output", "inputs_outputs", "shape", "signature", "입출력"):
             t = "io"
-        if t in ("tool", "functions", "apis", "도구"):
+        if t in ("tool", "functions", "apis", "도구", "definitions", "definition", "정의"):
             t = "tools"
         if t in ("steps", "plan", "solution_direction", "풀이", "풀이_방향"):
             t = "approach"
         if t in ("usage", "used_in", "connection"):
             t = "link"
+        if t in ("proof_strategy", "method", "전략", "증명 전략"):
+            t = "strategy"
+        if t in ("show", "to_show", "must_show", "보여야 할 것", "목표"):
+            t = "goals"
         if t not in BLOCK_TYPES:
             v.absorbed.append(f"unknown_block:{t or '?'}")
             text = _txt(b)
@@ -320,15 +384,15 @@ def normalize_lesson(obj: Any, concept: dict, n_lines: int, level: str, v: Verdi
                 v.absorbed.append("drop_empty_tools")
                 continue
             blocks.append({"type": "tools", "items": rows_t[:8], "text": text})
-        elif t == "approach":
-            steps = b.get("steps")
+        elif t in ("approach", "goals"):
+            steps = b.get("steps") or b.get("items")
             if not isinstance(steps, list):
                 steps = [x for x in re.split(r"\n+|(?<=[.!?다요])\s+(?=\d+[.)])", _txt(steps or b.get("text")))]
             steps = [re.sub(r"^\s*(\d+[.)]|[-*•])\s*", "", t2) for x in steps if (t2 := _txt(x))]
             if not steps:
-                v.absorbed.append("drop_empty_approach")
+                v.absorbed.append(f"drop_empty_{t}")
                 continue
-            blocks.append({"type": "approach", "steps": steps[:8]})
+            blocks.append({"type": t, "steps": steps[:8]})
         elif t == "math":
             latex = _txt(b.get("latex") or b.get("text") or b.get("math"))
             if not latex:
@@ -342,22 +406,13 @@ def normalize_lesson(obj: Any, concept: dict, n_lines: int, level: str, v: Verdi
                 continue
             blocks.append({"type": t, "text": text})
     have = {b["type"] for b in blocks}
-    if mode == "task" and concept.get("kind") == "question":   # 2단계: 글 문제 (io 블록 없음)
-        need = ["requirement", "approach"] + (["tools", "pitfall"] if level == "strict" else [])
+    if mode == "task":   # v2-0: 필수 블록은 유형 프로파일 (코드: io 포함, 글 문제: io 없음)
+        g = genre_of(concept)
+        need = list(g.lesson_need) + (["tools", "pitfall"] if level == "strict" else [])
         missing = [t for t in need if t not in have]
         if missing:
-            v.reasons.append(f"문제 풀이 레슨에 필수 블록이 없습니다: {', '.join(missing)} "
-                             "(순서: requirement → tools → approach → pitfall).")
-            v.failed_parts.add("lesson")
-        for t in ("tools", "pitfall"):
-            if t not in have and level != "strict":
-                v.absorbed.append(f"missing_block:{t}")
-    elif mode == "task":
-        need = ["requirement", "io", "approach"] + (["tools", "pitfall"] if level == "strict" else [])
-        missing = [t for t in need if t not in have]
-        if missing:
-            v.reasons.append(f"과제 해결 레슨에 필수 블록이 없습니다: {', '.join(missing)} "
-                             "(순서: requirement → io → tools → approach → pitfall).")
+            v.reasons.append(f"{g.lesson_label}에 필수 블록이 없습니다: {', '.join(missing)} "
+                             f"(순서: {g.lesson_order}).")
             v.failed_parts.add("lesson")
         for t in ("tools", "pitfall"):
             if t not in have and level != "strict":
@@ -402,11 +457,11 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.absorbed.append("drop_empty_point")
             continue
         r = parse_range(p.get("lines", p.get("range", p.get("line"))))
-        question = mode == "task" and concept.get("kind") == "question"
+        question = mode == "task" and genre_of(concept).general_basis
         if question and (_txt(p.get("basis")).lower() == "general" or r is None):
             # 2단계: 원문 밖 일반 지식. 줄은 문제 진술(개념 첫 범위)에 묶어 두고 basis로 구분한다
             pt = {"text": text, "lines": list(concept["ranges"][0]), "basis": "general"}
-            cat = _CAT_ALIAS.get(_txt(p.get("category") or p.get("type")).lower().strip())
+            cat = _cat(p.get("category") or p.get("type"), concept)
             if cat:
                 pt["category"] = cat
             points.append(pt)
@@ -434,7 +489,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
         pt = {"text": text, "lines": list(c)}
         if question:
             pt["basis"] = "source"
-        cat = _CAT_ALIAS.get(_txt(p.get("category") or p.get("type")).lower().strip())
+        cat = _cat(p.get("category") or p.get("type"), concept)
         if cat:
             pt["category"] = cat
         points.append(pt)
@@ -450,7 +505,8 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
     if not (lo <= len(points) <= hi) and "rubric" not in v.failed_parts:
         v.reasons.append(f"유효한 루브릭 포인트가 {len(points)}개입니다. {max(lo, 3)}~5개가 필요합니다.")
         v.failed_parts.add("rubric")
-    cats = CATEGORIES_Q if concept.get("kind") == "question" else CATEGORIES
+    g = genre_of(concept)
+    cats = g.rubric_cats
     if mode == "task" and points:
         if len(points) == 4 and not any("category" in p for p in points):
             for p, cat in zip(points, cats):   # 범주 없이 4개면 순서대로 붙임
@@ -458,19 +514,19 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.absorbed.append("category_by_order")
         for p in points:
             p.setdefault("category", "steps")
-            if p["category"] not in cats:   # 글 문제에 io, 코드 TODO에 concept → 가까운 범주로
-                p["category"] = "concept" if p["category"] == "io" else "io" if p["category"] == "concept" else "steps"
-        missing = [CATEGORY_LABEL[c] for c in cats if not any(p["category"] == c for p in points)]
+            if p["category"] not in cats:   # 글 문제에 io, 코드 TODO에 concept → 가까운 범주로 (유형 프로파일)
+                p["category"] = g.cat_remap.get(p["category"], "steps")
+        missing = [CATEGORY_LABEL[c] for c in cats if c not in g.optional_cats and not any(p["category"] == c for p in points)]
         if missing and "rubric" not in v.failed_parts:
             v.reasons.append(f"루브릭에 다음 범주의 포인트가 없습니다: {', '.join(missing)}. "
-                             f"{' / '.join(cats)} 범주가 모두 1개 이상 있어야 합니다.")
+                             f"{' / '.join(c for c in cats if c not in g.optional_cats)} 범주가 모두 1개 이상 있어야 합니다.")
             v.failed_parts.add("rubric")
-    if mode == "task" and concept.get("kind") == "question" and points and "rubric" not in v.failed_parts:
+    if mode == "task" and g.general_basis and points and "rubric" not in v.failed_parts:
         n_gen = sum(p.get("basis") == "general" for p in points)
         if n_gen == len(points):
             v.reasons.append("모든 포인트가 일반 지식(basis=general)입니다. 문제 진술 줄을 근거로 하는 source 포인트가 1개 이상 있어야 합니다.")
             v.failed_parts.add("rubric")
-        elif n_gen > len(points) * GENERAL_MAX_RATIO:
+        elif n_gen > len(points) * g.general_max:
             v.reasons.append(f"일반 지식(basis=general) 포인트가 {n_gen}/{len(points)}개로 너무 많습니다. 원문(문제 진술·지시문)을 근거로 하는 포인트를 늘리세요.")
             v.failed_parts.add("rubric")
     for i, p in enumerate(points, 1):
@@ -578,8 +634,10 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     ok_bundles: list[dict] | None = None, keep: dict | None = None,
                     source_chars: set[str] | None = None,
                     extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default",
-                    hint_leak_limit: int = 0) -> Verdict:
+                    hint_leak_limit: int = 0, problem: str = "", calc: list[dict] | None = None,
+                    source_text: str = "") -> Verdict:
     """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}.
+    problem: 문제 진술 글 (A단계 유출 규칙이 명제·과제 문장을 빼고 비교할 때 씀).
     hint_leak_limit: 미완성 과제의 힌트 하나에 문장 같은 인라인 코드가 이만큼 이상(그중 대입·제어문 포함)이거나
     호출만 limit+1개 이상이면 반려 (0이면 검사 안 함, hint_leaks 참고)."""
     v = Verdict(ok=False)
@@ -630,12 +688,61 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     break
 
     # 2단계: 글 문제의 정답 유출 = 레슨·힌트에 채점 포인트(답의 핵심 문장)와 아주 비슷한 문장
-    if mode == "task" and concept.get("kind") == "question" and rubric["points"] and not keep:
-        leak = answer_leaks(lesson, hints, rubric["points"])
+    g = genre_of(concept)
+    if mode == "task" and "answer_sentence" in g.leak_rules and rubric["points"] and not keep:
+        leak = answer_leaks(lesson, hints, rubric["points"], g.leak_cats)
         if leak:
             v.reasons.append(f"레슨이나 힌트에 채점 포인트와 거의 같은 문장이 있습니다 (\"{leak[:40]}…\"). "
                              "답의 핵심 문장은 쓰지 말고 무엇을 생각할지만 안내하세요.")
             v.failed_parts.add("lesson")
+    # A단계: 증명의 식 변형 (등호·부등호가 이어진 식이 두 개 이상, 또는 세 번 이상 이어진 식 하나)
+    lk = leak_texts(lesson if "lesson" not in keep else {"blocks": []}, hints if "rubric" not in keep else [])
+    lk_part = "lesson" if "lesson" not in keep else "rubric"
+    if mode == "task" and "proof_steps" in g.leak_rules:
+        der = derivations(leak_texts(lesson if "lesson" not in keep else {"blocks": []}, hints if "rubric" not in keep else [],
+                                     skip=("tools",)), problem)   # 쓰는 정의·정리(tools)는 식이 있어도 됨
+        if len(der) >= 2 or any(n >= 2 for _, n in der):
+            v.reasons.append(f"레슨이나 힌트에 증명의 식 변형이 있습니다 (${der[0][0][:40]}$). 식 변형은 학생이 하게 하고, "
+                             "무엇을 보여야 하는지와 쓸 정의만 안내하세요.")
+            v.failed_parts.add(lk_part)
+    # B단계: 데이터 분석의 계산 값 (계수·상관·p값·평균 …). 문제·데이터 요약에 이미 있는 수는 빼고 비교
+    if mode == "task" and "data_values" in g.leak_rules and calc:
+        req = [b.get("text", "") for b in (lesson if "lesson" not in keep else {"blocks": []}).get("blocks", [])
+               if b.get("type") == "requirement" and isinstance(b.get("text"), str)]   # 데이터는 문제 진술에도 결과 값이 없음
+        hit = calc_value_leaks(lk + req, calc, problem)
+        if hit:
+            v.reasons.append(f"레슨이나 힌트에 데이터로 계산한 결과 값이 있습니다 ({hit[0]} ≈ {hit[1]}). 값과 결론은 학생이 계산하게 하고, "
+                             "방법과 순서만 안내하세요.")
+            v.failed_parts.add(lk_part)
+    # D단계: 설계 — 완성 스키마(CREATE TABLE 2개 이상), 최종 논리식(문제 명세와 같은 식)
+    if mode == "task" and "full_schema" in g.leak_rules:
+        texts = lk + [b.get("text", "") for b in (lesson if "lesson" not in keep else {"blocks": []}).get("blocks", [])
+                      if b.get("type") == "requirement" and isinstance(b.get("text"), str)]
+        n_create = sum(len(re.findall(r"CREATE\s+TABLE", t, re.I)) for t in texts)
+        from .design import check_expressions, check_sequence
+        sol = [ok for t in texts for ok, _ in check_expressions(problem, t) if ok]
+        sol += [ok for t in texts for cid, ok, _ in check_sequence(problem, t) if cid == "logic_seq" and ok]   # 맞는 다음 상태 식 전부
+        if n_create >= 2 or sol:
+            v.reasons.append("레슨이나 힌트에 완성된 설계가 있습니다 (" + ("CREATE TABLE 여러 개" if n_create >= 2 else "정답 논리식")
+                             + "). 설계 방법과 순서만 안내하세요.")
+            v.failed_parts.add(lk_part)
+    # C단계: 사례 분석 — 원문에 없는 법령 조문 번호 (지어낸 조문 위험)
+    if mode == "task" and "law_cite" in g.leak_rules:
+        bad = law_cites([b.get("text", "") for b in (lesson if "lesson" not in keep else {"blocks": []}).get("blocks", [])
+                         if isinstance(b.get("text"), str)] + lk
+                        + [p.get("text", "") for p in (rubric if "rubric" not in keep else {"points": []}).get("points", [])],
+                        source_text)
+        if bad:
+            v.reasons.append(f"원문에 없는 법령 조문 번호가 있습니다 ({bad[0]}). 조문 번호는 원문에 있는 것만 쓰고, 일반 지식은 '원칙' 수준으로 쓰세요.")
+            v.failed_parts.add(lk_part)
+    # A단계: 외국어 과제의 목표 언어 글 (번역문·빈칸 답·모범 문단)
+    if mode == "task" and "target_text" in g.leak_rules:
+        tl = target_lang(problem)
+        bad = target_text_leak(lk, problem, tl)
+        if bad:
+            v.reasons.append(f"레슨이나 힌트에 {LANG_NAME.get(tl, tl)} 문장이 너무 깁니다 (\"{bad[:50]}\"). 과제 문장의 번역·모범 문장은 쓰지 말고, "
+                             "예시는 과제와 다른 내용의 6단어 이하 짧은 구로 쓰세요.")
+            v.failed_parts.add(lk_part)
 
     # 번들 간 중복 (새로 생성/재생성된 번들만 대상; 이미 노출된 번들은 수정하지 않음)
     if level != "lenient" and ok_bundles and rubric["points"] and "rubric" not in v.failed_parts:
@@ -654,7 +761,8 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                 break
 
     # 언어 섞임 (Qwen 계열이 가끔 중국어 한자를 섞음): 원문에 없는 한자가 있으면 반려
-    if level != "lenient":
+    lang_check = level != "lenient" and not (g.name == "language" and target_lang(problem) in ("ja", "zh"))   # 일본어·중국어 예시 허용
+    if lang_check:
         part_bundle = {"lesson": lesson if "lesson" not in keep else {"blocks": []},
                        "rubric": rubric if "rubric" not in keep else {"points": []},
                        "hints": hints if "rubric" not in keep else []}
@@ -718,10 +826,12 @@ ANSWER_LEAK_SIM = 0.72
 _SENT_SPLIT = re.compile(r"(?<=[.!?。])\s+|(?<=다\.)\s*|(?<=요\.)\s*|\n+")
 
 
-def answer_leaks(lesson: dict, hints: list[str], points: list[dict]) -> str | None:
+def answer_leaks(lesson: dict, hints: list[str], points: list[dict], cats: tuple[str, ...] | None = None) -> str | None:
     """2단계: 레슨·힌트 문장 중 루브릭 포인트(채점 기준 = 답의 핵심)와 아주 비슷한 것이 있으면 그 문장.
-    requirement 범주(무엇을 묻는지)는 레슨의 requirement 블록과 겹치는 게 정상이라 제외."""
-    pts = [p["text"] for p in points if p.get("category") != "requirement" and len(p["text"]) >= 15]
+    requirement 범주(무엇을 묻는지)는 레슨의 requirement 블록과 겹치는 게 정상이라 제외.
+    cats: 비교할 범주 (증명은 steps만: 가정·기저·결론은 레슨의 '보여야 할 것'과 겹치는 게 정상)."""
+    pts = [p["text"] for p in points if (p.get("category") in cats if cats else p.get("category") != "requirement")
+           and len(p["text"]) >= 15]
     if not pts:
         return None
     texts: list[str] = []
@@ -746,3 +856,269 @@ def answer_leaks(lesson: dict, hints: list[str], points: list[dict]) -> str | No
                 return sent
     return None
 
+
+
+
+# ------------------------------------------------------------------ A단계: 유형별 유출 규칙
+
+def leak_texts(lesson: dict, hints: list[str], skip: tuple[str, ...] = ()) -> list[str]:
+    """유출 검사 대상 글: requirement 블록(문제를 다시 말함)과 skip 블록을 뺀 레슨 글 + 힌트."""
+    out: list[str] = []
+    for b in lesson.get("blocks", []):
+        if b.get("type") in ("requirement", "code_ref") + tuple(skip):
+            continue
+        if b.get("type") == "math":
+            out.append(f"$${b.get('latex', '')}$$")
+        for k in ("text", "note"):
+            if isinstance(b.get(k), str):
+                out.append(b[k])
+        out += [str(x) for x in b.get("steps") or []]
+        for it in b.get("items") or []:
+            if isinstance(it, dict):
+                out += [str(it.get("name") or ""), str(it.get("why") or "")]
+    return out + [str(h) for h in hints]
+
+
+_MATH_SEG = re.compile(r"\$\$(.+?)\$\$|\$([^$\n]+)\$", re.S)
+_REL = re.compile(r"(?<![<>=!:\\])=(?!=)|≤|≥|≠|≡|(?<![<\-])<(?![=\-])|(?<![>\-])>(?!=)|"
+                  r"\\(?:leq?|geq?|lt|gt|neq|equiv|approx)(?![A-Za-z])")
+_SUBSUP = re.compile(r"[_]\{[^{}]*\}|[_]\\?\w")       # 아래첨자 속 k=1 은 관계가 아님
+# 식을 '주장 단위'로 나누는 곳: 함의 화살표, 접속어, 글(\text·한글), 쉼표·세미콜론(괄호 밖)
+_SEP = re.compile(r"\\(?:Longrightarrow|Rightarrow|implies|iff|Leftrightarrow|Longleftrightarrow|quad|qquad|forall|exists|"
+                  r"text\{[^}]*[가-힣 ][^}]*\}|mbox\{[^}]*\}|wedge|land|lor)|⟹|⇒|⇔|→|↦|(?<!\\);|"
+                  r"\b(?:whenever|when|if|for|and|or|where|since|then|iff|implies|with|all|such|that)\b|[가-힣]+")
+# 원자: 수, 수^수(2^0), 계수·변수(2m), 변수±상수(n-1, |V|+1), 이름·함수 적용·첨자(A[i], det(A), P(S), x_i), |…|, (…), {…}
+_ATOM = re.compile(r"^\(?(?:-?\d+(?:\.\d+)?(?:\^\{?\d+\}?)?|\d*[A-Za-z]\w*|\|?[A-Za-z]\w*\|?[+-]\d+|"
+                   r"[A-Za-z]+(?:\[[^\]]*\]|\([^()]*\)|_\{?\w+\}?|')+|\|[^|]+\||\([^()]*\)|\{[^{}]*\}|[A-Za-z]+\{[^}]*\})\)?$")
+_SUP = str.maketrans({"⁰": "^0", "¹": "^1", "²": "^2", "³": "^3", "⁴": "^4", "ⁿ": "^n", "ᵏ": "^k", "⁺": "+", "−": "-", "·": "*",
+                      "×": "*", "…": "\\cdots", "⋯": "\\cdots"})
+
+
+def _split_top(seg: str) -> list[str]:
+    """쉼표(괄호·대괄호·중괄호 밖)와 _SEP으로 나눈 조각."""
+    out, depth, cur = [], 0, []
+    for ch in seg:
+        depth += ch in "([{" or 0
+        depth -= ch in ")]}" or 0
+        if ch == "," and depth <= 0:
+            out.append("".join(cur)); cur = []
+        else:
+            cur.append(ch)
+    out.append("".join(cur))
+    return [x for part in out for x in _SEP.split(part) if x and x.strip()]
+
+
+_TEX_REL = {"\\geq": "≥", "\\ge": "≥", "\\leq": "≤", "\\le": "≤", "\\neq": "≠", "\\ne": "≠", "\\cdot": "*", "\\times": "*"}
+
+
+_SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₖₙₘₜᵢⱼ", "0123456789aeoxknmtij")
+
+
+def _light(s: str) -> str:
+    """비교용 가벼운 정규화: 위첨자 글자, \\ge·\\le, 띄어쓰기·\\text·\\, 끝 구두점."""
+    s = s.translate(_SUP).translate(_SUB)
+    # v2 최종: 아래첨자·모자 표기 통일 (q₀ = q_0 = q_{0}, δ̂ = \hat{\delta}) — 문제가 유니코드, 레슨이 LaTeX로 같은 명제를 쓰면 다른 식으로 보던 것
+    s = re.sub(r"\\hat\{\s*([^{}]*)\}", r"\1^", s).replace("\u0302", "^").replace("\\delta", "δ")
+    s = re.sub(r"_\{([^{}]*)\}", r"\1", s).replace("_", "")
+    for k, v in _TEX_REL.items():
+        s = re.sub(re.escape(k) + r"(?![A-Za-z])", v, s)
+    s = re.sub(r"\\(?:text|mathrm|operatorname)\{([^}]*)\}", r"\1", s)
+    s = re.sub(r"\\(?:left|right|,|;|!|quad)|\s+|\$", "", s)
+    s = re.sub(r"\\([A-Za-z]+)", r"\1", s)
+    return s.strip(".,:\\")
+
+
+def _canon(s: str) -> str:
+    return _light(s).replace("{", "").replace("}", "").replace("(", "").replace(")", "")
+
+
+def _vars(c: str) -> str:
+    c = re.sub(r"(?<![A-Za-z\\])[nkmt][+-]1(?![\d])", "V", c)
+    return re.sub(r"(?<![A-Za-z\\])[nkmt](?![A-Za-z])", "V", c)
+
+
+def _claims(problem: str) -> set[str]:
+    """문제 진술 속 관계식(보일 명제)의 모양. 변수 n·k·k+1은 V로 (P(k), P(k+1) 같은 대입은 명제와 같은 것)."""
+    out = set()
+    for seg in [m.group(1) or m.group(2) for m in _MATH_SEG.finditer(problem)] + re.split(r"[가-힣]+", _MATH_SEG.sub(" ", problem)):
+        for piece in _split_top(seg):
+            if _REL.search(piece):
+                out.add(_vars(_canon(piece)))
+    return out
+
+
+def _is_claim(piece: str, claims: set[str]) -> bool:
+    cv = _vars(_canon(piece))
+    if cv in claims:
+        return True
+    for d in set(re.findall(r"\d+", cv)):   # 기저 사례 대입 (2^4 ≥ 4^2 = 명제의 n=4)
+        if re.sub(rf"(?<![\d.]){d}(?![\d.])", "V", cv) in claims:
+            return True
+    return False
+
+
+def derivations(texts: list[str], problem: str = "") -> list[tuple[str, int]]:
+    """증명 유출 후보 (A단계 proof_steps): 레슨·힌트 속 관계식 중
+    - 원자끼리의 비교(n ≥ 4, A[i] ≤ A[j], 1 ≤ i ≤ n, lo = 0), 한쪽이 원자인 관계 하나(정의·표기), 보일 명제와 그 대입
+      (P(k), P(k+1), 기저 n=4)은 뺀다.
+    - 남은 것이 '중간 식'(양쪽 모두 식인 변형, 예: 2^{k+1} = 2·2^k, p² = 2q²). 관계 기호가 두 개 이상 이어진 식은 변형 연결.
+    → [(식, 관계 기호 수)]. 반려 기준은 validate_bundle: 이어진 식 하나 또는 중간 식 둘 이상."""
+    claims = _claims(problem)
+    out: list[tuple[str, int]] = []
+    for t in texts:
+        segs = [m.group(1) or m.group(2) for m in _MATH_SEG.finditer(t)]
+        segs += [x for x in re.split(r"[가-힣]+", _MATH_SEG.sub(" ", t)) if _REL.search(x)]   # $ 없이 쓴 식
+        for seg in segs:
+            for piece in _split_top(seg):
+                core = _SUBSUP.sub("", piece)
+                parts = [x.strip() for x in _REL.split(core)]
+                n = len(parts) - 1
+                if n < 1 or any(x in ("\\cdots", "\\dots", "\\ldots", "⋯", "…") for x in parts) \
+                        or "\\cdots" in piece or "⋯" in piece or "…" in piece:
+                    continue
+                atoms = [bool(_ATOM.match(_light(x))) for x in parts]
+                if not all(_light(x) for x in parts) or all(atoms):   # 원자끼리 비교·조각
+                    continue
+                if n == 1 and any(atoms):   # 한쪽이 원자인 관계 하나 = 정의·표기 (e = {u, v}, a = bq + r, det(AB) = det(A)det(B))
+                    continue
+                if _is_claim(piece, claims):
+                    continue
+                out.append((piece.strip(), n))
+    return out
+
+
+_LW = r"[A-Za-zÀ-ÿñÑ]+(?:['’\-][A-Za-zÀ-ÿñÑ]+)*"            # 낱말 (it's, well-known)
+_LATIN_SPAN = re.compile(_LW + r"(?:[ ,;:]+" + _LW + r")*")   # 따옴표는 구간을 끊는다 ('since', 'already' 같은 낱말 목록은 문장이 아님)
+_CJK_SPAN = re.compile(r"[぀-ヿ一-鿿ー、]+")
+
+
+def target_spans(text: str, lang: str) -> list[tuple[str, int]]:
+    """글 속 목표 언어 구간과 단어 수. 라틴 문자 언어는 단어, 일본어·중국어는 글자 수/2. 인라인 코드·수식은 뺀다."""
+    t = re.sub(r"`[^`]*`|\$[^$]*\$", " ", text or "")
+    if lang in ("ja", "zh"):
+        return [(m.group(0), len(m.group(0)) // 2) for m in _CJK_SPAN.finditer(t)]
+    if lang == "ko":
+        return []
+    return [(m.group(0).strip(" ,;:-"), len(re.findall(r"[A-Za-zÀ-ÿñÑ’']+", m.group(0)))) for m in _LATIN_SPAN.finditer(t)]
+
+
+def target_text_leak(texts: list[str], problem: str, lang: str) -> str | None:
+    """외국어 과제 유출: 번역 과제는 문제에 없는 7단어 이상 목표 언어 구간 하나, 작문·문법은 12단어 이상 하나나
+    7단어 이상 셋 (모범 문장·문단). 목표 언어가 한국어면(외→한 번역) 검사하지 않는다(한계: 프롬프트 규칙만)."""
+    pnorm = re.sub(r"\s+", " ", problem or "").lower()
+    translate = bool(TRANSLATE_PAT.search(problem or ""))
+    long_ = []
+    for t in texts:
+        for span, n in target_spans(t, lang):
+            if n < 7 or span.lower() in pnorm:
+                continue
+            if translate or n >= 12:
+                return span
+            long_.append(span)
+    return long_[0] if len(long_) >= 3 else None
+
+
+PROOF_LEAK_PREFIX = "레슨이나 힌트에 증명의 식 변형이 있습니다"
+REDACTED = "(이 식은 직접 세워 보세요)"
+
+
+def redact_derivations(bundle: dict, problem: str) -> dict:
+    """마지막 시도까지 식 변형 유출로만 반려되면, 그 식(수식 구간)을 지운 번들 (레슨이 아예 없는 것보다 낫다).
+    tools(정의·정리)와 requirement는 건드리지 않는다."""
+    import copy
+    b = copy.deepcopy(bundle)
+    bad = {piece for piece, _ in derivations(leak_texts(b["lesson"], b["hints"], skip=("tools",)), problem)}
+
+    def fix(t: str) -> str:
+        if not isinstance(t, str):
+            return t
+        t = _MATH_SEG.sub(lambda m: REDACTED if any(x in (m.group(1) or m.group(2)) for x in bad) else m.group(0), t)
+        for x in bad:   # $ 없이 쓴 식
+            t = t.replace(x, REDACTED)
+        return t
+    blocks = []
+    for blk in b["lesson"]["blocks"]:
+        if blk.get("type") in ("requirement", "code_ref", "tools"):
+            blocks.append(blk)
+            continue
+        if blk.get("type") == "math" and any(x in blk.get("latex", "") for x in bad):
+            continue
+        for k in ("text", "note"):
+            if k in blk:
+                blk[k] = fix(blk[k])
+        if "steps" in blk:
+            blk["steps"] = [fix(x) for x in blk["steps"]]
+        blocks.append(blk)
+    b["lesson"]["blocks"] = blocks
+    b["hints"] = [fix(h) for h in b["hints"]]
+    return b
+
+
+
+# ------------------------------------------------------------------ B단계: 계산 값 유출
+
+_NUM = re.compile(r"(?<![A-Za-z0-9_.])[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
+                  r"(?:\s*[×x*]\s*10\^?\{?[-−]?\d+\}?|[eE][-+]?\d+)?(?![A-Za-z0-9_])")   # 한국어 조사가 바로 붙음 (1.98이에요)
+
+
+def numbers_in(text: str) -> list[float]:
+    """글 속 수: 천 단위 쉼표(1,234), 음수 기호 −, 지수(1.2e-5, 1.2 × 10^-5)."""
+    out = []
+    for m in _NUM.finditer(text or ""):
+        t = m.group().replace("−", "-").replace(",", "")
+        t = re.sub(r"\s*[×x*]\s*10\^?\{?(-?\d+)\}?", r"e\1", t)
+        try:
+            out.append(float(t))
+        except ValueError:
+            continue
+    return out
+
+
+def close(a: float, b: float, rel: float = 0.005) -> bool:
+    """반올림 차이 허용: 상대 0.5% 또는 표기 자릿수 차이 (2.13 vs 2.1347)."""
+    if a == b:
+        return True
+    if abs(b) < 1e-12:
+        return abs(a) < 1e-6
+    return abs(a - b) <= max(rel * abs(b), 0.5 * 10 ** _decimals_floor(a))
+
+
+def _decimals_floor(x: float) -> int:
+    s = f"{x}"
+    if "e" in s or "E" in s:
+        return -12
+    return -(len(s.split(".")[1]) if "." in s else 0)
+
+
+def calc_value_leaks(texts: list[str], calc: list[dict], problem: str = "") -> tuple[str, str] | None:
+    """레슨·힌트 글의 수 중 계산 표의 '의미 있는 값'과 같은 것 → (값 이름, 글의 수). 정수 개수(n·df)와 문제·데이터 요약에 있는 수는 뺀다."""
+    seen = set(round(x, 6) for x in numbers_in(problem))
+    vals = [(c["label"], float(c["value"])) for e in calc for c in e.get("values") or []
+            if isinstance(c.get("value"), (int, float)) and c["value"] == c["value"]
+            and not (float(c["value"]).is_integer() and abs(c["value"]) < 1000) and not c["label"].startswith(("n", "df"))]
+    for t in texts:
+        for x in numbers_in(t):
+            if round(x, 6) in seen or (x.is_integer() and abs(x) < 100):
+                continue
+            for lab, v in vals:
+                if close(x, v, 0.01) and (abs(v) >= 1e-3 or abs(x) < 1e-2):
+                    return lab, f"{x:g}"
+    return None
+
+
+
+# ------------------------------------------------------------------ C단계: 법령 조문 번호
+_LAW_CITE = re.compile(r"제\s*\d+\s*조(?:\s*(?:제\s*)?\d+\s*항)?|Article\s+\d+|§\s*\d+", re.I)
+
+
+def law_cites(texts: list[str], source_text: str) -> list[str]:
+    """글 속 조문 번호(제27조, 제2조 4항, Article 51) 중 원문에 없는 것."""
+    src = re.sub(r"\s+", "", source_text or "")
+    out = []
+    for t in texts:
+        for m in _LAW_CITE.finditer(t or ""):
+            key = re.sub(r"\s+", "", m.group())
+            core = re.match(r"제\d+조|Article\d+|§\d+", key, re.I)
+            if core and core.group() not in src:
+                out.append(m.group())
+    return out

@@ -8,17 +8,20 @@
     {
      "name": "배열 vs 연결 리스트",
      "find": "1. 배열 기반",
-     "lines_after": 0
+     "lines_after": 0,
+     "genre": "question"
     },
     {
      "name": "해시 충돌·체이닝·개방 주소",
      "find": "2. 해시 테이블",
-     "lines_after": 0
+     "lines_after": 0,
+     "genre": "question"
     },
     {
      "name": "BST 편향·균형 트리",
      "find": "3. 이진 탐색 트리",
-     "lines_after": 0
+     "lines_after": 0,
+     "genre": "question"
     }
    ]
   },
@@ -29,22 +32,26 @@
     {
      "name": "주사위 합 7 확률",
      "find": "## 문제 1",
-     "lines_after": 1
+     "lines_after": 1,
+     "genre": "question"
     },
     {
      "name": "이중 반복문 횟수·빅오",
      "find": "## 문제 2",
-     "lines_after": 7
+     "lines_after": 7,
+     "genre": "question"
     },
     {
      "name": "마스터 정리",
      "find": "## 문제 3",
-     "lines_after": 1
+     "lines_after": 1,
+     "genre": "question"
     },
     {
      "name": "순열 vs 조합",
      "find": "## 문제 4",
-     "lines_after": 1
+     "lines_after": 1,
+     "genre": "question"
     }
    ]
   },
@@ -55,17 +62,20 @@
     {
      "name": "정규화 이상",
      "find": "(1) 정규화",
-     "lines_after": 0
+     "lines_after": 0,
+     "genre": "question"
     },
     {
      "name": "GROUP BY·HAVING 질의",
      "find": "(2) 전공이",
-     "lines_after": 0
+     "lines_after": 0,
+     "genre": "question"
     },
     {
      "name": "WHERE vs HAVING",
      "find": "(3) 위 질의",
-     "lines_after": 0
+     "lines_after": 0,
+     "genre": "question"
     }
    ]
   },

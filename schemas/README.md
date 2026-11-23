@@ -13,7 +13,7 @@
 | 0. 공통 | 상태 값(`JobStatus`, `BundleStatus`), 원인 코드(`ErrorCode`), 줄 범위(`Range`) | |
 | 1. 원문 | `Source` (`Cell`, `Chunk`) | 업로드 직후 `ingest()`. 원문 뷰어와 모든 줄 번호의 기준 |
 | 2. 개념 목록 | `ExtractResult` (`Concept`, `TodoSite`) | 업로드 후 백그라운드 |
-| 3. 번들 | `Bundle` (`Lesson`, 블록 10종, `Rubric`), `BundleState`, `AttemptRecord`, `JobResult` | 개념마다 순서대로. `ok`가 되면 바로 공개 |
+| 3. 번들 | `Bundle` (`Lesson`, 블록 12종, `Rubric`), `BundleState`, `AttemptRecord`, `JobResult` | 개념마다 순서대로. `ok`가 되면 바로 공개 |
 | 4. 채점 | `GradeOutput` (`PointGrade`) | 설명 제출 시. 점수 0~100, 피드백·추가 질문은 문자열 |
 | 5. 구현 점검 | `ImplCheck` | solve 모드 구현 점검 |
 | 6. LLM 호출 기록 | `LLMCallRecord` | `LLM(log_hook=...)`이 호출마다 넘김. 저장은 백엔드 |
@@ -33,12 +33,27 @@ v1은 입력 범위를 넓힌 단계입니다(공급자 선택, 다른 코드 �
 | 0.7.0 | 0·1·6 | 이미지·스캔 받아쓰기: `ErrorCode`에 `E_OCR_REQUIRED`, `meta.documents[].source == "ocr"`, PDF 속 그림은 `[그림 p.N-k]` 줄, `LLMCallRecord.purpose`에 `ocr`·`ocr_figure` |
 | 0.8.0 | 3 | `JobResult.input_note`: 긴 입력(30쪽·약 30k토큰 초과)을 외부 API 대신 로컬로 처리했다는 안내(이때 `provider`·`model`도 `local`). 70쪽·약 120k토큰을 넘으면 `E_TOO_LARGE`. 같은 그림 중복은 `meta.documents[].ocr_duplicates` |
 
+### v1 → v2에서 바뀐 것 (ai-0.8.0 → ai-1.0.0, 브랜치 `ai_v2`, 완료)
+
+v2는 과제 유형을 넓히는 단계였고 ai-1.0.0으로 마무리했습니다. v0부터 **필드 추가만** 있었고 지운 필드는 없습니다. `JobResult.input_note`는 v2부터 항상 `None`(필드만 호환용).
+
+| 버전 | 구역 | 바뀐 것 |
+|---|---|---|
+| 0.9.0 | 0·1·2·5·7 | `Genre`(code·question·proof·lab·data·reading·case·design·language·proposal), `Concept.genre`(solve 모드 task). `Document.kind`에 `data`(csv·tsv·xlsx), `.docx`·`.pptx`·`.tex`는 `text`(슬라이드 `meta.pages[].unit == "slide"`). 오류 `E_DATA_INVALID`·`E_DATA_TOO_LARGE`·`E_OFFICE_INVALID`. `SubmissionCheck`(+`CheckItem`, `SubmissionIssue`)와 `AIModule.check_submission`. `JobResult.input_note`는 로컬 전환이 없어져 항상 `None` |
+| 0.10.0 | 0·3·5 | 증명·외국어(A단계). `Category`에 `setup`·`completeness`·`conclusion`(증명 루브릭), 레슨 블록 `strategy`(글)·`goals`(`ApproachBlock`과 같은 모양). `SubmissionCheck.steps`(+`ProofStep{n, quote, status: gap\|wrong, comment}`, 증명만), `SubmissionIssue.type`(grammar·vocabulary·spelling·meaning·style·logic). `CheckItem.id`에 `proof_*`·`target_lang` |
+| 0.11.0 | 1·6 | 실제 사진 받아쓰기(v2-1). 필드는 그대로이고 값만 늘어남: 받아쓴 쪽의 첫 줄이 `"[확인 필요] …"`일 수 있음(교차 확인에 걸린 쪽), `Source.meta.documents[]`에 `ocr_rotations`·`ocr_agreement`·`ocr_retried`·`ocr_suspect`. `LLMCallRecord.purpose`에 `ocr_orient` |
+| 0.12.0 | 0·2·3·5 | 데이터 분석·실험 보고서(B단계). `Concept.ops`(문항이 요구하는 계산), `Rubric.calc`(+`CalcResult`, `CalcValue`: 우리 코드가 데이터로 계산한 결과, 학생에게 보여 주지 않음). `Category`에 `method`·`assumption`·`interpret`·`limit`(data), `structure`·`result`·`error`(lab, + `conclusion`). `SubmissionIssue.type`에 `number`·`interpretation`·`method`·`assumption`·`structure`·`error`·`unit`·`conclusion`. `CheckItem.id`에 `data_numbers`·`lab_*` |
+| 0.13.0 | 0·5 | 읽기·사례 분석(C단계). `Category`에 `claim`·`evidence`·`accuracy`·`evaluation`(reading), `issue`·`rule`·`application`(case, + `conclusion`). `SubmissionIssue.type`에 `distortion`·`omission`·`citation`·`evidence`·`issue`·`rule`. `CheckItem.id`에 `grounding_*`·`case_facts` |
+| 0.14.0 | 0·5 | 설계·기획서(D단계). `Category`에 `constraint`·`rationale`(design, + `requirement`·`structure`), `coverage`·`feasibility`·`clarity`(proposal, + `evidence`). `SubmissionIssue.type`에 `requirement`·`constraint`·`normalization`·`coverage`·`feasibility`·`clarity`. `CheckItem.id`에 `ddl_parse`·`ddl_pk`·`ddl_fk`·`logic_expr`·`logic_seq`·`logic_selfstart`·`fsm_reset`·`outline_items` |
+| 0.15.0 | 0·5 | 글 답안 점검 판정을 한 규칙으로: `ImplItem.severity`(글 답안 점검의 issue 항목), `SubmissionIssue.severity`, `ProofStep.severity` = major·minor. major가 없으면 looks_correct (유형별 예외 규칙 없앰). `CheckItem.id` `logic_selfstart`는 문제가 '자가 시작인지 판단'을 물으면 학생 결론과 식의 실제 동작이 맞는지를 봄 |
+| **1.0.0** | 전체 | v2 마무리. 0.15.0과 필드가 같고 버전만 고정. JSON Schema 내보내기에 `SubmissionCheck` 추가. 이후 v3는 1.x.0으로 필드 추가만 |
+
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 
 | `models.py` | `ai_backend.py` |
 |---|---|
 | `ConceptDraft.concept_id`, `title` | `Concept.id`, `name` |
-| `lesson_steps[{text, source_index}]` | `Lesson.blocks` (블록 10종, 줄 범위로 원문 가리킴) |
+| `lesson_steps[{text, source_index}]` | `Lesson.blocks` (블록 12종, 줄 범위로 원문 가리킴) |
 | `QuoteRef{chunk_id, quote}` (문자열 인용) | `Range` `[시작, 끝]` 줄 범위 (LLM은 코드를 옮겨 쓰지 않음) |
 | `ExplainTask.prompt`, `key_points` | `Rubric.task`, `points` |
 | `PointJudgment.status` `covered/partial/missing`, `evidence` | `PointGrade.result` `met/partial/missing`, `reason` |

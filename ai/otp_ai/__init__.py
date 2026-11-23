@@ -7,7 +7,7 @@ LLM 없이 개발하려면 환경 변수 OTP_LLM_PROVIDER=fake. 공급자는 loc
 """
 from .config import GOAL_LABEL, HINT_PENALTY, PASS_THRESHOLD, PROVIDER_LABEL, PROVIDERS, SCOPE_LABEL, normalize_provider, settings
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, finalize_solve, generate_bundle
-from .grading import (GradeError, ask, check_implementation, compute_score, grade, make_feedback, make_followup, merge_rounds, next_hint,
+from .grading import (GradeError, ask, check_implementation, check_submission, compute_score, grade, make_feedback, make_followup, merge_rounds, next_hint,
                     passed, pick_followup_point, submit_feedback, syntax_check)
 from .ingest.source import Chunk, Document, IngestError, Segment, Source, ingest, ingest_many
 from .ingest.todos import TodoSite, find_questions, find_todos
@@ -30,5 +30,5 @@ __all__ = [
     "run_job", "JobResult", "BundleState",
     # 학습 화면: 채점·추가 질문·힌트·질문·구현 점검
     "grade", "GradeError", "compute_score", "passed", "make_feedback", "pick_followup_point", "make_followup", "merge_rounds",
-    "next_hint", "ask", "submit_feedback", "syntax_check", "check_implementation",
+    "next_hint", "ask", "submit_feedback", "syntax_check", "check_implementation", "check_submission",
 ]

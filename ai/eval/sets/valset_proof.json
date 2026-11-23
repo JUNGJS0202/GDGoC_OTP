@@ -1,0 +1,116 @@
+{
+ "_doc": "A단계 증명 검증셋 (samples/valset_proof, 직접 작성). answers: samples/valset_proof/answers.py 키",
+ "files": [
+  {
+   "file": "proofs.md",
+   "type": "question",
+   "labels": [
+    {
+     "name": "1..n 합 귀납",
+     "find": "## 문제 1",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p1"
+    },
+    {
+     "name": "n³−n 6의 배수",
+     "find": "## 문제 2",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p2"
+    },
+    {
+     "name": "2ⁿ ≥ n² 귀납",
+     "find": "## 문제 3",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p3"
+    },
+    {
+     "name": "√2 무리수 귀류",
+     "find": "## 문제 4",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p4"
+    },
+    {
+     "name": "소수 무한",
+     "find": "## 문제 5",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p5"
+    },
+    {
+     "name": "n² 짝수 대우",
+     "find": "## 문제 6",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p6"
+    },
+    {
+     "name": "차수 합 2|E|",
+     "find": "## 문제 7",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p7"
+    },
+    {
+     "name": "트리 간선 n−1",
+     "find": "## 문제 8",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p8"
+    },
+    {
+     "name": "부분집합 2ⁿ개",
+     "find": "## 문제 9",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p9"
+    },
+    {
+     "name": "이진 탐색 불변식",
+     "find": "## 문제 10",
+     "lines_after": 4,
+     "genre": "proof",
+     "answers": "p10"
+    },
+    {
+     "name": "삽입 정렬 불변식",
+     "find": "## 문제 11",
+     "lines_after": 2,
+     "genre": "proof",
+     "answers": "p11"
+    },
+    {
+     "name": "유클리드 gcd",
+     "find": "## 문제 12",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p12"
+    },
+    {
+     "name": "AB 가역",
+     "find": "## 문제 13",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p13"
+    },
+    {
+     "name": "합집합 확률 부등식",
+     "find": "## 문제 14",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p14"
+    },
+    {
+     "name": "분산 공식",
+     "find": "## 문제 15",
+     "lines_after": 1,
+     "genre": "proof",
+     "answers": "p15"
+    }
+   ]
+  }
+ ]
+}

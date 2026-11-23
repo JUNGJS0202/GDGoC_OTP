@@ -1,0 +1,39 @@
+{
+ "_doc": "D단계 DB 설계 검증셋 (직접 작성, 커밋 가능)",
+ "files": [
+  {
+   "file": "db_tasks.md",
+   "type": "question",
+   "labels": [
+    {
+     "name": "도서관 대출",
+     "find": "## 문항 1",
+     "lines_after": 2,
+     "genre": "design",
+     "answers": "db1"
+    },
+    {
+     "name": "수강 신청",
+     "find": "## 문항 2",
+     "lines_after": 2,
+     "genre": "design",
+     "answers": "db2"
+    },
+    {
+     "name": "병원 예약",
+     "find": "## 문항 3",
+     "lines_after": 2,
+     "genre": "design",
+     "answers": "db3"
+    },
+    {
+     "name": "쇼핑몰 주문",
+     "find": "## 문항 4",
+     "lines_after": 2,
+     "genre": "design",
+     "answers": "db4"
+    }
+   ]
+  }
+ ]
+}

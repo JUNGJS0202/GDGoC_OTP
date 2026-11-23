@@ -93,3 +93,37 @@ def test_words_split_by_font_subset_are_joined():
              W(208.0, 225.2, "에서", "AAAAAA+AppleGothic")]
     assert _group_lines(words)[0].text == "주소는 대역 전체에서"
     assert _group_lines(words, spaces=[(100.0, 172.5, 174.3)])[0].text == "주소는 대 역 전체에서"
+
+
+def _w(text, x0, x1, top=100.0, font="F1", size=10.0, tight=False):
+    w = {"text": text, "x0": x0, "x1": x1, "top": top, "bottom": top + size, "fontname": font, "size": size}
+    if tight:
+        w["tight"] = True
+    return w
+
+
+def test_v2_tight_split_words_keep_spaces_latin_only():
+    """v2-D: 논문처럼 띄어쓰기 글자가 없는 쪽은 글자 크기 비례로 단어를 다시 나눈다(tight). 같은 글꼴의 라틴 단어는
+    좁은 간격도 띄우고, 한글 음절은 예전처럼 붙인다."""
+    from otp_ai.ingest.pdf import _group_lines
+    latin = [_w("Attention", 10, 50, tight=True), _w("is", 52, 60, tight=True), _w("all", 62, 75, tight=True)]
+    assert _group_lines(latin)[0].text == "Attention is all"
+    ko = [_w("제출", 10, 30, tight=True), _w("방법", 32, 52, tight=True)]
+    assert _group_lines(ko)[0].text == "제출방법"
+    # tight가 아니면 기존 규칙: 공백 글자가 없고 간격이 X_TOL 이하면 붙임 (글꼴 부분집합으로 나뉜 한 단어)
+    assert _group_lines([_w("Atten", 10, 30), _w("tion", 32, 50, font="F2")])[0].text == "Attention"
+
+
+def test_v2_cid_garbage_page_and_narrow_center_gap():
+    from otp_ai.ingest.pdf import _cid_garbage, _columns
+    assert _cid_garbage(["(cid:12)(cid:7)(cid:44) ab"]) and not _cid_garbage(["보통 글이 대부분인 쪽입니다 (cid:3)"]) and not _cid_garbage([])
+    # 가운데를 가로지르는 줄인데 단어 경계가 가운데에 걸림(간격 2pt < GUTTER_MIN) → 2단으로 나누지 않음
+    words = []
+    for i in range(30):
+        words += [_w("left", 40, 290, top=100 + 14 * i), _w("right", 292, 560, top=100 + 14 * i)]
+    assert len(_columns(words, 600)) == 1
+    # 진짜 2단 (가운데 여백 20pt)
+    words = []
+    for i in range(30):
+        words += [_w("left", 40, 290, top=100 + 14 * i), _w("right", 310, 560, top=100 + 14 * i)]
+    assert len(_columns(words, 600)) == 4

@@ -26,3 +26,29 @@ eval/sets/valset_algo.json
 eval/sets/grading_gold_algo.json
 # 실제 과제 PDF의 받아쓰기 원문 (저작권): 올리지 않음
 eval/results/**/real_*.txt
+# v2-1 실제 사진 받아쓰기 평가: 사용자 교재 촬영본·정답·받아쓴 글 (저작권·개인 자료): 올리지 않음
+samples/real_ocr/
+eval/results/**/gold_*.txt
+eval/results/**/xcrop_*.txt
+# A단계 재측정용 실제 교재·과제 문제와 답안 (저작권): 올리지 않음
+samples/valset_proof_real/
+samples/valset_language_real/
+eval/sets/valset_proof_real.json
+eval/sets/valset_language_real.json
+# C단계: 사용자 토론 발제문을 변형한 읽기·사례 세트 (사용자 자료): 올리지 않음
+samples/valset_reading_real/
+samples/valset_case_real/
+eval/sets/valset_reading_real.json
+eval/sets/valset_case_real.json
+# D단계: 교재 연습문제(논리회로)·발제문 변형(기획서)·arXiv 논문 세트: 올리지 않음
+samples/valset_logic_real/
+samples/valset_proposal_real/
+samples/valset_paper_real/
+eval/sets/valset_logic_real.json
+eval/sets/valset_proposal_real.json
+eval/sets/valset_paper_real.json
+# v2 최종: 최신 technical report·Krum·FedProx·ZeRO 세트, 최종 반복 평가 세트(사용자 자료 변형·교재): 올리지 않음
+samples/valset_paper2_real/
+eval/sets/valset_paper2_real.json
+samples/valset_final_*/
+eval/sets/valset_final_*.json

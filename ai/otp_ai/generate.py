@@ -95,7 +95,13 @@ def plan_parts(src: Source, budget: int) -> list[tuple[int, int]]:
     parts: list[tuple[int, int]] = []
     cur_s, cur_e, cur_tok = None, None, 0
     pieces: list[tuple[int, int]] = []
+    by_file = len(src.documents) >= settings.file_list_min_docs   # v3-2: 폴더 과제는 파일 경계로 자름 (파일 하나가 예산보다 크면 그 파일만 청크로)
+    big_docs = [d for d in src.documents if estimate_tokens(src.numbered(d.start, d.end)) > budget] if by_file else []
+    if by_file:
+        pieces += [(d.start, d.end) for d in src.documents if d not in big_docs]
     for c in src.chunks:  # 아주 큰 청크(긴 줄)는 줄 단위로 다시 쪼갬
+        if by_file and not any(d.start <= c.start <= d.end for d in big_docs):
+            continue
         tok = estimate_tokens(src.numbered(c.start, c.end))
         if tok <= budget:
             pieces.append((c.start, c.end))
@@ -111,7 +117,7 @@ def plan_parts(src: Source, budget: int) -> list[tuple[int, int]]:
                 e += 1
             pieces.append((s, e - 1))
             s = e
-    for s, e in pieces:
+    for s, e in sorted(pieces):
         tok = estimate_tokens(src.numbered(s, e))
         if cur_s is not None and cur_tok + tok > budget:
             parts.append((cur_s, cur_e))
@@ -164,7 +170,8 @@ def _number(res: ExtractResult) -> ExtractResult:
 async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
                    on_note: Callable[[str], Awaitable[None]] | None, scope: str, sites: list[dict]) -> ExtractResult:
     solve = scope == "solve"
-    budget = max(2000, _source_budget(instructions) - (estimate_tokens(P.todo_sites_text(sites)) if solve else 0))
+    budget = max(2000, _source_budget(instructions) - (estimate_tokens(P.todo_sites_text(sites)) if solve else 0)
+                 - estimate_tokens(P.file_list_note(src)))   # v3-2: 파일 목록도 시스템 프롬프트에 들어감 (5개 이하는 0)
     parts = plan_parts(src, budget)
     maxc = settings.max_concepts
     fake_meta = {"chunks": [c.__dict__ for c in src.chunks], "n_lines": src.n_lines, "filename": src.filename,
@@ -495,8 +502,20 @@ def assign_genres(cs: list[dict], src: Source) -> None:
 # ------------------------------------------------------------------ [5][6] 번들 원문 범위
 
 def bundle_excerpt(src: Source, concept: dict, instructions: str | None,
-                   extra: list[list[int]] | None = None) -> tuple[str, str]:
+                   extra: list[list[int]] | None = None, optional: list[tuple[int, int]] | None = None) -> tuple[str, str, int]:
+    """optional(v3-3): 검색 조각 범위(순위 순). 예산을 넘으면 뒤(순위 낮은 것)부터 반씩 빼서, 앞에서부터 자르다가 개념 자신의
+    범위가 잘리는 일이 없게 함 (호출당 32k인 API에서 xv6 번들 입력이 23k + 검색 8k를 넘을 수 있음). → (글, 설명, 남긴 optional 수)"""
     budget = context_budget() - settings.max_tokens_bundle - SYSTEM_OVERHEAD - estimate_tokens(instructions or "") - 1500
+    opt = list(optional or [])
+    while opt:
+        text, note = _bundle_excerpt(src, concept, budget, list(extra or []) + opt)
+        if "(예산 초과로 생략)" not in text:
+            return text, note, len(opt)
+        opt = opt[:len(opt) // 2]
+    return (*_bundle_excerpt(src, concept, budget, extra), 0)
+
+
+def _bundle_excerpt(src: Source, concept: dict, budget: int, extra: list | None) -> tuple[str, str]:
     if settings.bundle_source == "full":
         full = src.numbered()
         if estimate_tokens(full) <= budget:
@@ -548,6 +567,22 @@ async def repair_language(llm: LLM, bundle: dict, allowed: set[str], *, job_id: 
     for (h, k), new in zip(targets, fixed):
         h[k] = new
     return bundle
+
+
+async def retrieve_context(llm: LLM, src: Source, concept: dict, *, budget: int, query: str | None = None):
+    """v3-3: 개념(또는 질문)과 관련된 원문 조각 검색. 검색을 안 쓰는 입력이면 None. 실패해도 None (job은 그대로)."""
+    from .retrieve import enabled, get_reranker, index_for, should_retrieve
+    if not should_retrieve(src):
+        return None
+    try:
+        idx = index_for(src)
+        q = query or f"{concept.get('name', '')} — {concept.get('summary', '')}"
+        rr = get_reranker(llm) if "rerank" in enabled() else None
+        return await idx.search(q, [tuple(r) for r in concept.get("ranges") or []], k=8, budget=budget, reranker=rr)
+    except Exception as e:   # noqa: BLE001 — 검색은 보조라 실패해도 생성은 계속
+        import logging
+        logging.getLogger("otp.retrieve").warning("retrieve failed: %s", e)
+        return None
 
 
 def excerpt_ranges(excerpt: str) -> list[tuple[int, int]]:
@@ -606,7 +641,13 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     # 2단계: 여러 문서면 짧은 글 문서(지시문)도 발췌에 넣어 레슨·루브릭이 요구 사항 줄을 인용할 수 있게
     if len(src.documents) > 1:
         extra = list(extra) + [(d.start + 1, d.end) for d in src.documents if d.kind == "text" and d.end - d.start <= 80]
-    excerpt, note = bundle_excerpt(src, concept, instructions, extra)
+    # v3-3: 큰 원문·폴더 과제는 근거 줄 밖의 관련 조각(다른 파일의 정의·호출 관계·지시문의 해당 절)을 검색해 함께 보여 줌
+    rag = await retrieve_context(llm, src, concept, budget=settings.retrieve_budget_bundle)
+    excerpt, note, kept = bundle_excerpt(src, concept, instructions, extra, rag.ranges() if rag is not None else None)
+    if rag is not None:
+        rag.pieces = rag.pieces[:kept]          # 예산 때문에 뺀 조각은 '참고한 곳'에도 넣지 않음
+    if rag is not None and rag.pieces:
+        note += " + 검색으로 찾은 관련 조각(다른 파일의 정의·호출 관계·지시문 해당 부분, 전역 줄 번호 그대로)"
     base_system = {"task": getattr(P, genre_of(concept).task_system), "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
     base_system = P.with_docs(base_system, src)
     lnote = P.lang_note(src.lang)
@@ -711,6 +752,8 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 v.bundle["rubric"]["calc"] = calc   # 채점·점검에서만 씀 (레슨에는 없음)
             if verify:
                 v.bundle["rubric"]["verify"] = verify   # 학생에게 보여 주지 않음 (calc와 같은 취급)
+            if rag is not None and rag.pieces:   # v3-3: 참고한 곳 (화면 "참고한 곳", 규약 Bundle.context)
+                v.bundle["context"] = rag.as_context()
             return v.bundle, [], attempt
         reasons, last_v = v.reasons[:8], v
     return None, reasons, total

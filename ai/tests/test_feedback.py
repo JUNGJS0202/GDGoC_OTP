@@ -1,6 +1,7 @@
 """v3-0 학생 요청 + v3-0b 중립 판정 — 규칙 시험 (LLM 없이).
 API 흐름(판 관리·횟수·이의 반영) 시험은 목업 tests/test_feedback.py에 있다."""
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from otp_ai import feedback as FB  # noqa: E402
 from otp_ai.validate import validate_bundle  # noqa: E402
 
+VAL = ROOT / "samples" / "valset"
 
 
 # ------------------------------------------------------------------ 규칙 (LLM 없음)
@@ -139,3 +141,57 @@ def test_adjudicate_needs_evidence(monkeypatch):
     res = asyncio.run(A.adjudicate(None, issues, source=src, cited="", context="", answer="표준편차를 √n으로 나눠요", job_id="t", concept_id="c"))
     assert [r["favors"] for r in res] == ["unclear", "unclear", "student", "both", "unclear", "student"]
     assert res[0]["dropped"] == 1
+
+
+# ------------------------------------------------------------------ v3-0 보강: 예시를 지운 뒤 빈 지적
+
+def test_is_hollow():
+    from otp_ai.grading import is_hollow
+    assert is_hollow("문제에서 [예시 생략]을 요구했다.") and is_hollow("[예시 생략]") and is_hollow("예: [예시 생략]")
+    assert is_hollow("[예시 생략] 방향이므로, 문제에서 요구한 [예시 생략] 방향과 반대이다.")
+    assert not is_hollow("대우를 [예시 생략]로 썼는데, 이는 역(¬P→¬Q)이다. 대우는 반드시 결론의 부정에서 가정의 부정으로 가야 한다.")
+    assert not is_hollow("설명이 너무 짧아요.") and not is_hollow("")
+
+
+def _hollow_setup(monkeypatch, outputs):
+    from types import SimpleNamespace
+    from otp_ai import grading as G
+    calls = []
+
+    async def fake_call(llm, system, user, **k):
+        calls.append((k.get("purpose"), user))
+        return SimpleNamespace(obj=outputs[min(len(calls), len(outputs)) - 1])
+    monkeypatch.setattr(G, "call_json", fake_call)
+    monkeypatch.setattr(G.P, "with_docs", lambda s, _src: s)
+    from otp_ai.ingest.source import ingest
+    src = ingest("## 문제 1\n다음 문장을 영어로 옮기시오: 나는 학교에 간다.\n".encode(), "p.md")
+    c = {"id": "c1", "name": "옮기기", "summary": "", "kind": "question", "role": "task", "genre": "question", "ranges": [[1, 2]]}
+    rub = {"points": [{"id": "p1", "category": "accuracy", "text": "시제를 맞게 쓴다", "lines": [2, 2]}]}
+    return G, src, c, rub, calls
+
+
+def test_hollow_issue_regenerates(monkeypatch):
+    import asyncio
+    hollow = {"items": [{"id": "p1", "status": "issue", "severity": "major", "comment": "문제에서 '나는 매일 학교에 간다고 써야 한다'를 요구했다."}],
+              "issues": [], "verdict": "needs_work", "next_step": "다시 써 보세요."}
+    good = {"items": [{"id": "p1", "status": "issue", "severity": "major", "comment": "동사의 시제가 문제 문장과 달라요. 과거형이 아니라 현재형으로 고쳐 보세요."}],
+            "issues": [], "verdict": "needs_work", "next_step": "다시 써 보세요."}
+    G, src, c, rub, calls = _hollow_setup(monkeypatch, [hollow, good])
+    r = asyncio.run(G.check_submission(None, src, c, rub, "I went to school.", job_id="t"))
+    assert [p for p, _ in calls] == ["submission_check", "submission_check:retry"] and "[다시 점검]" in calls[1][1]
+    assert "[예시 생략]" not in r["items"][0]["comment"] and "시제" in r["items"][0]["comment"] and r["verdict"] == "needs_work"
+    # 다시 해도 비면 판정(major)은 두고 글만 일반 안내로
+    G, src, c, rub, calls = _hollow_setup(monkeypatch, [hollow])
+    r = asyncio.run(G.check_submission(None, src, c, rub, "I went to school.", job_id="t"))
+    assert len(calls) == 2 and r["items"][0]["comment"] == G.HOLLOW_FALLBACK and r["verdict"] == "needs_work"
+
+
+def test_appeal_on_hollow_flag_rechecks(monkeypatch):
+    import asyncio
+    from otp_ai import feedback as FB
+    good = {"items": [{"id": "p1", "status": "ok", "comment": "맞아요."}], "issues": [], "verdict": "looks_correct", "next_step": ""}
+    G, src, c, rub, calls = _hollow_setup(monkeypatch, [good])
+    record = {"checker": "question", "items": [{"id": "p1", "category": "accuracy", "text": "범주 1", "status": "issue", "severity": "major",
+                                               "comment": "문제에서 [예시 생략]을 요구했다."}], "issues": [], "steps": [], "verdict": "needs_work"}
+    r = asyncio.run(FB.appeal(None, src, c, rub, "check", record, {"type": "item", "id": "p1"}, "I go to school.", "wrong_claim", job_id="t"))
+    assert r["verdict"] == "rechecked" and r["after"]["verdict"] == "looks_correct" and [p for p, _ in calls] == ["submission_check"]

@@ -517,6 +517,15 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `OTP_CONTEXT_TOKENS` | `131072` | 로컬 모델로 원문을 한 번에 넣을 수 있는 예산 (서버 컨텍스트 196k) |
 | `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 호출당 예산. 크레딧 충전 후 `131072`로 올릴 예정, 그 전까지 긴 원문은 나눠 추출 |
 | `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`, 모든 공급자) |
+| `OTP_MAX_INPUT_TOKENS_RAG` | `300000` | 검색(`OTP_RETRIEVE`)이 켜져 있을 때 원문 상한. 검색을 끄면 `OTP_MAX_INPUT_TOKENS` (v3-3) |
+| `OTP_ARCHIVE_MAX_BYTES` / `_TOTAL_BYTES` / `_ENTRIES` / `_FILES` / `_RATIO` | 50MB / 200MB / 5000 / 200 / 100 | 압축 파일 한 개 크기 / 푼 합 / 항목 수 / 걸러 낸 뒤 파일 수 / 압축률 (v3-2) |
+| `OTP_RETRIEVE` | `bm25,symbol` | 켤 검색기 `bm25`·`symbol`·`vector`·`rerank` (빈 값이면 검색 끔) (v3-3) |
+| `OTP_RETRIEVE_MIN_TOKENS` | `24000` | 원문이 이보다 크거나 문서가 6개 이상일 때만 검색 (작은 입력은 요청 그대로) |
+| `OTP_RETRIEVE_BUDGET_BUNDLE` / `_QA` / `_CHECK` | `8000` / `6000` / `6000` | 번들·질문 답·답안 점검에 넣는 검색 조각 토큰 |
+| `OTP_RETRIEVE_TIMEOUT` | `30` | 임베딩·reranker 서버 호출 제한 시간(초). 넘으면 그 단계만 건너뜀 |
+| `OTP_EMBED_PROVIDER` / `_BASE_URL` / `_MODEL` / `_API_KEY` | `none` | 임베딩 서버 (`openai_compat`: `/v1/embeddings`를 말하는 아무 서버). 기본 없음 |
+| `OTP_RERANK_PROVIDER` / `_BASE_URL` / `_MODEL` / `_API_KEY` | `none` | reranker (`openai_compat`: `/rerank`·`/v1/rerank`, TEI 꼴도 / `llm`: LLM으로 순위). 기본 없음 |
+| `OTP_SUBMIT_HOLLOW_RETRIES` | `1` | 답안 점검 지적이 예시를 지운 뒤 비면 다시 점검하는 횟수 |
 | `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
 | `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
 | `OTP_REGEN_SCOPE` | `bundle` | 재생성 시 `bundle`(전체) / `component`(실패한 lesson 또는 rubric만) |
@@ -1064,3 +1073,81 @@ v3 첫 단계(브랜치 `ai_v3`). 학생이 레슨·답·채점에 이의를 낼
 | 탈출 · 숨긴 지시 · 계산 | 위 각 항목 |
 
 공급자별 차이(GPT·Claude)는 v3-3 뒤 보정 때 같은 세트로 잽니다.
+
+## v3 변경 사항 3: 빈 지적 다시 점검 · 검산 보강 · 폴더·압축 입력 · 검색(RAG) (ai-1.3.0 + ai-1.4.0)
+
+네 가지를 함께 올립니다. 규약은 필드 추가만입니다(`SCHEMA_VERSION = "ai-1.4.0"`, 변경 목록은 `schemas/README.md`).
+
+### 빈 지적 다시 점검 (v3-0 고침) — [grading.py](otp_ai/grading.py), [feedback.py](otp_ai/feedback.py)
+
+답안 점검은 지적 글에서 정답이 될 만한 예시를 `[예시 생략]`으로 지웁니다. 지운 뒤 본문이 남지 않으면(글자·숫자 15자 미만, 또는 자리표 2개 이상에 25자 미만) 학생에게는 빈 지적이 됩니다.
+- **점검할 때:** 그런 지적이 나오면 같은 답안을 한 번 더 점검합니다(`OTP_SUBMIT_HOLLOW_RETRIES`, purpose `submission_check:retry`). 그래도 비면 그 글만 "이 부분에 고칠 곳이 있어요. 레슨의 해당 부분을 다시 보고 직접 고쳐 보세요."로 바꿉니다.
+- **이의 제기:** 빈 지적에 대한 이의는 판정하지 않고 다시 점검한 결과를 돌려줍니다(`AppealResult.verdict = "rechecked"`). 이의 횟수에 세지 않습니다.
+
+### 검산 보강 (v3-1 고침) — [verify.py](otp_ai/verify.py)
+
+사용자 자료의 계산 문제 15개(딥러닝기초수학 6 + 교재 연습문제 9)로 다시 재며 고친 것입니다.
+- **다시 쓰기:** 검산 코드가 실패하거나 NaN·inf를 내면 오류를 보여 주고 같은 방법으로 한 번 다시 씁니다(`VERIFY_FIXES = 1`, purpose `verify_code:fix`).
+- **프롬프트 규칙:** 수치 안전(닫힌 식·sympy, 큰 정수는 Python int·Fraction), 하나로 정해지는 값만(고유벡터·변환 행렬처럼 부호를 고르는 값은 빼기).
+- **학생 값 비교:** 검산 값과 학생 값이 둘 다 정수면 정확히 같아야 합니다(분자 416909 대신 417409는 0.12% 차이지만 틀림). `π/4`·`3π/4`를 읽습니다.
+- **계산 단서:** '구하고·구해'와 엔트로피·상호 정보·발산·행렬식을 넣었습니다.
+- **코드 고침:** 검산 코드의 문 사이에 `\n`이 글자 그대로 남아 문법 오류가 나면, 따옴표 밖의 것만 줄바꿈으로 바꿉니다(바꾼 뒤 문법이 맞을 때만). 정적 검사 실패 중 문법 오류는 한 번 다시 쓰게 합니다. 금지 import는 그대로 거부합니다.
+
+### 폴더·압축 입력 (v3-2) — [ingest/archive.py](otp_ai/ingest/archive.py), [ingest/source.py](otp_ai/ingest/source.py)
+
+- **받는 것:** 폴더(파일 이름에 상대 경로), `.zip`·`.tar`·`.tar.gz`/`.tgz`·`.tar.bz2`·`.tar.xz`. 압축 안의 압축은 한 단계만 풉니다.
+  - `run_job(files=[(이름, 바이트, pasted)])`에 압축 파일을 그대로 넘기거나, 폴더 파일들을 `"hw/src/main.c"` 같은 이름으로 넘기면 됩니다.
+  - 지시문 파일을 학생이 고르면 `run_job(instructions_path=)`로 넘깁니다.
+- **안전:** 디스크에 풀지 않고 메모리에서 읽습니다.
+  - 경로 이탈·절대 경로, 링크·장치 파일, 폭탄(항목 5,000·푼 합 200MB·압축률 100배), 암호 zip을 막습니다(`E_ARCHIVE_INVALID`·`E_ARCHIVE_TOO_LARGE`·`E_ARCHIVE_ENCRYPTED`).
+  - CP949 이름을 읽습니다.
+  - 압축 공격 세트 `tests/test_archive.py`가 통과합니다.
+- **걸러 내는 것:** `.git`·`node_modules`·`__pycache__`·`venv`·`build`·`dist`·IDE 폴더, 숨김 파일, 바이너리, `.gitignore`에 적힌 것. 이유와 함께 `Source.meta.skipped`에 남깁니다. 한 파일이 깨져도 그 파일만 건너뜁니다.
+- **원문:** `Document.path`(상대 경로)가 생기고 머리줄에도 경로를 씁니다. 줄 번호는 지금처럼 전체 원문 기준입니다.
+- **지시문 찾기:** 이름(README·assignment·과제·spec…), 맨 위 폴더, 글 문서, 내용(제출·마감·grading·문제 n…)으로 점수를 매깁니다.
+  - 4점 이상인 글 문서(최대 3개)를 맨 앞에 둡니다.
+  - 결과는 `Source.meta.instructions_doc{paths, confident, candidates, chosen_by?}`에 남습니다. `confident`가 거짓이면 화면에서 학생에게 고르게 합니다.
+- **추출:** 문서가 6개 이상이면 프롬프트에 파일 목록(경로·언어·줄 수)을 붙이고 나눠 추출을 파일 경계로 자릅니다. 5개 이하 입력은 요청이 그대로입니다.
+- **폴더로 낸 구현 점검:** `check_implementation(files=[(경로, 글)])`.
+  - 원문과 경로가 같은 파일은 TODO 범위와 비교합니다.
+  - 원문에 없는 새 파일은 점검 근거로만 씁니다.
+  - 결과 `ImplCheck.files[{path, status: todo|changed|new}]`.
+
+### 검색(RAG) (v3-3) — [retrieve/](otp_ai/retrieve/)
+
+- **언제 켜지나:** 문서 6개 이상이거나 원문 24k 토큰을 넘는 입력에서 씁니다. 그보다 작은 입력은 지금처럼 근거 줄 주변만 넣습니다.
+- **메인 (모델 없이 CPU):** BM25 + symbol·호출 관계 + RRF.
+  - **조각:** 함수·문단 단위, 120~800토큰. 조각마다 전역 줄 범위를 가져 근거 줄 체계가 그대로입니다.
+  - **BM25:** 직접 구현했습니다. 코드 이름 쪼개기, 한국어 글자 2-gram, 경로 가중을 씁니다.
+  - **symbol:** Python `ast`, tree-sitter(선택 의존성 `.[code]`), C 매크로·구조체·전역은 정규식, 어셈블리 레이블, Makefile 타깃을 색인합니다.
+  - **호출 관계:** 부르는 쪽·불리는 쪽을 2단계까지 따라갑니다. 흔한 이름은 따라가지 않습니다. 근거 줄과 학생 코드 속 이름의 정의는 맨 앞에 넣습니다.
+  - **비용:** xv6(원문 95k토큰) 색인이 약 0.2초, 질의는 1ms 미만입니다.
+- **선택 (끼우기):** vector(`/v1/embeddings` 서버)와 reranker(`/rerank` 서버 또는 LLM). 기본은 없고, 설정이 없거나 서버가 죽어도 경고만 남기고 메인으로 동작합니다.
+- **쓰는 곳:**
+  - 번들 생성: 근거 줄과 함께 조각 8k를 넣고, `Bundle.context`·`BundleState.context`에 경로·줄 범위를 남깁니다(화면 "참고한 곳").
+  - 질문 답: 조각 6k.
+  - 답안·구현 점검: 조각 6k.
+- **상한:** 검색이 켜져 있으면 원문 300k까지 받습니다(`OTP_MAX_INPUT_TOKENS_RAG`). xv6 과제 폴더(128k~136k)가 이제 처리됩니다. 70쪽 제한은 그대로입니다.
+
+### 백엔드·프론트 할 일
+
+| 구역 | 할 일 |
+| --- | --- |
+| 업로드 | 폴더 선택(`webkitdirectory`)·폴더 끌어 놓기. 파일 이름을 상대 경로로 보냄. 파일 수 200, 압축 파일 50MB, 합 200MB 검사(`settings.max_files`·`archive_max_*`). 압축 확장자를 받음. 사진이라도 경로가 있으면(폴더 안) PDF 한 개로 합치지 않음 |
+| 지시문 고르기 | `instructions_doc.confident`가 거짓이면 후보(`candidates`)를 보여 주고 학생이 고르게 함 → `run_job(instructions_path=)`로 다시 처리 |
+| 원문 화면 | 문서 6개 이상이면 왼쪽에 파일 트리(`documents[].path`). 개념 근거가 있는 파일 표시, 지시문 굵게. 건너뛴 파일 목록(`meta.skipped`, 이유). "원본 보기"는 압축 안 파일도 경로로 찾음 |
+| 저장 | `bundles.context` 열(JSON). 다시 만들기로 새 판을 저장할 때도 함께. (선택) 색인 `retrieval_index(job_id, kind, data)`: `RetrievalIndex.to_bytes()`. 안 저장하면 원문에서 다시 만듦(xv6 약 0.2초) |
+| 레슨 화면 | "참고한 곳" 접기: `context[]`의 경로·줄 범위, 누르면 원문 뷰어로 |
+| 구현 점검 | "폴더로 내기": 텍스트 파일 50개·합 200k자까지, 경로 검사(`safe_path`) 후 `check_implementation(files=[(경로, 글)])`. 결과 `files[].status`로 "점검한 파일 / 바꾼 파일 / 새 파일" 표시 |
+| 이의 제기 | `verdict = "rechecked"`는 횟수에 세지 않고 새 점검 결과를 보여 줌 |
+| 배포 | 기본 설정 그대로면 추가 설치 없음(CPU). vector·reranker를 붙이려면 `OTP_RETRIEVE=bm25,symbol,vector[,rerank]`와 `OTP_EMBED_*`·`OTP_RERANK_*`. CPU에서 bge-m3 임베딩은 xv6 한 과제에 약 2분(업로드 뒤 한 번), CPU reranker는 질의당 약 6.5초라 권하지 않음 |
+| LLM 호출 목적 | `submission_check:retry`, `verify_code:fix`(검산 코드가 실패하면 오류를 보여 주고 한 번 다시) 추가 |
+
+### 평가 (로컬 모델, 목업, 자세히는 목업 `v3_test.md` §9~§12)
+
+| 세트 | 결과 |
+| --- | --- |
+| 계산 문제 15개 (사용자 자료) × 답안 3종, 검산 있음/없음 | 마지막 회차(4회 + r10·r14 재실행): 검산 붙음·두 코드 일치·참값 일치 15/15. 맞는 답 '맞음' 15/15·15/15, 계산 실수 '맞음' 0/15·1/15, 방법 틀림 0·0. 1회째에는 검산이 붙은 것 8, 두 코드가 일치한 것 3이었음 |
+| 폴더 과제 19개 (직접 만든 10 + 사용자 9) | 처리 19/19, 번들 131/131, 지시문 찾기 18/19 (빠진 os_pa2는 고침, 저장된 원문으로 확인·전체 재실행은 안 함), TODO 19/19 |
+| 검색만 (질의 63개, recall@8) | 지금 방식 0.09 → **BM25+symbol 0.52** (번들 맥락 0.87, 점검 0.79) → +vector 0.74 → +vector+reranker 0.82. 글 위주 과제와 한국어 질문은 vector가 크게 도움(0.36 → 0.90 / 0.36 → 0.67) |
+| 끝단 4과제 검색 끔 / 기본 / 전부 켬 | 번들 통과 100% / 100% / 100%. 전부 켜면 레슨이 다른 파일의 조각을 근거로 쓴 줄 9 → 41. xv6 번들 입력 21k → 38k(기본)·29k(전부 켬), 지연 +10~20%. 호출당 32k(API)를 넘으면 검색 조각을 순위 낮은 것부터 빼서 개념 줄은 잘리지 않음 |

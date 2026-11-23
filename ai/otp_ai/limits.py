@@ -46,6 +46,13 @@ def check_limits(pages: int, tokens: int | None) -> str | None:
     """넘으면 거부 문구, 아니면 None."""
     if pages > settings.max_pdf_pages:
         return f"PDF가 너무 깁니다 ({pages}쪽 > {settings.max_pdf_pages}쪽)."
-    if tokens is not None and tokens > settings.max_input_tokens:
-        return f"입력이 너무 깁니다 (약 {tokens:,}토큰 > {settings.max_input_tokens:,}토큰). 나눠서 올려 주세요."
+    cap = max_input_tokens()
+    if tokens is not None and tokens > cap:
+        return f"입력이 너무 깁니다 (약 {tokens:,}토큰 > {cap:,}토큰). 나눠서 올려 주세요."
     return None
+
+
+def max_input_tokens() -> int:
+    """v3-3: 검색(RAG)을 켜면 큰 원문도 받는다 (근거 줄 + 검색 조각만 보내므로). 끄면 예전 상한(120k)."""
+    from .retrieve import enabled
+    return max(settings.max_input_tokens, settings.max_input_tokens_rag) if enabled() else settings.max_input_tokens

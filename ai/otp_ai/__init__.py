@@ -12,10 +12,12 @@ from .feedback import (APPEAL_REASONS, REGEN_REASONS, RETRY_FAILED, REVIEW_REASO
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, finalize_solve, generate_bundle
 from .grading import (GradeError, ask, check_implementation, check_submission, compute_score, grade, make_feedback, make_followup, merge_rounds, next_hint,
                     passed, pick_followup_point, submit_feedback, syntax_check)
+from .ingest.archive import expand_inputs
 from .ingest.source import Chunk, Document, IngestError, Segment, Source, ingest, ingest_many
 from .ingest.todos import TodoSite, find_questions, find_todos
 from .llm import (PRIORITY_GENERATE, PRIORITY_INTERACTIVE, LLM, LLMError, LLMResult, active_provider, provider_configured,
                   provider_model, use_provider)
+from .retrieve import RetrievalIndex, get_embedder, get_reranker, should_retrieve
 from .runner import BundleState, JobResult, run_job
 
 __all__ = [
@@ -38,4 +40,8 @@ __all__ = [
     "regenerate_bundle", "review_answer", "appeal", "REGEN_REASONS", "RETRY_FAILED", "REVIEW_REASONS", "APPEAL_REASONS",
     # v3-1 격리 실행 (검산은 번들 생성·답안 점검 안에서 저절로)
     "run_python", "sandbox_available",
+    # v3-2 폴더·압축 입력 (run_job·ingest_many가 저절로 부름 — 업로드 전에 미리 보고 싶을 때만)
+    "expand_inputs",
+    # v3-3 검색 (번들 생성·질문 답·점검 안에서 저절로. 색인을 따로 저장하려면 RetrievalIndex.to_bytes)
+    "RetrievalIndex", "should_retrieve", "get_embedder", "get_reranker",
 ]

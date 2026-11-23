@@ -18,7 +18,9 @@ def test_check_limits_matrix():
     assert check_limits(10, 5_000) is None
     assert check_limits(35, 50_000) is None                      # 예전엔 API면 로컬 전환, 이제 그대로 처리
     assert "71쪽" in check_limits(71, None)
-    assert "토큰" in check_limits(10, settings.max_input_tokens + 1)
+    from otp_ai.limits import max_input_tokens
+    assert "토큰" in check_limits(10, max_input_tokens() + 1)   # v3-3: 검색이 켜져 있으면 300k, 끄면 120k (test_retrieve)
+    assert check_limits(10, settings.max_input_tokens + 1) is None
 
 
 def test_count_pages_and_tokens():

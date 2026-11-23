@@ -469,10 +469,33 @@ DATA_OPS_NOTE = ("\n\ngenre가 data나 lab인 문항에는 그 문항이 요구�
 
 
 def with_docs(system: str, src) -> str:
-    """여러 문서이거나 글 문서가 있으면 문서 안내를 붙인다 (코드 파일 하나면 그대로)."""
+    """여러 문서이거나 글 문서가 있으면 문서 안내를 붙인다 (코드 파일 하나면 그대로).
+    v3-2: 문서가 settings.file_list_min_docs(6)개 이상이면 파일 목록(경로·종류·줄 범위)과 지시문 위치를 더 붙인다 (5개 이하는 요청 그대로)."""
     if len(src.documents) > 1 or any(d.kind == "text" for d in src.documents):
-        return system + DOCS_NOTE
+        return system + DOCS_NOTE + file_list_note(src)
     return system
+
+
+FILE_LIST_MAX = 200
+
+
+def file_list_note(src) -> str:
+    from .config import settings
+    docs = src.documents
+    if len(docs) < settings.file_list_min_docs:
+        return ""
+    rows = []
+    for d in docs[:FILE_LIST_MAX]:
+        what = d.lang if d.kind == "code" and d.lang else {"text": "글", "data": "데이터"}.get(d.kind, d.kind)
+        rows.append(f"- 문서 {d.id[1:]}: {getattr(d, 'shown', d.name)} ({what}, L{d.start}–L{d.end}, {d.end - d.start}줄)")
+    if len(docs) > FILE_LIST_MAX:
+        rows.append(f"- … 외 {len(docs) - FILE_LIST_MAX}개")
+    instr = (src.meta.get("instructions_doc") or {}).get("paths") or []
+    head = ("\n\n[파일 목록] 폴더로 받은 과제입니다(경로는 폴더 안 상대 경로). 구조를 보고 개념의 ranges·근거 줄이 "
+            "어느 파일인지 맞게 고르세요.")
+    tail = (f"\n과제 지시문(설명)으로 보이는 문서: {', '.join(instr)} — 학생이 할 일은 주로 여기에 적혀 있고, 나머지 파일은 지시문이 "
+            "가리키는 코드·자료입니다." if instr else "")
+    return head + tail + "\n" + "\n".join(rows)
 
 
 QUESTION_TASK_SYSTEM = f"""당신은 과제를 돕는 튜터입니다. 학생이 아직 풀지 않은 '글로 된 문제' 하나를 스스로 풀 수 있게 안내하는 레슨과,
@@ -1029,7 +1052,7 @@ next_step: 학생이 다음에 할 일 한 문장.
 
 
 def impl_check_user(concept: dict, rubric: dict, cited: str, code: str, syntax_note: str, *,
-                    file_imports: list[str] | None = None, name_note: str | None = None) -> str:
+                    file_imports: list[str] | None = None, name_note: str | None = None, extra_files: str | None = None) -> str:
     pts = "\n".join(f"- {p['id']} [{p.get('category', '-')}]: {p['text']}" for p in rubric.get("points", []))
     parts = [
         f"TODO: {concept['name']} — {concept['summary']}",
@@ -1042,6 +1065,9 @@ def impl_check_user(concept: dict, rubric: dict, cited: str, code: str, syntax_n
     if name_note:
         parts.append(f"로컬 이름 검사: {name_note}")
     parts.append("학생 제출 코드:\n" + wrap("student", code))
+    if extra_files:   # v3-2: 폴더 제출의 다른 파일 (판정 대상은 위 TODO 코드, 이것은 근거)
+        parts.append("학생이 함께 낸 다른 파일 (판정 대상이 아니라 근거. 과제가 파일을 더 만들어도 된다고 하면 새 파일에 둔 함수·클래스를 "
+                     "TODO 코드가 쓰는 것은 정상):\n" + wrap("student_files", extra_files))
     return "\n\n".join(parts)
 
 
@@ -1215,13 +1241,20 @@ VERIFY_SYSTEM = f"""당신은 계산 문제의 검산 코드를 쓰는 도우미
 - 코드의 마지막 줄은 json.dumps({{"이름": 값, ...}}) 식 하나. 값은 수(float·int) 또는 수의 목록(근이 여럿이면 목록). 기호 답도 float로.
   이름은 영어 소문자와 _ (예: distance_m, prob, roots). labels에 이름마다 뜻과 단위를 한국어로.
 - 문제가 주는 값(g = 9.8 등)과 반올림 지시를 그대로 따르되, 코드 안에서는 반올림하지 말고 그대로 계산하세요.
+- 수치 안전: 무한급수·무한합은 닫힌 식·sympy로 구하거나, 부분합이면 항이 충분히 작아질 때까지만(수백 항 이내) 더하세요.
+  큰 정수 거듭제곱·계승은 numpy 정수로 하지 말고(넘침) Python int·fractions.Fraction·mpmath로, 확률 0인 항의 0·log 0은 빼세요.
+  결과가 NaN·inf가 되면 검산이 인정되지 않습니다.
+- 답이 하나로 정해지는 값만 내세요(고윳값, 변환 뒤 계수, 행렬식, 확률, 최솟값 등). 고유벡터·변환 행렬처럼 부호·순서·크기를 고르는 데 따라
+  달라지는 값, 임의 상수가 든 값은 넣지 마세요.
 - 계산으로 확인할 최종 수치가 없는 문제(증명, 서술, 개념 설명)면 {{"none": true}}만.
 {JSON_RULE}
 출력 형식: {{"none": false, "labels": {{"이름": "뜻(단위)"}}, "code": "..."}}"""
 
 
-def verify_user(problem: str, labels: dict | None, alt: bool) -> str:
+def verify_user(problem: str, labels: dict | None, alt: bool, fix: str | None = None) -> str:
     parts = ["문제 글:\n" + wrap("source", problem[:4000])]
+    if fix:   # v3-1 보강: 실행 실패·NaN을 한 번 고침
+        parts.append("직전에 쓴 검산 코드가 실패했습니다. 같은 방법을 유지하되 아래 문제를 고친 코드를 다시 쓰세요.\n" + fix[:1500])
     if labels:
         parts.append("결과 이름은 이것으로 (같은 이름·같은 뜻):\n" + "\n".join(f"- {k}: {v}" for k, v in labels.items()))
     if alt:

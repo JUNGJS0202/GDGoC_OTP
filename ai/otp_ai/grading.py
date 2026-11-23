@@ -23,8 +23,18 @@ class GradeError(Exception):
     pass
 
 
-def cited_text(src: Source, concept: dict, rubric: dict | None, budget: int = 6000) -> str:
-    ranges = [tuple(r) for r in concept["ranges"]]
+async def _rag(llm: LLM, src: Source, concept: dict, query: str, budget: int) -> tuple[int, list[tuple[int, int]] | None]:
+    """v3-3: 질문 답·점검의 원문 맥락에 넣을 검색 조각 → cited_text(budget, extra) 인자. 검색을 안 쓰면 (6000, None) — 요청 그대로."""
+    from .generate import retrieve_context
+    r = await retrieve_context(llm, src, concept, budget=budget, query=query)
+    if r is None or not r.pieces:
+        return 6000, None
+    return 6000 + budget, r.ranges()
+
+
+def cited_text(src: Source, concept: dict, rubric: dict | None, budget: int = 6000, extra: list[tuple[int, int]] | None = None) -> str:
+    """개념 범위 + 루브릭 근거 줄 (+ v3-3 검색 조각 extra) 를 줄 번호와 함께. budget 토큰까지."""
+    ranges = [tuple(r) for r in concept["ranges"]] + [tuple(r) for r in extra or []]
     if rubric:
         ranges += [tuple(p["lines"]) for p in rubric.get("points", [])]
     if genre_of(concept).name in ("reading", "case"):   # C단계: 요약·비평·사례는 원문 글 전체와 대조해야 함 (루브릭 줄만 주면 '원문에 없다' 오판)
@@ -231,7 +241,8 @@ async def ask(llm: LLM, src: Source, concept: dict, lesson: dict, question: str,
     rule = "\n" + getattr(P, g.ask_rule) if task_like and g.ask_rule else ""
     todo = task_like and g.ask_code_leak
     system = P.with_docs(P.with_lang(P.ASK_SYSTEM + rule, src.lang), src)
-    user = P.ask_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None), question)
+    rag = await _rag(llm, src, concept, f"{question}\n{concept.get('name', '')}", settings.retrieve_budget_qa)   # v3-3
+    user = P.ask_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None, *rag), question)
     meta = {"question": question}
     ans = await _chat_text(llm, system, user, "ask", job_id, concept["id"], meta)
     if todo and code_leak_lines(ans) >= ASK_LEAK_LIMIT:
@@ -391,7 +402,51 @@ def file_imports(src: Source) -> list[str]:
     return out[:40]
 
 
-def import_check(src: Source, code: str) -> dict:
+def match_files(src: Source, concept: dict, files: list[tuple[str, str]]) -> dict:
+    """v3-2: 학생이 폴더로 낸 파일들을 원문 문서와 짝짓는다 (같은 경로, 아니면 이름이 하나뿐인 같은 이름).
+    → {"main": (경로, 글) | None — 개념(TODO)이 있는 파일, "changed": [(경로, 글)] — 원문에 있는 다른 파일,
+       "new": [(경로, 글)] — 원문에 없는 새 파일, "files": [{path, status: todo|changed|new}]}"""
+    d0 = src.document_of(concept["ranges"][0][0]) if concept.get("ranges") else None
+    names: dict[str, list] = {}
+    for d in src.documents:
+        names.setdefault(d.name, []).append(d)
+    out = {"main": None, "changed": [], "new": [], "files": []}
+    for path, text in files:
+        base = path.replace("\\", "/").split("/")[-1]
+        hit = next((d for d in src.documents if d.path and (d.path == path or d.path.endswith("/" + path) or path.endswith("/" + d.path))), None)
+        if hit is None and len(names.get(base, [])) == 1:
+            hit = names[base][0]
+        if hit is not None and d0 is not None and hit.id == d0.id and out["main"] is None:
+            out["main"] = (path, text)
+            out["files"].append({"path": path, "status": "todo"})
+        elif hit is not None:
+            out["changed"].append((path, text))
+            out["files"].append({"path": path, "status": "changed"})
+        else:
+            out["new"].append((path, text))
+            out["files"].append({"path": path, "status": "new"})
+    return out
+
+
+EXTRA_FILES_TOKENS = 8000   # 점검에 함께 보내는 다른 파일(새 파일·바꾼 파일) 글의 최대 토큰
+
+
+def extra_files_text(m: dict) -> str | None:
+    from .generate import estimate_tokens
+    blocks, used = [], 0
+    for tag, group in (("새 파일", m["new"]), ("원문에 있는 파일(학생이 고침)", m["changed"])):
+        for path, text in group:
+            t = f"# === {path} ({tag}) ===\n{text}"
+            k = estimate_tokens(t)
+            if used + k > EXTRA_FILES_TOKENS:
+                blocks.append(f"# === {path} ({tag}) === (길어서 뺌)")
+                continue
+            blocks.append(t)
+            used += k
+    return "\n\n".join(blocks) or None
+
+
+def import_check(src: Source, code: str, extra_codes: list[str] | None = None) -> dict:
     """제출 코드가 쓰는 이름이 원문 파일(같은 파일 안에 들어간다고 가정)이나 제출 코드에 정의·import돼 있는지 본다.
     실행하지 않는 정적 검사라 범위(scope)는 구분하지 않는다. 확실히 없는 이름만 undefined로 낸다."""
     imports = file_imports(src)
@@ -403,6 +458,11 @@ def import_check(src: Source, code: str) -> dict:
         return {"checked": False, "file_imports": imports, "used_imports": [], "undefined": [], "note": "문법 오류로 이름 검사를 건너뛰었어요."}
     mine, star1 = _bound_names(st)
     known, star2 = set(mine), False
+    for ex in extra_codes or []:   # v3-2: 학생이 함께 낸 다른 파일(새 파일)에 정의한 이름
+        t = _parse_py(ex)
+        if t is not None:
+            known |= _bound_names(t)[0]
+            known |= {n.name for n in ast.walk(t) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
     for t in _source_trees(src):
         b, sflag = _bound_names(t)
         known |= b
@@ -507,7 +567,19 @@ def task_lang(src: Source, concept: dict, code: str) -> tuple[str, bool, str]:
     return cands[0], True, how
 
 
-async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dict, code: str, *, job_id: str) -> dict:
+async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dict, code: str, *, job_id: str,
+                               files: list[tuple[str, str]] | None = None) -> dict:
+    """files(v3-2): 학생이 폴더로 낸 파일 [(경로, 글)]. TODO가 있는 원문 파일과 짝지은 것을 점검하고, 나머지(새 파일·고친 파일)는
+    근거로 함께 보낸다 (새 파일에 만든 함수를 TODO에서 불러도 '없는 이름'이 아님)."""
+    m = match_files(src, concept, files) if files else None
+    extra = None
+    if m is not None:
+        if m["main"] is not None:
+            code = m["main"][1]
+        else:   # TODO 파일과 짝이 없으면 낸 파일을 모두 이어서 본다
+            code = "\n\n".join(f"# === {p} ===\n{t}" for p, t in m["new"] + m["changed"])
+            m = {**m, "new": [], "changed": []}
+        extra = extra_files_text(m)
     lang, in_text, how = task_lang(src, concept, code)
     ok, note = _syntax(lang, code)
     if in_text:   # 글 문서 속 함수 틀: 원문 파일의 import가 없어 이름 검사가 오탐하므로 하지 않음 (예: LeetCode 틀의 List)
@@ -524,10 +596,11 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
         imp = {"checked": False, "file_imports": [], "used_imports": [], "undefined": [],
                "note": "문제 글 속 코드 조각이라 이름 검사는 하지 않아요 (문제에 주어진 선언·import는 있다고 봐요)."}
     else:
-        imp = import_check(src, code)
+        imp = import_check(src, code, [t for _, t in (m["new"] + m["changed"])] if m else None)
     res = await call_json(llm, P.with_docs(P.with_lang(P.IMPL_CHECK_SYSTEM, lang), src),
-                          P.impl_check_user(concept, rubric, cited_text(src, concept, rubric), code, note,
-                                            file_imports=imp["file_imports"], name_note=import_note(imp)),
+                          P.impl_check_user(concept, rubric, cited_text(src, concept, rubric, *await _rag(
+                              llm, src, concept, f"{concept.get('name', '')}\n{code[:3000]}", settings.retrieve_budget_check)), code, note,
+                                            file_imports=imp["file_imports"], name_note=import_note(imp), extra_files=extra),
                           purpose="impl_check", schema_hint='{"items": [...], "issues": [...], "verdict": str, "next_step": str}',
                           max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
                           reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
@@ -577,7 +650,7 @@ async def check_implementation(llm: LLM, src: Source, concept: dict, rubric: dic
         verdict = "needs_work"
     return {"syntax_ok": ok, "syntax": note, "imports": imp, "items": items, "issues": issues, "verdict": verdict,
             "next_step": _nocode(str(obj.get("next_step") or ""))[:300] or None,
-            "llm_ok": res.obj is not None}
+            "llm_ok": res.obj is not None, **({"files": m["files"]} if m else {})}
 
 
 
@@ -623,6 +696,37 @@ def scrub_leaks(text: str, ag: set[str], student: str, fallback: str, fix_words:
     return " ".join(keep) or fallback
 
 
+_PLACEHOLDER = "[예시 생략]"
+HOLLOW_RETRY = ("\n\n[다시 점검] 직전 점검의 지적이 따옴표 속 고친 문장·예시를 지우고 나니 내용이 남지 않았습니다. "
+                "고친 문장이나 예시를 따옴표로 쓰지 말고, 답안의 어느 부분이 무엇 때문에 틀렸는지 말로 설명하세요.")
+HOLLOW_FALLBACK = "이 부분에 고칠 곳이 있어요. 레슨의 해당 부분을 다시 보고 직접 고쳐 보세요."
+
+
+def is_hollow(text: str) -> bool:
+    """예시를 지운 뒤 내용이 남지 않은 지적 ('문제에서 [예시 생략]을 요구했다.'). 자리표시자를 빼고 남은 글자(문자·숫자)가
+    15자 미만이거나, 자리표시자가 둘 이상인데 25자 미만이면 빈 지적으로 본다."""
+    n = (text or "").count(_PLACEHOLDER)
+    if not n:
+        return False
+    body = len(re.sub(r"[\W_]", "", (text or "").replace(_PLACEHOLDER, "")))
+    return body < 15 or (n >= 2 and body < 25)
+
+
+def _unhollow(text: str, fallback: str) -> str:
+    return fallback if is_hollow(text) else text
+
+
+def _hollow_texts(obj: dict, ag: set[str], student: str, fix_words: int, hits: int) -> list[str]:
+    """모델 출력에서 학생에게 보일 지적 글(못 갖춘 항목 댓글·이슈·단계 댓글·다음 할 일) 중, 예시를 지운 뒤 빈 것."""
+    raw = [str(it.get("comment") or "") for it in (obj.get("items") if isinstance(obj.get("items"), list) else [])
+           if isinstance(it, dict) and str(it.get("status", "")).lower().strip() not in ("ok", "met", "충족", "맞음")]
+    raw += [str(it.get("text") or "") if isinstance(it, dict) else str(it)
+            for it in (obj.get("issues") if isinstance(obj.get("issues"), list) else [])[:5]]
+    raw += [str(it.get("comment") or "") for it in (obj.get("steps") if isinstance(obj.get("steps"), list) else []) if isinstance(it, dict)]
+    raw.append(str(obj.get("next_step") or ""))
+    return [t for t in raw if t.strip() and is_hollow(scrub_leaks(t, ag, student, "", fix_words, hits))]
+
+
 async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, text: str, *, job_id: str) -> dict:
     """글 답안(초안) 점검: 결정적 점검(분량 등, 유형별 checker) + 루브릭 항목별 판정. 점수는 없고 정답은 주지 않는다.
     코드 과제(genre=code)는 check_implementation을 쓴다."""
@@ -650,14 +754,19 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
             shown = "\n".join(f"[{i}] {t}" for i, t in enumerate(steps_src, 1))
     # 유형 안내는 시스템 프롬프트 끝에 (출력 형식에 steps·type을 더하므로 사용자 메시지에 두면 모델이 무시함 — A1 실측 steps 0건)
     system = P.SUBMISSION_CHECK_SYSTEM + ("\n\n" + note if note else "")
-    res = await call_json(llm, P.with_docs(P.with_lang(system, src.lang), src),
-                          P.submission_check_user(concept, rubric, cited_text(src, concept, rubric), shown, det, g.label),
-                          purpose="submission_check",
-                          schema_hint='{"items": [...], "issues": [...], ' + ('"steps": [...], ' if steps_src else "") + '"verdict": str, "next_step": str}',
-                          max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
-                          reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
-                          concept_id=concept["id"], fake_meta={"rubric": rubric, "text": text, "genre": g.name})
-    obj = res.obj or {}
+    ag = _answer_grams(rubric, _problem_text(src, concept), text)
+    rag = await _rag(llm, src, concept, f"{concept.get('name', '')}\n{text[:3000]}", settings.retrieve_budget_check)   # v3-3
+    user = P.submission_check_user(concept, rubric, cited_text(src, concept, rubric, *rag), shown, det, g.label)
+    for attempt in range(1 + settings.submit_hollow_retries):   # v3-0: 예시를 지운 뒤 빈 지적이 나오면 다시 점검
+        res = await call_json(llm, P.with_docs(P.with_lang(system, src.lang), src), user + (HOLLOW_RETRY if attempt else ""),
+                              purpose="submission_check" if not attempt else "submission_check:retry",
+                              schema_hint='{"items": [...], "issues": [...], ' + ('"steps": [...], ' if steps_src else "") + '"verdict": str, "next_step": str}',
+                              max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade,
+                              reasoning=settings.reasoning_grade, priority=PRIORITY_INTERACTIVE, job_id=job_id,
+                              concept_id=concept["id"], fake_meta={"rubric": rubric, "text": text, "genre": g.name})
+        obj = res.obj or {}
+        if not _hollow_texts(obj, ag, text, g.fix_words, g.submit_leak_hits):
+            break
     ids = {p["id"]: p for p in rubric.get("points", [])}
     items = []
     for i, it in enumerate(obj.get("items") if isinstance(obj.get("items"), list) else []):
@@ -680,24 +789,26 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
     # 정답 보호: 루브릭 포인트 문장은 답의 핵심이라 보여 주지 않고 "범주 n" 이름만. 아직 못 갖춘 항목의 댓글·이슈·다음 할 일에서
     # 답을 옮긴 문장, 고쳐 쓴 문장·예시 문장을 뺀다 (갖춘 항목은 학생이 이미 쓴 내용이라 그대로)
     from .validate import CATEGORY_LABEL
-    ag = _answer_grams(rubric, _problem_text(src, concept), text)
     for n, x in enumerate(items, 1):
         x["text"] = f"{CATEGORY_LABEL.get(x.get('category') or '', '항목')} {n}"
         if x["status"] != "ok":
             x["comment"] = scrub_leaks(x["comment"], ag, text, "이 항목이 빠졌거나 정확하지 않아요. 레슨의 해당 부분을 다시 보세요.",
                                        g.fix_words, g.submit_leak_hits)
+            if is_hollow(x["comment"]):   # 다시 점검해도 빈 지적 → 판정은 두고 글만 일반 안내로
+                x["comment"] = HOLLOW_FALLBACK
     issues = []
     for it in (obj.get("issues") if isinstance(obj.get("issues"), list) else [])[:5]:
         if isinstance(it, dict) and str(it.get("text") or "").strip():
             q = it.get("quote")
             body = scrub_leaks(str(it["text"]), ag, text, "", g.fix_words, g.submit_leak_hits)
+            body = HOLLOW_FALLBACK if is_hollow(body) else body
             if body:
                 typ = str(it.get("type") or "").strip().lower()
                 issues.append({"quote": str(q)[:40] if isinstance(q, str) and q.strip() and q.strip() in text else None,
                                "text": body[:400], "type": typ if typ in ISSUE_TYPES else None,
                                "severity": _severity(it.get("severity"))})
         elif isinstance(it, str) and it.strip() and (body := scrub_leaks(it, ag, text, "")):
-            issues.append({"quote": None, "text": body[:400], "type": None, "severity": "major"})
+            issues.append({"quote": None, "text": (HOLLOW_FALLBACK if is_hollow(body) else body)[:400], "type": None, "severity": "major"})
     verdict = str(obj.get("verdict") or "").strip()
     if verdict not in VERDICTS:
         st = [x["status"] for x in items]
@@ -716,7 +827,8 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
         if 1 <= n <= len(steps_src) and st in ("gap", "wrong") and not any(x["n"] == n for x in steps):
             steps.append({"n": n, "quote": steps_src[n - 1][:60], "status": st,
                           "severity": "major" if st == "wrong" else _severity(it.get("severity")),
-                          "comment": scrub_leaks(str(it.get("comment") or ""), ag, text, "이 단계의 근거를 다시 보세요.")[:300]})
+                          "comment": _unhollow(scrub_leaks(str(it.get("comment") or ""), ag, text, "이 단계의 근거를 다시 보세요."),
+                                               "이 단계의 근거를 다시 보세요.")[:300]})
     steps = sorted(steps, key=lambda x: x["n"])[:5]
     # v2 판정 (한 규칙): 핵심(major) 문제가 없으면 맞음. 핵심 = 결정적 점검 미달, major 단계·이슈·항목.
     # 유형별 '남은 지적이 트집뿐이면 맞음' 예외는 없애고, 무엇이 major인지는 유형 안내(prompts의 [심각도])로 모델이 매긴다.
@@ -738,6 +850,7 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
         if obj.get("next_step"):
             obj["next_step"] = hide_calc(str(obj["next_step"]), calc, text)
     return {"checker": g.name, "deterministic": det, "items": items, "issues": issues, "steps": steps, "verdict": verdict,
-            "next_step": (scrub_leaks(str(obj.get("next_step") or ""), ag, text, "레슨의 풀이 방향을 다시 보고 빠진 항목을 채워 보세요.")[:300]
+            "next_step": (_unhollow(scrub_leaks(str(obj.get("next_step") or ""), ag, text, "레슨의 풀이 방향을 다시 보고 빠진 항목을 채워 보세요."),
+                                    "레슨의 풀이 방향을 다시 보고 빠진 항목을 채워 보세요.")[:300]
                           if obj.get("next_step") else None),
             "llm_ok": res.obj is not None}

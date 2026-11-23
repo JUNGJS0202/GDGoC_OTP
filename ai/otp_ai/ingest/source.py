@@ -70,15 +70,20 @@ class Document:
     start: int
     end: int
     segments: list[Segment] = field(default_factory=list)
+    path: str | None = None    # v3-2: 폴더·압축 안 상대 경로 (낱개 파일이면 None)
 
     def as_dict(self) -> dict:
         return {"id": self.id, "name": self.name, "kind": self.kind, "lang": self.lang, "start": self.start,
-                "end": self.end, "segments": [s.as_dict() for s in self.segments]}
+                "end": self.end, "segments": [s.as_dict() for s in self.segments], "path": self.path}
+
+    @property
+    def shown(self) -> str:
+        return self.path or self.name
 
     @classmethod
     def from_dict(cls, d: dict) -> "Document":
         return cls(d["id"], d["name"], d["kind"], d.get("lang"), d["start"], d["end"],
-                   [Segment.from_dict(s) for s in d.get("segments") or []])
+                   [Segment.from_dict(s) for s in d.get("segments") or []], d.get("path"))
 
 
 def build_documents(filename: str, kind: str, cells: list[dict] | None, n_lines: int) -> list[Document]:
@@ -660,6 +665,7 @@ class _Part:
     lines: list[str]
     segments: list[Segment]       # 이 문서 안의 상대 번호(1부터)
     meta: dict
+    path: str | None = None       # v3-2: 폴더·압축 안 상대 경로
 
 
 def _text_part(name: str, text: str) -> _Part:
@@ -669,6 +675,12 @@ def _text_part(name: str, text: str) -> _Part:
     segs = [Segment("text", a, b, label, subtype="problem" if label.startswith("문제") else "")
             for a, b, label in split_problems(lines, 1)]
     return _Part(name, "text", None, lines, segs, {"wrapped": wrapped})
+
+
+def _plain_part(name: str, text: str) -> _Part:
+    """v3-2: 폴더 안의 모르는 형식 텍스트(Makefile, .S, .ld, .pl, 확장자 없는 스크립트 …) → 줄을 그대로 둔 글 문서 (줄 나눔·문제 분할 없음)."""
+    lines = _trim_trailing_blank(_split_lines(text))
+    return _Part(name, "text", None, lines, [Segment("text", 1, max(1, len(lines)), "")], {"plain": True})
 
 
 def _ocr_part(name: str, doc) -> _Part:
@@ -798,15 +810,39 @@ def _parts_of(raw: bytes, filename: str | None, pasted: bool, ocr: dict | None =
     return [_Part(src.filename, "code", d.lang, src.lines, d.segments, dict(src.meta))]
 
 
-def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str | None = None, ocr: dict | None = None) -> Source:
+def _order_instructions(parts: list[_Part], pinned: int = 0, prefer: str | None = None) -> tuple[list[_Part], dict | None]:
+    """v3-2: 폴더·압축 입력에서 지시문(과제 설명) 후보를 정해 맨 앞에 둔다 (붙여 넣은 안내문 pinned개 뒤).
+    점수 = archive.instruction_score (이름·위치·내용). 4점 이상인 글 문서(최대 3개, 명세 + 안내 PDF처럼 여럿일 수 있음)를 지시문으로 보고
+    점수 순으로 앞에 둔다. 4점 이상이 없으면(3점 후보만) '확실하지 않음'으로 후보를 돌려줘 화면에서 학생이 고르게 한다."""
+    from .archive import instruction_score
+    head, rest = parts[:pinned], parts[pinned:]
+    scored = sorted(((instruction_score(p.path or p.name, "\n".join(p.lines)), i) for i, p in enumerate(rest)
+                     if p.kind == "text"), key=lambda x: (-x[0], x[1]))
+    cands = [{"path": rest[j].path or rest[j].name, "score": sc} for sc, j in scored[:5] if sc >= 3]
+    chosen = [j for sc, j in scored if sc >= 4][:3]
+    pick = next((j for j, p in enumerate(rest) if prefer and prefer in (p.path, p.name)), None)
+    if pick is not None:   # 학생이 업로드 화면에서 고른 지시문
+        chosen = [pick] + [j for j in chosen if j != pick][:2]
+    meta = {"paths": [rest[j].path or rest[j].name for j in chosen], "confident": bool(chosen), "candidates": cands,
+            **({"chosen_by": "student"} if pick is not None else {})}
+    if not chosen:
+        return parts, (meta if not pinned else None)
+    return head + [rest[j] for j in chosen] + [p for j, p in enumerate(rest) if j not in chosen], meta
+
+
+def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str | None = None, ocr: dict | None = None,
+                skipped_in: list[dict] | None = None, prefer_instructions: str | None = None) -> Source:
     """여러 문서 (2단계): 지시문(붙여 넣은 글) + 업로드 파일들 → 문서 리스트 하나.
 
     items: [(파일 이름, 원본 바이트, 붙여넣기 여부)]. 파일 하나에 지시문이 없으면 ingest()와 완전히 같다
     (0단계와 같은 이유: 지시문 없는 과제의 LLM 요청이 바뀌면 안 됨).
     문서가 둘 이상이면 문서마다 머리줄 `# === 문서 N: 이름 ===`을 넣고 줄 번호를 이어 붙인다.
     """
+    from .archive import expand_inputs
     items = [it for it in items if it[1] is not None]
-    if len(items) == 1 and not (instructions and instructions.strip()):
+    items, skipped, expanded = expand_inputs(items)   # v3-2: 압축은 풀고 폴더 경로는 거름 (낱개 파일은 그대로)
+    skipped = list(skipped_in or []) + skipped
+    if len(items) == 1 and not (instructions and instructions.strip()) and not expanded:
         name, raw, pasted = items[0]
         if not (name and PurePath(name).suffix.lower() in MULTI_PATH_EXTS):
             return ingest(raw, name, pasted)
@@ -814,30 +850,48 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
     if instructions and instructions.strip():
         parts.append(_text_part("과제 안내문", instructions))
     for name, raw, pasted in items:
-        parts.extend(_parts_of(raw, name, pasted, ocr))
+        is_path = bool(name and "/" in name)
+        if not expanded:
+            parts.extend(_parts_of(raw, name, pasted, ocr))
+            continue
+        try:   # 폴더·압축 안 파일 하나가 깨졌거나 모르는 형식이어도 과제 전체를 실패시키지 않음
+            got = _parts_of(raw, name, pasted, ocr)
+        except IngestError as e:
+            text = None if e.code != "E_UNSUPPORTED_TYPE" or _looks_binary(raw) else _decode(raw)
+            if text is None or not text.strip() or len(raw) > settings.max_py_bytes:
+                skipped.append({"path": name, "reason": e.code.lower().removeprefix("e_")})
+                continue
+            got = [_plain_part(PurePath(name).name, text)]
+        for g in got:
+            if is_path:
+                g.path = name if len(got) == 1 else f"{name}#{g.name}"   # 엑셀 시트 여러 개는 경로#시트
+        parts.extend(got)
     if not parts:
-        raise IngestError("E_EMPTY", "내용이 비어 있습니다.")
+        raise IngestError("E_EMPTY", "내용이 비어 있습니다." + (f" (건너뛴 파일 {len(skipped)}개)" if skipped else ""))
+    instr_meta = None
+    if expanded and len(parts) > 1:   # v3-2: 지시문 후보를 맨 앞으로 (붙여 넣은 안내문이 있으면 그것이 맨 앞)
+        parts, instr_meta = _order_instructions(parts, pinned=1 if instructions and instructions.strip() else 0, prefer=prefer_instructions)
     if len(parts) == 1:   # 글 문서 하나 (.txt / .md 또는 지시문만)
         p = parts[0]
-        doc = Document("d1", p.name, p.kind if p.kind == "data" else "text", None, 1, len(p.lines), p.segments)
+        doc = Document("d1", p.name, p.kind if p.kind == "data" else "text", None, 1, len(p.lines), p.segments, p.path)
         src = Source(filename=p.name, kind="text", lines=p.lines, documents=[doc])
     else:
         lines: list[str] = []
         docs: list[Document] = []
         for i, p in enumerate(parts, 1):
             start = len(lines) + 1
-            lines.append(DOC_HEAD.format(n=i, name=p.name))
+            lines.append(DOC_HEAD.format(n=i, name=p.path or p.name))
             off = start   # 문서 안 상대 줄 k → 전역 start + k
             segs = [Segment("text", start, start, f"문서 {i}", subtype="doc_head")]
             for sg in p.segments:
                 segs.append(Segment(sg.type, sg.start + off, sg.end + off, sg.label, sg.index, sg.head, sg.subtype))
             lines.extend(p.lines)
-            docs.append(Document(f"d{i}", p.name, p.kind, p.lang, start, len(lines), segs))
+            docs.append(Document(f"d{i}", p.name, p.kind, p.lang, start, len(lines), segs, p.path))
         code_names = [p.name for p in parts if p.kind == "code"]
         src = Source(filename=code_names[0] if code_names else parts[0].name, kind="multi", lines=lines, documents=docs)
         if any(p.meta.get("syntax_error") for p in parts):
             src.meta["syntax_error"] = True
-    src.meta["documents"] = [{"name": p.name, "kind": p.kind, "lang": p.lang,
+    src.meta["documents"] = [{"name": p.name, "kind": p.kind, "lang": p.lang, **({"path": p.path} if p.path else {}),
                               **({"wrapped": p.meta["wrapped"]} if "wrapped" in p.meta else {}),
                               **({"source": p.meta["source"], "pages": p.meta["pages"], "running_lines_removed": p.meta["running_lines_removed"],
                                   "hyphen_joined": p.meta["hyphen_joined"],
@@ -857,6 +911,11 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
                           **({"unit": "slide"} if p.meta.get("page_unit") == "slide" else {})})
     if pages:
         src.meta["pages"] = pages
+    if expanded:   # v3-2: 건너뛴 파일(이유) · 지시문 후보
+        src.meta["skipped"] = skipped[:500]
+        src.meta["n_skipped"] = len(skipped)
+        if instr_meta:
+            src.meta["instructions_doc"] = instr_meta
     src.chunks = chunk(src)
     src.meta["n_lines"] = len(src.lines)
     src.meta["n_chunks"] = len(src.chunks)
@@ -867,7 +926,12 @@ def ingest_many(items: list[tuple[str | None, bytes, bool]], instructions: str |
 def data_tables(items: list[tuple[str | None, bytes, bool]]) -> dict[str, tuple[list[str], list[list[str]]]]:
     """B단계: 업로드 파일 중 데이터 파일(.csv .tsv .xlsx)의 원본 표 {문서 이름: (열 이름, 행)}.
     저장된 원문을 다시 불러온 뒤(서버 재시작 등) 계산 표를 만들 때 쓴다."""
+    from .archive import expand_inputs
     out: dict = {}
+    try:
+        items, _, _ = expand_inputs([it for it in items if it[1] is not None])   # v3-2: 압축·폴더 안 데이터 파일도
+    except IngestError:
+        return out
     for name, raw, pasted in items:
         if raw is None or not name or PurePath(name).suffix.lower() not in (".csv", ".tsv", ".xlsx"):
             continue

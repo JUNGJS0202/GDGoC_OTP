@@ -23,7 +23,7 @@ from .genres import genre_of
 REL_TOL = 1e-3      # 두 검산 코드 사이
 DIGITS_CAP = 0.05  # 학생이 쓴 자릿수로 주는 허용의 상한 (상대)
 STUDENT_TOL = 0.01  # 학생 값 (반올림해서 쓴 값 허용: 상대 1% 또는 학생이 쓴 자릿수)
-_CUE = re.compile(r"구하시오|구하라|계산하|값을|얼마|몇\s|확률|기댓값|넓이|부피|거리|속도|시간|전류|저항|에너지|열량|주기|근을|해를|고윳값|"
+_CUE = re.compile(r"구하(?:시오|라|고|여|면|세요)|구해|계산하|엔트로피|entropy|정보량|상호\s*정보|mutual information|발산|divergence|행렬식|determinant|값을|얼마|몇\s|확률|기댓값|넓이|부피|거리|속도|시간|전류|저항|에너지|열량|주기|근을|해를|고윳값|"
                   r"적분|미분|급수|극한|compute|calculate|find the|evaluate|solve|how (many|much|long|far)|probability", re.I)
 _NUMERIC = re.compile(r"\d")
 
@@ -77,8 +77,9 @@ def agree(a: dict[str, list[float]], b: dict[str, list[float]], rel: float = REL
     return set(a) == set(b) and all(len(a[k]) == len(b[k]) and all(_close(x, y, rel) for x, y in zip(a[k], b[k])) for k in a)
 
 
-async def _code(llm: LLM, src: Source, concept: dict, problem: str, labels: dict | None, *, job_id: str, alt: bool) -> dict:
-    res = await call_json(llm, P.VERIFY_SYSTEM, P.verify_user(problem, labels, alt), purpose="verify_code",
+async def _code(llm: LLM, src: Source, concept: dict, problem: str, labels: dict | None, *, job_id: str, alt: bool,
+                fix: str | None = None) -> dict:
+    res = await call_json(llm, P.VERIFY_SYSTEM, P.verify_user(problem, labels, alt, fix), purpose="verify_code" if not fix else "verify_code:fix",
                           schema_hint='{"none": bool, "labels": {"이름": "뜻(단위)"}, "code": str}',
                           max_tokens=settings.max_tokens_grade, temperature=0.0 if not alt else 0.4, reasoning=settings.reasoning_grade,
                           priority=PRIORITY_GENERATE, job_id=job_id, concept_id=concept["id"],
@@ -93,7 +94,57 @@ def _fix_code(code: str) -> str:
     if "\n" not in code and "\\n" in code:   # 줄바꿈을 두 번 이스케이프한 코드
         return code.replace("\\n", "\n").replace('\\"', '"')
     # 주석 줄 안에 이스케이프된 줄바꿈 → 뒤 코드가 주석에 묻힘
-    return "\n".join(ln.replace("\\n", "\n") if ln.lstrip().startswith("#") else ln for ln in code.split("\n"))
+    code = "\n".join(ln.replace("\\n", "\n") if ln.lstrip().startswith("#") else ln for ln in code.split("\n"))
+    return _split_escaped_lines(code)
+
+
+def _outside_quotes(line: str, i: int) -> bool:
+    return line[:i].count('"') % 2 == 0 and line[:i].count("'") % 2 == 0
+
+
+def _split_escaped_lines(code: str) -> str:
+    """문 사이에 글자 그대로 남은 '\\n' (예: s = 0\\ne = 1, V31_calc_real4 r10·r14) → 진짜 줄바꿈.
+    문법 오류가 난 줄에서 따옴표 밖의 것만 바꾸고, 바꾼 뒤 문법이 맞을 때만 씀."""
+    cur = code
+    for _ in range(20):
+        try:
+            compile(cur, "<verify>", "exec")
+            return cur
+        except SyntaxError as e:
+            lines = cur.split("\n")
+            n = (e.lineno or 0) - 1
+            if not (0 <= n < len(lines)) or "\\n" not in lines[n]:
+                return code
+            ln = lines[n]
+            idx = [m.start() for m in re.finditer(r"\\n", ln) if _outside_quotes(ln, m.start())]
+            if not idx:
+                return code
+            for i in reversed(idx):
+                ln = ln[:i] + "\n" + ln[i + 2:]
+            lines[n] = ln
+            cur = "\n".join(lines)
+    return code
+
+
+VERIFY_FIXES = 1   # 실행 실패·NaN이면 오류를 보여 주고 한 번 다시 (V31_calc_real: 둘째 코드의 넘침·0·log 0로 5/8 불일치)
+
+
+async def _run_fix(llm: LLM, src: Source, concept: dict, problem: str, labels: dict | None, obj: dict, runs: list[dict], *,
+                   job_id: str, alt: bool) -> tuple[dict, dict, dict | None]:
+    """코드를 실행하고, 실패하거나 결과가 수가 아니면(NaN·inf 포함) 오류를 보여 주고 VERIFY_FIXES번 고쳐 다시 실행."""
+    for k in range(1 + VERIFY_FIXES):
+        r = await sandbox.run_python(str(obj.get("code") or ""))
+        v = _values(_result_of(r)) if r["ok"] else None
+        runs.append({"ok": v is not None, "stage": r["stage"], "error": (r.get("error") or "")[-200:], "ms": r["ms"], **({"fix": k} if k else {})})
+        if v is not None or k == VERIFY_FIXES or r["stage"] == "unavailable" or (r["stage"] == "static" and not (r.get("error") or "").startswith("syntax")):
+            # 정적 검사 거부(금지 import)·실행기 없음은 다시 안 함. 문법 오류는 고쳐 볼 수 있음 (V31_calc_real4 r10·r14)
+            return obj, r, v
+        why = (r.get("error") or "")[-600:] if not r["ok"] else f"출력: {str(r.get('stdout') or r.get('result'))[:300]} — 수(유한한 float)가 아님(NaN·inf·글)"
+        new = await _code(llm, src, concept, problem, labels, job_id=job_id, alt=alt, fix=why)
+        if not new.get("code"):
+            return obj, r, v
+        obj = new
+    return obj, r, v
 
 
 async def make_verify(llm: LLM, src: Source, concept: dict, problem: str, *, job_id: str) -> dict | None:
@@ -105,17 +156,14 @@ async def make_verify(llm: LLM, src: Source, concept: dict, problem: str, *, job
     if first.get("none") or not first.get("code"):
         return None
     labels = {str(k)[:40]: str(v)[:80] for k, v in (first.get("labels") or {}).items()}
-    r1 = await sandbox.run_python(str(first["code"]))
-    v1 = _values(_result_of(r1)) if r1["ok"] else None
-    runs = [{"ok": v1 is not None, "stage": r1["stage"], "error": (r1.get("error") or "")[-200:], "ms": r1["ms"]}]
+    runs: list[dict] = []
+    first, r1, v1 = await _run_fix(llm, src, concept, problem, None, first, runs, job_id=job_id, alt=False)
     out = {"ok": False, "values": [], "labels": labels, "code": str(first["code"])[:4000], "code2": None, "runs": runs}
     if v1 is None:
         return out
     labels = {k: labels.get(k, k) for k in v1}
     second = await _code(llm, src, concept, problem, labels, job_id=job_id, alt=True)
-    r2 = await sandbox.run_python(str(second.get("code") or ""))
-    v2 = _values(_result_of(r2)) if r2["ok"] else None
-    runs.append({"ok": v2 is not None, "stage": r2["stage"], "error": (r2.get("error") or "")[-200:], "ms": r2["ms"]})
+    second, r2, v2 = await _run_fix(llm, src, concept, problem, labels, second, runs, job_id=job_id, alt=True)
     out.update(code2=str(second.get("code") or "")[:4000], labels=labels)
     if v2 is not None and agree(v1, v2):
         out.update(ok=True, values=[{"label": k, "value": x} for k, xs in v1.items() for x in xs])
@@ -172,6 +220,15 @@ def _student_values(raw: str) -> list[tuple[float, str]]:
             except ValueError:
                 pass
             continue
+        m = re.fullmatch(rf"({_NUMTXT})?\s*[·*]?\s*π\s*/\s*({_NUMTXT})", seg)   # π/4, 3π/4
+        if m:
+            try:
+                b = _num(m.group(2))
+                if b:
+                    return [((_num(m.group(1)) if m.group(1) else 1.0) * math.pi / b, 0.0)]
+            except ValueError:
+                pass
+            continue
         m = re.fullmatch(rf"({_NUMTXT})?\s*[·*]?\s*π", seg)
         if m:
             k = _num(m.group(1)) if m.group(1) else 1.0
@@ -209,6 +266,9 @@ def _digits_tol(txt: str) -> float:
 def _near(s: float, tol: float, x: float) -> bool:
     """학생 값 s(쓴 자릿수 허용 tol)가 검산 값 x와 맞나. 상대 1% 또는 쓴 자릿수 — 자릿수 허용은 상대 5%까지
     (1/6을 '0.2'로 쓴 것은 반올림이 아니라 틀린 값)."""
+    if tol == 0.5 and abs(x) >= 1 and abs(x - round(x)) <= 1e-9 * max(1.0, abs(x)):
+        # 검산 값이 정수이고 학생도 정수로 썼으면 정확히 같아야 함 (분자·분모·개수: 416909 대신 417409는 0.12% 차이지만 틀린 값)
+        return abs(s - x) < 0.5
     return abs(s - x) <= max(STUDENT_TOL * abs(x), min(tol, DIGITS_CAP * abs(x)), 1e-9)
 
 

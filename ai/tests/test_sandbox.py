@@ -92,10 +92,54 @@ def test_make_verify_and_calc_verify_with_fake(monkeypatch):
     assert good[0]["ok"] is True and bad[0]["ok"] is False and "9.5" not in bad[0]["text"] and "8" not in bad[0]["text"]
 
 
+def test_calc_cues_cover_info_theory_and_linear_algebra():
+    """V31_calc_real3: '구하고,'·엔트로피·행렬식 문제에 검산이 안 붙었음."""
+    from otp_ai import verify as V
+    for t in ("직교 변수변환을 구하고, Q를 쓰시오", "H(X|Y)를 비트 단위로 구해 보라", "엔트로피 H(X)", "KL divergence D(P||Q)", "행렬식이 양수"):
+        assert V._CUE.search(t), t
+    assert not V._CUE.search("다음 정리를 증명하시오")
+
+
 def test_near_digits_cap_and_comment_newline():
     from otp_ai import verify as V
     assert V._near(0.17, 0.005, 1 / 6) and V._near(12, 0.5, 12.4) and V._near(1.11, 0.005, 1.105)
     assert not V._near(0.2, 0.05, 1 / 6)          # 한 자리로 쓴 1/6 → 틀림 (자릿수 허용 상한 5%)
     assert not V._near(2, 0.5, 2.4)                # 정수로 쓴 2.4 → 틀림
+    # 검산 값이 정수(분자·분모·개수)이고 학생도 정수로 썼으면 정확히 같아야 함 (V31_calc_real2 r11: 0.12% 차이를 맞다고 했음)
+    assert not V._near(417409, 0.5, 416909) and V._near(416909, 0.5, 416909.0)
+    assert V._near(1003, 0.5, 1000.4)              # 정수가 아닌 검산 값은 그대로 상대 1%
+    assert abs(V._student_values("π/4")[0][0] - 3.141592653589793 / 4) < 1e-12 and V._student_values("3π/4")[0][1] == 0.0
     assert V._fix_code("x = 1\\nprint(x)") == "x = 1\nprint(x)"
     assert V._fix_code("a = 1\n# KCL\\neq = a\ns = 'k\\n'") == "a = 1\n# KCL\neq = a\ns = 'k\\n'"   # 문자열 안 \\n은 그대로
+    # 문 사이에 글자 그대로 남은 \\n (V31_calc_real4 r10·r14): 문법 오류 난 줄의 따옴표 밖 것만 바꿈
+    assert V._fix_code("s = 0\\ne = 2\nprint(json.dumps({'s': s + e}))") == "s = 0\ne = 2\nprint(json.dumps({'s': s + e}))"
+    assert V._fix_code("x = 1\\ny = 'a\\nb'\nprint(x)") == "x = 1\ny = 'a\\nb'\nprint(x)"
+    assert V._fix_code("print('a\\nb')\nx = 1") == "print('a\\nb')\nx = 1"
+
+
+def test_verify_retries_syntax_error_but_not_forbidden_import(monkeypatch):
+    """정적 검사의 문법 오류는 한 번 고쳐 봄 (V31_calc_real4 r10·r14). 금지 import 거부는 그대로 끝."""
+    import asyncio
+    from types import SimpleNamespace
+    from otp_ai import verify as V
+    calls, runs = [], iter([{"ok": True, "result": {"h": 2.0}, "stdout": "", "error": "", "stage": None, "ms": 1},
+                            {"ok": False, "result": None, "stdout": "", "error": "syntax: invalid syntax (line 3)", "stage": "static", "ms": 0},
+                            {"ok": True, "result": {"h": 2.0}, "stdout": "", "error": "", "stage": None, "ms": 1}])
+
+    async def fake_code(llm, src, concept, problem, labels, *, job_id, alt, fix=None):
+        calls.append((alt, fix))
+        return {"code": "x", "labels": {"h": "엔트로피"}}
+
+    async def fake_run(code):
+        return next(runs)
+    monkeypatch.setattr(V, "_code", fake_code)
+    monkeypatch.setattr(V.sandbox, "run_python", fake_run)
+    monkeypatch.setattr(V, "wants_verify", lambda *a: True)
+    out = asyncio.run(V.make_verify(None, SimpleNamespace(), {"id": "c1"}, "H(X)?", job_id="t"))
+    assert out["ok"] and len(calls) == 3 and "syntax" in calls[2][1]
+
+    calls.clear()
+    runs = iter([{"ok": True, "result": {"h": 2.0}, "stdout": "", "error": "", "stage": None, "ms": 1},
+                 {"ok": False, "result": None, "stdout": "", "error": "import: os", "stage": "static", "ms": 0}])
+    out = asyncio.run(V.make_verify(None, SimpleNamespace(), {"id": "c1"}, "H(X)?", job_id="t"))
+    assert not out["ok"] and len(calls) == 2

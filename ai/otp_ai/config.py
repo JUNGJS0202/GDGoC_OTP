@@ -95,11 +95,35 @@ class Settings:
     # v2-1: 스캔·사진 쪽마다 가운데 띠를 한 번 더 받아써서 지어낸 글·번역을 잡을지 (쪽마다 호출 1번, 걸리면 1번 더)
     ocr_xcheck: bool = field(default_factory=lambda: _env("OTP_OCR_XCHECK", "1").lower() not in ("0", "false", "no"))
     max_paste_chars: int = 300_000
-    max_files: int = 5                        # 2단계: 한 과제에 올릴 수 있는 파일 수 (백엔드가 요청에서 검사)
+    max_files: int = 200                      # v3-2: 5 → 200 (폴더 업로드 파일 수, 백엔드가 요청에서 검사). 크기 제한이 실제 기준
     max_instructions_chars: int = 20_000
     max_explain_chars: int = 2_000
     max_question_chars: int = 2_000
     max_code_check_chars: int = 20_000
+    submit_hollow_retries: int = field(default_factory=lambda: int(_env("OTP_SUBMIT_HOLLOW_RETRIES", "1")))   # v3-0: 예시를 지운 뒤 빈 지적 → 다시 점검 횟수
+    # v3-2 폴더·압축 입력 (archive.py). 압축 파일 한 개 50MB, 푼 합 200MB, 항목 5,000, 걸러 낸 뒤 파일 200, 압축률 100배
+    archive_max_bytes: int = field(default_factory=lambda: int(_env("OTP_ARCHIVE_MAX_BYTES", str(50 * 1024 * 1024))))
+    archive_max_total_bytes: int = field(default_factory=lambda: int(_env("OTP_ARCHIVE_MAX_TOTAL_BYTES", str(200 * 1024 * 1024))))
+    archive_max_entries: int = field(default_factory=lambda: int(_env("OTP_ARCHIVE_MAX_ENTRIES", "5000")))
+    archive_max_files: int = field(default_factory=lambda: int(_env("OTP_ARCHIVE_MAX_FILES", "200")))
+    archive_max_ratio: float = field(default_factory=lambda: float(_env("OTP_ARCHIVE_MAX_RATIO", "100")))
+    # v3-3 검색(RAG): 메인 bm25+symbol(+RRF), vector·rerank는 선택 (기본 없음 — CPU 서버에서 추가 설치 없이)
+    retrieve: str = field(default_factory=lambda: _env("OTP_RETRIEVE", "bm25,symbol"))   # 켤 검색기: bm25,symbol,vector,rerank
+    retrieve_min_tokens: int = field(default_factory=lambda: int(_env("OTP_RETRIEVE_MIN_TOKENS", "24000")))   # 이보다 큰 원문(또는 폴더)만 검색
+    retrieve_budget_bundle: int = field(default_factory=lambda: int(_env("OTP_RETRIEVE_BUDGET_BUNDLE", "8000")))
+    retrieve_budget_qa: int = field(default_factory=lambda: int(_env("OTP_RETRIEVE_BUDGET_QA", "6000")))
+    retrieve_budget_check: int = field(default_factory=lambda: int(_env("OTP_RETRIEVE_BUDGET_CHECK", "6000")))
+    retrieve_timeout: float = field(default_factory=lambda: float(_env("OTP_RETRIEVE_TIMEOUT", "30")))
+    embed_provider: str = field(default_factory=lambda: _env("OTP_EMBED_PROVIDER", "none"))        # none | openai_compat
+    embed_base_url: str = field(default_factory=lambda: _env("OTP_EMBED_BASE_URL", ""))
+    embed_model: str = field(default_factory=lambda: _env("OTP_EMBED_MODEL", ""))
+    embed_api_key: str = field(default_factory=lambda: _env("OTP_EMBED_API_KEY", ""))
+    rerank_provider: str = field(default_factory=lambda: _env("OTP_RERANK_PROVIDER", "none"))      # none | openai_compat | llm
+    rerank_base_url: str = field(default_factory=lambda: _env("OTP_RERANK_BASE_URL", ""))
+    rerank_model: str = field(default_factory=lambda: _env("OTP_RERANK_MODEL", ""))
+    rerank_api_key: str = field(default_factory=lambda: _env("OTP_RERANK_API_KEY", ""))
+    max_input_tokens_rag: int = field(default_factory=lambda: int(_env("OTP_MAX_INPUT_TOKENS_RAG", "300000")))   # 검색을 켜면 받는 원문 상한
+    file_list_min_docs: int = 6               # v3-2: 문서가 이만큼 이상이면 프롬프트에 파일 목록을 붙임 (5개 이하는 요청이 그대로)
     # v3-1 격리 실행 (Deno + Pyodide, ai/sandbox/setup.sh로 설치). 실행기가 없으면 검산 없이 지금처럼 동작
     sandbox_deno: str = field(default_factory=lambda: _env("OTP_SANDBOX_DENO", os.path.join(_AI_DIR, "sandbox", "bin", "deno")))
     sandbox_dir: str = field(default_factory=lambda: _env("OTP_SANDBOX_DIR", os.path.join(_AI_DIR, "sandbox")))
@@ -114,7 +138,7 @@ class Settings:
     def snapshot(self) -> dict:
         """실험 기록용 설정 스냅샷 (키·주소 제외: 결과 파일을 저장소에 올리기 때문)."""
         d = dict(self.__dict__)
-        for k in ("llm_api_key", "llm_base_url", "gpt_api_key", "gpt_base_url", "claude_api_key"):
+        for k in ("llm_api_key", "llm_base_url", "gpt_api_key", "gpt_base_url", "claude_api_key", "embed_api_key", "rerank_api_key"):
             d.pop(k, None)
         return d
 

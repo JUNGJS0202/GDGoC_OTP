@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable
 
 from .generate import AttemptRecord, ExtractError, ExtractResult, extract_concepts, generate_bundle
 from .ingest.images import is_image_name
+from .ingest.archive import expand_inputs
 from .ingest.source import ingest_many, IngestError, Source, ingest
 from .ocr import transcribe_inputs
 from .limits import check_limits, count_pages, source_tokens
@@ -35,6 +36,7 @@ class BundleState:
     attempts: int = 0
     fail_reason: list[str] | None = None
     ready_at: float | None = None       # ok가 된 시각 (유닉스 초)
+    context: list[dict] = field(default_factory=list)   # ai-1.4.0: 검색으로 함께 본 원문 조각 [{path, lines}] (화면 "참고한 곳")
 
 
 @dataclass
@@ -71,10 +73,14 @@ async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = 
                   source: Source | None = None, concepts: list[dict] | None = None,
                   done: dict[str, BundleState] | None = None,
                   on_stage: Cb = None, on_concepts: Cb = None, on_bundle: Cb = None, on_attempt: Cb = None,
-                  provider: str | None = None, files: list[tuple[str, bytes]] | None = None) -> JobResult:
+                  provider: str | None = None, files: list[tuple[str, bytes]] | None = None,
+                  instructions_path: str | None = None) -> JobResult:
     """provider: 이 job에 쓸 LLM 공급자 (local | gpt | claude | fake). None이면 settings.llm_provider.
     files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] — 지시문 .txt/.md, 코드 여러 개. instructions(붙여 넣은 안내문)와
     함께 문서 리스트가 된다(ingest_many). raw=None이면 첫 문서는 files[0] 또는 instructions.
+    ai-1.3.0: files에 압축 파일(.zip .tar .tar.gz .tgz .tar.bz2 .tar.xz)을 그대로 넘기거나, 폴더 업로드라면 이름을 상대 경로
+    ("hw/src/main.c")로 넘긴다. 압축은 메모리에서 풀고 폴더·압축 안 파일은 거른다(source.meta.skipped). instructions_path:
+    학생이 업로드 화면에서 고른 지시문 파일 경로(없으면 이름·위치·내용으로 찾음, source.meta.instructions_doc).
     같은 job의 채점·질문도 같은 공급자로 부르려면 job.provider를 저장해 두고 `with use_provider(job.provider):` 안에서 부른다.
 
     콜백 (모두 async, 선택):
@@ -87,13 +93,13 @@ async def run_job(llm: LLM, raw: bytes, filename: str | None, *, pasted: bool = 
         prov = active_provider()
         job = JobResult(job_id=job_id or uuid.uuid4().hex[:12], provider=prov, model=provider_model(prov))
         return await _run(job, llm, raw, filename, pasted, instructions, goal, scope, source, concepts, done,
-                          on_stage, on_concepts, on_bundle, on_attempt, files)
+                          on_stage, on_concepts, on_bundle, on_attempt, files, instructions_path)
 
 
 async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, pasted: bool, instructions: str | None,
                goal: str, scope: str, source: Source | None, concepts: list[dict] | None,
                done: dict[str, BundleState] | None, on_stage: Cb, on_concepts: Cb, on_bundle: Cb, on_attempt: Cb,
-               files: list[tuple[str, bytes]] | None = None) -> JobResult:
+               files: list[tuple[str, bytes]] | None = None, instructions_path: str | None = None) -> JobResult:
     async def stage(s: str) -> None:
         job.status = s
         await _call(on_stage, job)
@@ -111,6 +117,8 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
             try:
                 # 2단계: 안내문 + 파일 여러 개 → 문서 리스트. 파일 하나에 안내문이 없으면 ingest()와 같다
                 items = ([(filename, raw, pasted)] if raw is not None else []) + [(n, b, False) for n, b in files or []]
+                # ai-1.3.0: 압축은 풀고 폴더 경로는 거른 뒤에 쪽수·받아쓰기 (압축 안 PDF·사진도 같은 이름으로)
+                items, skipped, _ = expand_inputs(items)
                 # 입력 길이 제한 (모든 공급자 같음): 쪽수는 받아쓰기 전에, 토큰은 원문을 만든 뒤에
                 pages = count_pages(items)
                 if msg := check_limits(pages, None):
@@ -123,7 +131,7 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
                         ocr = await transcribe_inputs(llm, items, job_id=job.job_id)
                     except LLMError as e:
                         return await fail("E_LLM_UNAVAILABLE", str(e)[:500])
-                source = ingest_many(items, instructions, ocr=ocr)
+                source = ingest_many(items, instructions, ocr=ocr, skipped_in=skipped, prefer_instructions=instructions_path)
                 if msg := check_limits(pages, source_tokens(source)):
                     return await fail("E_TOO_LARGE", msg)
             except IngestError as e:
@@ -192,6 +200,7 @@ async def _run(job: JobResult, llm: LLM, raw: bytes, filename: str | None, paste
             b.attempts = attempts
             if bundle:
                 b.status, b.lesson, b.rubric, b.hints = "ok", bundle["lesson"], bundle["rubric"], bundle["hints"]
+                b.context = bundle.get("context") or []
                 b.fail_reason, b.ready_at = None, time.time()
             else:
                 b.status, b.fail_reason = "failed", reasons

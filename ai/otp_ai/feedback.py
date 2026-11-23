@@ -417,7 +417,8 @@ def apply_appeal(kind: str, record: dict, item: dict, verdict: str, reason: str,
 async def appeal(llm: LLM, src: Source, concept: dict, rubric: dict, kind: str, record: dict, item: dict, answer: str,
                  reason: str, note: str = "", *, hints_used: int = 0, job_id: str) -> dict:
     """kind: explain | check | impl. record: 그 시도의 결과(explain은 {points, score}). answer: 학생 답안(바뀌지 않음).
-    → {verdict: upheld|overturned|downgraded|None, reason, after, appealable, claims}. None = 판정 실패(횟수에 세지 않음).
+    → {verdict: upheld|overturned|downgraded|rechecked|None, reason, after, appealable, claims}. None = 판정 실패(횟수에 세지 않음).
+    rechecked = 지적 글이 비어 있어(예시를 지운 뒤) 같은 답안을 다시 점검한 결과 (시스템 오류라 횟수에 세지 않음).
     중립 판정: '채점 쪽 진술'(지적)과 '이의 쪽 진술'(이유 버튼 + 말투를 걷어 낸 주장)을 익명으로, 답안은 A줄로 인용.
     '답에 이미 있어요'는 답안 인용이 확인돼야 받아들인다."""
     from .checkers import _problem_text
@@ -427,6 +428,13 @@ async def appeal(llm: LLM, src: Source, concept: dict, rubric: dict, kind: str, 
                 "appealable": False, "claims": []}
     reason = reason if reason in APPEAL_REASONS else "wrong_claim"
     criterion, finding = tgt
+    from .grading import check_submission, is_hollow
+    body = re.sub(r"^인용: .*? — ", "", finding)
+    body = re.sub(r"^(gap|wrong): | \(인용: [^()]*\)$", "", body)
+    if kind == "check" and is_hollow(body):   # 예시를 지운 뒤 내용이 없는 지적 = 시스템 오류 → 판정 대신 같은 답안을 다시 점검
+        new = await check_submission(llm, src, concept, rubric, answer, job_id=job_id)
+        return {"verdict": "rechecked", "reason": "지적 내용이 비어 있어서(예시를 지운 뒤 남은 내용이 없음) 같은 답안을 다시 점검했어요.",
+                "after": new, "appealable": True, "claims": []}
     claims = await A.extract_claims(llm, "채점 지적", f"채점 기준: {criterion}\n지적: {finding}", note, ("finding",),
                                     job_id=job_id, concept_id=concept["id"])
     what = {"explain": "설명", "check": "답안", "impl": "제출 코드"}[kind]

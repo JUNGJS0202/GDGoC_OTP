@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-1.2.0"   # v3-0b 중립 판정(claims) + v3-1 격리 실행·검산(Rubric.verify, run_python) (필드 추가만)
+SCHEMA_VERSION = "ai-1.4.0"   # ai-1.3.0 v3-2 폴더·압축 입력(Document.path, meta.skipped) + ai-1.4.0 v3-3 검색(BundleState.context) (필드 추가만)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -71,6 +71,7 @@ ErrorCode = Literal[
     "E_PDF_NO_TEXT", "E_PDF_INVALID",                                                       # 검증: PDF (ai-0.6.0)
     "E_OCR_REQUIRED",                                                                       # 검증: 이미지인데 받아쓰기 결과 없음 (ai-0.7.0)
     "E_DATA_INVALID", "E_DATA_TOO_LARGE", "E_OFFICE_INVALID",                               # 검증: 데이터(csv·xlsx)·오피스(docx·pptx) (ai-0.9.0)
+    "E_ARCHIVE_INVALID", "E_ARCHIVE_TOO_LARGE", "E_ARCHIVE_ENCRYPTED",                      # 검증: 압축 파일 (ai-1.3.0) — 깨짐·형식 / 폭탄·크기 / 암호
     "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
     "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
     "E_INTERNAL",                                                                                 # 예상 못 한 오류
@@ -141,6 +142,7 @@ class Document(Model):
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄
     segments: list[Segment] = Field(default_factory=list)
+    path: str | None = None                      # ai-1.3.0 폴더·압축 안 상대 경로 ("hw/src/main.c"). 낱개 파일이면 None. 머리줄에도 이 경로
 
 
 class Source(Model):
@@ -153,6 +155,9 @@ class Source(Model):
     cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None, 호환용)
     chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
     meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …).
+    # ai-1.3.0 폴더·압축 입력이면: skipped[{path, reason}] (reason: skipped_dir hidden system_file binary gitignore too_large unsafe_path
+    #  link_or_device nested_archive duplicate too_many_images unsupported_type empty …, 500개까지), n_skipped,
+    #  instructions_doc {paths[], confident, candidates[{path, score}], chosen_by?: "student"} (지시문으로 본 문서, 맨 앞에 둠)
                                                  # ai-0.6.0 PDF: meta.pages = [{doc, page, start, end}] (전역 줄 번호, 각 쪽 첫 줄은 머리줄 "[p.N]")
     documents: list[Document] = Field(default_factory=list)   # ai-0.3.0. 예전에 저장한 원문엔 없을 수 있음
                                                  # (otp_ai.Source 로 되살리면 kind·cells 에서 다시 계산)
@@ -387,12 +392,20 @@ class Rubric(Model):
         return self
 
 
+class BundleContext(Model):
+    """ai-1.4.0 번들을 만들 때 검색(RAG)으로 함께 넣은 원문 조각 하나."""
+
+    path: str                                    # 문서 경로(또는 이름)
+    lines: Range                                 # 전역 줄 범위
+
+
 class Bundle(Model):
     """generate_bundle 이 돌려주는 번들 (성공 시)."""
 
     lesson: Lesson
     rubric: Rubric
     hints: list[str] = Field(default_factory=list, max_length=3)   # todo 개념의 단계별 힌트 (task는 방향/도구/의사코드 3개)
+    context: list[BundleContext] = Field(default_factory=list)     # ai-1.4.0 검색으로 함께 본 원문 조각 (검색을 안 쓰면 키가 없음)
 
 
 class BundleState(Model):
@@ -406,6 +419,7 @@ class BundleState(Model):
     attempts: int = Field(default=0, ge=0)       # 생성 시도 횟수 (첫 생성 포함, 최대 1 + OTP_MAX_REGEN)
     fail_reason: list[str] | None = None         # failed일 때 마지막 반려 사유
     ready_at: float | None = None                # ok가 된 시각 (유닉스 초)
+    context: list[BundleContext] = Field(default_factory=list)   # ai-1.4.0 검색으로 함께 본 원문 조각 (화면 "참고한 곳"). 검색을 안 쓴 입력이면 []
 
     @model_validator(mode="after")
     def _check(self) -> BundleState:
@@ -522,6 +536,15 @@ class ImplCheck(Model):
     verdict: Literal["looks_correct", "needs_work", "incomplete"]
     next_step: str = ""                          # 다음에 할 일 (코드 없음)
     llm_ok: bool                                 # False면 LLM 점검 실패, 문법 검사만 유효
+    files: list[ImplFile] = Field(default_factory=list)   # ai-1.3.0 폴더로 낸 제출 (check_implementation(files=))의 파일별 짝
+
+
+class ImplFile(Model):
+    """ai-1.3.0 폴더 제출 파일 하나와 원문의 짝: todo = TODO가 있는 원문 파일(점검 대상), changed = 원문에 있는 다른 파일,
+    new = 원문에 없는 새 파일(근거로만)."""
+
+    path: str
+    status: Literal["todo", "changed", "new"]
 
 
 class CheckItem(Model):
@@ -635,8 +658,8 @@ class AppealResult(Model):
     """appeal 결과. after는 다시 판정해 반영한 기록 (explain: {points, score} / check: SubmissionCheck / impl: ImplCheck 모양).
     원래 기록은 바꾸지 않는다. 결정적 점검·이미 맞은 포인트는 appealable=False."""
 
-    verdict: Literal["upheld", "overturned", "downgraded"] | None
-    reason: str
+    verdict: Literal["upheld", "overturned", "downgraded", "rechecked"] | None   # ai-1.3.0 rechecked: 지적 글이 비어 있어(예시를 지운 뒤)
+    reason: str                                                                  #  같은 답안을 다시 점검한 결과 (횟수에 세지 않음)
     after: dict[str, Any]
     appealable: bool
     claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
@@ -698,7 +721,9 @@ class AIModule(Protocol):
                       done: dict | None = None, on_stage: Any = None, on_concepts: Any = None,
                       on_bundle: Any = None, on_attempt: Any = None,
                       provider: Provider | None = None,
-                      files: list[tuple[str, bytes]] | None = None) -> Any: ...      # → JobResult. provider 없으면 설정 기본값
+                      files: list[tuple[str, bytes]] | None = None,
+                      instructions_path: str | None = None) -> Any: ...   # → JobResult. provider 없으면 설정 기본값.
+    # ai-1.3.0: files에 압축 파일이나 상대 경로 이름("hw/src/main.c")을 넘기면 폴더 과제. instructions_path = 학생이 고른 지시문 경로
                       # files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] (지시문·코드·PDF·이미지, 최대 5개). raw=None이면 files만
 
     # 설명 제출 시점 (사용자가 기다림)
@@ -717,7 +742,8 @@ class AIModule(Protocol):
     def next_hint(self, concept: dict, bundle: dict, used: int) -> str | None: ...          # LLM 호출 없음
     async def ask(self, llm: Any, src: Any, concept: dict, lesson: dict, question: str, *, job_id: str) -> str: ...
     async def check_implementation(self, llm: Any, src: Any, concept: dict, rubric: dict, code: str, *,
-                                   job_id: str) -> dict: ...                                # → ImplCheck
+                                   job_id: str, files: list[tuple[str, str]] | None = None) -> dict: ...
+    # → ImplCheck. ai-1.3.0 files = 폴더로 낸 제출 [(경로, 글)] (결과 ImplCheck.files)
     async def check_submission(self, llm: Any, src: Any, concept: dict, rubric: dict, text: str, *,
                                job_id: str) -> dict: ...                                    # → SubmissionCheck (ai-0.9.0, genre가 code가 아닌 task)
 

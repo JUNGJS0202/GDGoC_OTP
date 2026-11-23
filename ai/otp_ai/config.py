@@ -22,6 +22,9 @@ def normalize_provider(name: str | None) -> str:
     return {"openai": "local", "openai_compat": "local", "anthropic": "claude"}.get(n, n)
 
 
+_AI_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # ai/
+
+
 @dataclass
 class Settings:
     # LLM 연결. 기본 공급자: local | gpt | claude | fake (예전 이름 openai = local).
@@ -97,6 +100,16 @@ class Settings:
     max_explain_chars: int = 2_000
     max_question_chars: int = 2_000
     max_code_check_chars: int = 20_000
+    # v3-1 격리 실행 (Deno + Pyodide, ai/sandbox/setup.sh로 설치). 실행기가 없으면 검산 없이 지금처럼 동작
+    sandbox_deno: str = field(default_factory=lambda: _env("OTP_SANDBOX_DENO", os.path.join(_AI_DIR, "sandbox", "bin", "deno")))
+    sandbox_dir: str = field(default_factory=lambda: _env("OTP_SANDBOX_DIR", os.path.join(_AI_DIR, "sandbox")))
+    sandbox_timeout_s: float = 5.0          # 사용자 코드 실행 시간 (Pyodide·패키지 로딩은 sandbox_boot_s)
+    sandbox_boot_s: float = 15.0
+    sandbox_memory_mb: int = 512
+    sandbox_concurrency: int = 2
+    # 검산(rubric.verify). 가짜 LLM에서는 기본으로 끔 (시험이 실행기를 띄우지 않게)
+    verify_enabled: bool = field(default_factory=lambda: _env("OTP_VERIFY", "1") != "0")
+    verify_with_fake: bool = field(default_factory=lambda: _env("OTP_VERIFY_FAKE", "0") == "1")
 
     def snapshot(self) -> dict:
         """실험 기록용 설정 스냅샷 (키·주소 제외: 결과 파일을 저장소에 올리기 때문)."""

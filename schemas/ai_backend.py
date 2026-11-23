@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-1.1.0"   # v3-0 학생 요청: 재생성·질문 재검토·이의 제기 (필드 추가만)
+SCHEMA_VERSION = "ai-1.2.0"   # v3-0b 중립 판정(claims) + v3-1 격리 실행·검산(Rubric.verify, run_python) (필드 추가만)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -343,6 +343,30 @@ class CalcResult(Model):
     error: str | None = None                     # 계산하지 못한 이유 (열 이름이 없음 등)
 
 
+class VerifyValue(Model):
+    label: str                                   # 영어 이름 (distance_m, prob, roots …)
+    value: float
+
+
+class VerifyRun(Model):
+    ok: bool
+    stage: str | None = None                     # 실패 단계: static | sandbox | timeout | memory | output | crash | unavailable
+    error: str | None = None
+    ms: int = 0
+
+
+class VerifyResult(Model):
+    """ai-1.2.0 (v3-1): 계산 글 문제의 검산. LLM이 문제 글만 보고 쓴 코드 둘을 격리 실행기에서 돌려 값이 맞을 때만 ok.
+    학생에게 보여 주지 않음(정답). ok가 False면 점검에 쓰지 않음(기록만)."""
+
+    ok: bool
+    values: list[VerifyValue] = Field(default_factory=list)
+    labels: dict[str, str] = Field(default_factory=dict)    # 이름 → 뜻(단위), 학생 값 뽑기에 씀
+    code: str | None = None
+    code2: str | None = None
+    runs: list[VerifyRun] = Field(default_factory=list)
+
+
 class Rubric(Model):
     """개념 하나의 설명 과제와 채점 기준."""
 
@@ -351,6 +375,7 @@ class Rubric(Model):
     points: list[RubricPoint] = Field(min_length=2, max_length=7)   # full 2~6개, task 3~7개, prereq 2~6개 (검증 강도 normal)
     misconceptions: list[str] = Field(default_factory=list, max_length=3)   # 흔한 오해
     calc: list[CalcResult] | None = None         # ai-0.12.0 genre data·lab: 우리 코드가 데이터로 계산한 결과 (학생에게 보여 주지 않음)
+    verify: VerifyResult | None = None           # ai-1.2.0 genre question: 검산 (학생에게 보여 주지 않음)
 
     @model_validator(mode="after")
     def _check(self) -> Rubric:
@@ -510,6 +535,7 @@ class CheckItem(Model):
                                                  #  grounding_sentences(원문과 겹치지 않는 문장, ok=None), case_facts(사례 사실 인용, ok=True|None)
                                                  # ai-0.14.0: ddl_parse, ddl_pk(기본 키 없음), ddl_fk(없는 테이블·열 참조), logic_expr(Σm/∏M 명세와 식 검산), logic_seq·logic_selfstart(카운터 세는 순서·자가 시작), fsm_reset(요구한 리셋 상태),
                                                  #  outline_items(지침 항목 ↔ 초안 제목)
+                                                 # ai-1.2.0: calc_verify(학생 최종 값 ↔ 검산 값, 값 이름만 알려 줌. ok=None이면 값을 못 찾음)
     ok: bool | None                              # None = 확인할 수 없음
     text: str
 
@@ -560,6 +586,27 @@ ReviewReason = Literal["wrong", "unclear", "not_answered"]
 AppealReason = Literal["covered", "not_required", "wrong_claim"]
 
 
+class Evidence(Model):
+    """판정 근거 하나 (ai-1.2.0). ref: 원문 줄 "L12" · 학생 답안 줄 "A3" · "general"(일반 지식). verified: 인용이 실제 글에 있음(우리 코드가 대조)."""
+
+    ref: str
+    quote: str
+    verified: bool
+
+
+class ClaimJudgement(Model):
+    """학생 주장 하나의 중립 판정 (ai-1.2.0, v3-0b). 말투를 걷어 낸 주장을 누가 썼는지 숨기고 근거 먼저 판정한 결과.
+    favors: material(지금 내용이 맞음) · student(학생 지적이 맞음) · both(둘 다 맞거나 일부만) · neither(둘 다 틀림) · unclear(정할 수 없음 → 바꾸지 않음)"""
+
+    claim: str                                   # 중립 평서문으로 바꾼 학생 주장
+    target: str | None = None                    # 주장과 어긋나는 자료 문장 (없으면 None → 주장 하나만 판정)
+    part: str | None = None                      # lesson | rubric | hints | answer | finding
+    favors: Literal["material", "student", "both", "neither", "unclear"]
+    evidence: list[Evidence] = Field(default_factory=list)
+    correct: str = ""                            # 맞는 내용 한 문장
+    why: str = ""                                # 학생에게 보여 줄 이유 ('진술 1·2'는 '말씀하신 내용·지금 내용'으로 바꿈)
+
+
 class RegenResult(Model):
     """regenerate_bundle 결과. kept_previous면 bundle은 이전 판 그대로 (요청대로 안 바뀌었거나 '틀림' 지적이 인정되지 않음)."""
 
@@ -572,6 +619,7 @@ class RegenResult(Model):
     attempts: int = 0
     reasons: list[RegenReason] = Field(default_factory=list)
     message: str | None = None
+    claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
 
 
 class ReviewResult(Model):
@@ -580,6 +628,7 @@ class ReviewResult(Model):
     verdict: Literal["kept", "corrected", "clarified"] | None
     answer: str
     changed: list[str] = Field(default_factory=list)          # corrected일 때 바뀐 점
+    claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
 
 
 class AppealResult(Model):
@@ -590,7 +639,19 @@ class AppealResult(Model):
     reason: str
     after: dict[str, Any]
     appealable: bool
+    claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
 
+
+
+class SandboxResult(Model):
+    """ai-1.2.0 run_python 결과 (격리 실행기 Deno + Pyodide). 실행기가 없으면 ok=False, stage="unavailable" (job을 실패시키지 않음)."""
+
+    ok: bool
+    result: Any = None                           # 코드 마지막 식의 값 (json.dumps 문자열이면 JSON으로 풂)
+    stdout: str = ""
+    error: str | None = None
+    stage: Literal["static", "sandbox", "timeout", "memory", "output", "crash", "unavailable"] | None = None
+    ms: int = 0
 
 # ──────────────────────────────────────────────────────────────
 # 6. LLM 호출 기록 — LLM(log_hook=f) 이면 호출마다 f(record). 저장은 백엔드가 맡는다
@@ -605,6 +666,7 @@ class LLMCallRecord(Model):
                                                  # ocr, ocr_figure (ai-0.7.0, 받아쓰기), submission_check (ai-0.9.0, 글 답안 점검)
                                                  # ocr_orient (ai-0.11.0, 사진 방향 판별)
                                                  # bundle_request·regen_judge·review·appeal (ai-1.1.0, 학생 요청)
+                                                 # claim_extract·adjudicate (ai-1.2.0, 중립 판정 — regen_judge·appeal은 더 안 씀), verify_code·calc_extract (ai-1.2.0, 검산)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None
@@ -668,6 +730,9 @@ class AIModule(Protocol):
     async def appeal(self, llm: Any, src: Any, concept: dict, rubric: dict, kind: Literal["explain", "check", "impl"], record: dict,
                      item: dict, answer: str, reason: str, note: str = "", *, hints_used: int = 0, job_id: str) -> dict: ...   # → AppealResult
 
+    # 격리 실행 (ai-1.2.0, v3-1). 검산(Rubric.verify)은 generate_bundle·check_submission 안에서 저절로 쓰임
+    async def run_python(self, code: str, *, timeout: float | None = None, memory_mb: int | None = None) -> dict: ...   # → SandboxResult
+
 
 # ──────────────────────────────────────────────────────────────
 # JSON Schema 내보내기:  python schemas/ai_backend.py  →  schemas/jsonschema/ai_backend/*.json
@@ -675,7 +740,7 @@ class AIModule(Protocol):
 # ──────────────────────────────────────────────────────────────
 
 EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck,
-           RegenResult, ReviewResult, AppealResult, LLMCallRecord)
+           RegenResult, ReviewResult, AppealResult, ClaimJudgement, VerifyResult, SandboxResult, LLMCallRecord)
 
 if __name__ == "__main__":
     import json

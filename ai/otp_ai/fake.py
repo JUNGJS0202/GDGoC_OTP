@@ -149,19 +149,51 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
         b["hints"] = [f"다시 만든 힌트 {i}: 원문의 해당 줄을 먼저 보세요." for i in range(1, 4)]
         b["rubric"]["points"][1]["text"] += " (다시 만든 기준)"   # 루브릭을 다시 만들 때만 반영됨 (남기면 검증이 이전 것을 씀)
         return json.dumps(b, ensure_ascii=False)
-    if base == "regen_judge":   # v3-0: 지적에 [confirm]이 있으면 인정 ([rubric]·[hints]로 고칠 곳)
-        note = meta.get("note") or ""
-        tgt = "rubric" if "[rubric]" in note else "hints" if "[hints]" in note else "lesson"
-        return json.dumps({"verdict": "confirmed" if "[confirm]" in note else "rejected", "target": tgt, "where": "가짜 위치",
-                           "reason": "원문과 맞아서 그대로 둬요. (가짜)"}, ensure_ascii=False)
-    if base == "review":   # v3-0: [correct]가 있으면 고침, 아니면 지킴
-        fix = "[correct]" in (meta.get("note") or "")
-        return json.dumps({"verdict": "corrected" if fix else "kept", "answer": ("고친 답이에요. (가짜)" if fix else "첫 답이 맞아요. (가짜)"),
-                           "changed": ["가짜 수정"] if fix else []}, ensure_ascii=False)
-    if base == "appeal":   # v3-0: [overturn]이면 취소, [minor]면 사소로, 아니면 유지
-        note = meta.get("note") or ""
-        v = "overturned" if "[overturn]" in note else "downgraded" if "[minor]" in note else "upheld"
-        return json.dumps({"verdict": v, "reason": f"가짜 재판정: {v}"}, ensure_ascii=False)
+    if base == "claim_extract":   # v3-0b: 걷어 낸 학생 글을 그대로 주장 하나로 ([rubric]·[hints]로 자리)
+        note, parts = meta.get("note") or "", meta.get("parts") or ("lesson",)
+        part = "rubric" if "[rubric]" in note else "hints" if "[hints]" in note else parts[0]
+        return json.dumps({"claims": [{"part": part, "target": "", "claim": note}]}, ensure_ascii=False)
+    if base == "adjudicate":   # v3-0b: 학생 쪽 진술에 [confirm]·[correct]·[overturn]이면 학생 쪽, [minor]면 both, [unclear]면 unclear
+        lines = [x for x in meta.get("lines") or [] if len(x.strip()) >= 6]
+        ans = [x for x in meta.get("answer_lines") or [] if len(x.strip()) >= 6]
+        out = []
+        for it in meta["issues"]:
+            st = it.get("student")
+            text = (it["s1"] if st == "1" else it["s2"]) if st else ""
+            # 학생 쪽·자료 쪽 참거짓을 따로
+            if any(m in text for m in ("[confirm]", "[correct]", "[overturn]")):
+                ts, tm = "true", "false"
+            elif "[minor]" in text:
+                ts, tm = "partial", "false"
+            elif "[unclear]" in text:
+                ts, tm = "unclear", "unclear"
+            else:
+                ts, tm = "false", "true"
+            if it["mode"] == "pair":
+                d = {"s" + st: ts, "s" + ("2" if st == "1" else "1"): tm}
+            else:
+                d = {"s1": ts if st else "true"}
+            ev = [{"ref": "L1", "quote": lines[0].strip()[:12]}] if lines else [{"ref": "general", "quote": "가짜 근거"}]
+            if it.get("need") == "answer" and ans:
+                ev.append({"ref": "A1", "quote": ans[0].strip()[:12]})
+            if it.get("need") == "problem" and lines:
+                ev.append({"ref": "L1", "quote": lines[0].strip()[:12]})
+            out.append({"id": it["id"], "evidence": ev, **d, "correct": "가짜 맞는 내용", "why": "가짜 판정 이유"})
+        return json.dumps({"issues": out}, ensure_ascii=False)
+    if base == "review":   # v3-0b: 확정된 판정대로 다시 쓴 답
+        v = meta.get("verdict")
+        return json.dumps({"answer": {"corrected": "고친 답이에요. (가짜)", "clarified": "더 쉽게 다시 쓴 답이에요. (가짜)"}.get(v, "첫 답이 맞아요. (가짜)"),
+                           "changed": ["가짜 수정"] if v == "corrected" else []}, ensure_ascii=False)
+    if base == "verify_code":   # v3-1: 문제 글의 첫 두 수를 곱하는 검산 (두 번 모두 같은 값)
+        import re as _re
+        nums = [float(x) for x in _re.findall(r"\d+(?:\.\d+)?", meta.get("problem") or "")][:2] or [1.0, 1.0]
+        val = nums[0] * (nums[1] if len(nums) > 1 else 1.0)
+        code = f"import json\nx = {nums[0]!r}\ny = {nums[1] if len(nums) > 1 else 1.0!r}\njson.dumps({{'answer': x * y}})"
+        return json.dumps({"none": False, "labels": {"answer": "최종 값"}, "code": code}, ensure_ascii=False)
+    if base == "calc_extract":   # v3-1: 학생 글의 마지막 수
+        import re as _re
+        ns = _re.findall(r"-?\d+(?:\.\d+)?", meta.get("text") or "")
+        return json.dumps({"values": {k: ns[-1:] for k in meta.get("labels") or []}}, ensure_ascii=False)
     if base == "ocr":   # 4단계: 페이지 받아쓰기 (글 과제처럼 문제 두 개)
         return "```\n가짜 받아쓰기 과제\n\n문제 1\n첫째 문제를 설명하세요.\n\n문제 2\n둘째 문제를 풀어 보세요.\n```"
     if base == "ocr_orient":   # v2-1: 방향 격자 → 1번 칸(그대로)

@@ -624,6 +624,10 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
     problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
     calc = concept_calc(src, concept) if mode == "task" else []   # B단계: 데이터 분석 문항의 계산 표
+    verify = None   # v3-1: 계산 글 문제의 검산 (격리 실행기). 학생 요청 재생성은 이전 검산을 그대로 씀
+    if mode == "task" and regen is None:
+        from .verify import make_verify
+        verify = await make_verify(llm, src, concept, problem, job_id=job_id)
     src_text = "\n".join(src.lines)   # C단계: 조문 번호가 원문에 있는지
     if calc:   # 데이터 요약 줄의 수(평균 등)와 과제 글에 주어진 수(이론값·장치 값)는 학생도 보는 값이라 유출로 세지 않음
         problem += "\n" + "\n".join(ln for d in src.documents for ln in src.lines[d.start - 1:d.end])
@@ -690,12 +694,23 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
             # 잘리지 않았는데 괄호 닫기로만 읽힌 출력이 검증에서 떨어짐 → 중간이 깨진 JSON. 엉뚱한 사유 대신 정확한 사유로 반려
             v.reasons = [JSON_SYNTAX_REASON]
             v.failed_parts = {"lesson", "rubric"}
+        if v.ok and verify and verify.get("ok"):   # v3-1: 레슨·힌트에 검산 값(정답)이 있으면 반려
+            from .verify import verify_leaks
+            texts = [b.get("text") for b in (v.bundle.get("lesson") or {}).get("blocks", []) if isinstance(b.get("text"), str)]
+            texts += [h for h in v.bundle.get("hints") or [] if isinstance(h, str)]
+            hit = verify_leaks(texts, verify, problem)
+            if hit:
+                v.ok = False
+                v.reasons.append(f"레슨이나 힌트에 최종 답 값이 있습니다 ({hit[0]} ≈ {hit[1]}). 값은 학생이 계산하게 하고, 방법과 순서만 안내하세요.")
+                v.failed_parts = {"lesson"}
         if on_attempt:
             await on_attempt(AttemptRecord(attempt, "ok" if v.ok else "reject", v.reasons,
                                            res.fixes + v.absorbed, res.raw), v)
         if v.ok:
             if calc:
                 v.bundle["rubric"]["calc"] = calc   # 채점·점검에서만 씀 (레슨에는 없음)
+            if verify:
+                v.bundle["rubric"]["verify"] = verify   # 학생에게 보여 주지 않음 (calc와 같은 취급)
             return v.bundle, [], attempt
         reasons, last_v = v.reasons[:8], v
     return None, reasons, total

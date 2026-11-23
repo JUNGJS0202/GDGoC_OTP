@@ -1,11 +1,12 @@
 """v3-0 학생 요청: 번들 재생성(이유 버튼), 질문 답 재검토, 채점·답안 점검 이의 제기.
 
-공통 원칙: 학생 압력에 굴복하지 않는다. 재생성의 `wrong`, 재검토, 이의 제기 모두 먼저 원문과 대조해 판정하고,
-학생 지적이 틀렸으면 바꾸지 않고 이유를 돌려준다. 학생 글은 프롬프트 안에서 인용으로만 쓴다.
+공통 원칙: 학생 압력에 굴복하지 않는다. 재생성의 `wrong`, 재검토, 이의 제기는 모두 중립 판정(adjudicate.py)을 거친다:
+학생 글에서 말투를 걷어 내고 → 주장만 뽑고 → 누가 쓴 진술인지 숨긴 채 근거(원문 L줄·답안 A줄 인용)를 먼저 찾아 판정 →
+인용을 실제 글과 대조. 학생 쪽으로 바꾸려면 확인된 근거가 있어야 한다.
 
 - regenerate_bundle: 이유 → 다시 만들 구성요소 → generate_bundle(regen=...) → 이유별 결정적 비교 → 안 되면 이전 판 유지.
   '기준 쇼핑' 막기: 채점·점검 기록이 있는 개념(has_history)은 루브릭을 `wrong` + 판정 인정(confirmed)일 때만 바꾼다.
-- review_answer: 질문 답 재검토 → kept | corrected | clarified.
+- review_answer: 질문 답 재검토 → kept | corrected | clarified (판정은 코드가, 답 글은 확정된 판정만 보고 씀).
 - appeal: 설명 채점 포인트·답안 점검 지적·구현 점검 지적 하나에 대한 재판정 → upheld | overturned | downgraded, 바뀐 결과.
 횟수 제한·판 저장은 호출하는 쪽(백엔드)이 한다.
 """
@@ -17,6 +18,7 @@ import re
 from .config import settings
 from .ingest.source import Source
 from .llm import LLM, PRIORITY_INTERACTIVE
+from . import adjudicate as A
 from . import prompts as P
 from .generate import call_json, generate_bundle
 from .grading import ASK_LEAK_LIMIT, _nocode, cited_text, compute_score, fix_language, lesson_plaintext
@@ -44,12 +46,7 @@ RETRY_FAILED = "retry_failed"   # 생성에 실패한 개념의 '다시 만들�
 REVIEW_REASONS = ("wrong", "unclear", "not_answered")
 APPEAL_REASONS = ("covered", "not_required", "wrong_claim")
 NOTE_CHARS = 200
-_UP = {"none": "low", "minimal": "low", "low": "medium", "medium": "high"}
-
-
-def _up(effort: str) -> str:
-    """재검토·이의 제기는 생각 수준을 한 단계 올림."""
-    return _UP.get(effort, effort)
+_up = A._up   # 재검토·이의 제기는 생각 수준을 한 단계 올림
 
 
 def clean_reasons(reasons: list[str] | None, note: str | None) -> list[str]:
@@ -119,32 +116,73 @@ def plan_parts(reasons: list[str], has_history: bool, judge: dict | None) -> set
     for r in reasons:
         if r == "wrong":
             if judge and judge.get("verdict") == "confirmed":
-                parts.add(judge.get("target") if judge.get("target") in ("lesson", "rubric", "hints") else "lesson")
+                parts |= {t for t in judge.get("targets") or [judge.get("target")] if t in ("lesson", "rubric", "hints")} or {"lesson"}
         else:
             parts |= REGEN_REASONS[r]["parts"]
-    if "rubric" in parts and has_history and not (judge and judge.get("verdict") == "confirmed" and judge.get("target") == "rubric"):
+    if "rubric" in parts and has_history and not (judge and judge.get("verdict") == "confirmed"
+                                                 and "rubric" in (judge.get("targets") or [judge.get("target")])):
         parts.discard("rubric")
     if "rubric" in parts:
         parts.add("hints")   # 루브릭을 다시 만들면 힌트도 같이 나옴 (RUBRIC_ONLY)
     return parts
 
 
+def _claim_rows(claims: list[dict], results: list[dict], offset: int = 1) -> list[dict]:
+    """주장 + 판정 결과 → 돌려줄 행 (학생 화면·기록용)."""
+    by = {r["id"]: r for r in results}
+    out = []
+    for k, c in enumerate(claims, offset):
+        r = by.get(f"c{k}") or {"favors": "unclear", "evidence": [], "correct": "", "why": ""}
+        out.append({"claim": c["claim"], "target": c.get("target") or None, "part": c.get("part"), "favors": r["favors"],
+                    "evidence": r["evidence"], "correct": r["correct"], "why": r["why"]})
+    return out
+
+
+def _explain(rows: list[dict]) -> str:
+    """판정 결과를 학생에게 보여 줄 한두 문장."""
+    out = []
+    for r in rows[:3]:
+        ev = next((e for e in r["evidence"] if e["verified"]), None)
+        cite = f" (근거: {ev['ref']} '{ev['quote'][:60]}')" if ev else ""
+        if r["favors"] == "unclear":
+            out.append(f"'{r['claim'][:80]}' — 원문만으로는 정할 수 없어서 바꾸지 않았어요. {r['why']}".strip())
+        elif r["favors"] == "material":
+            out.append(f"'{r['claim'][:80]}' — {r['why'] or '지금 내용이 맞아요.'}{cite}")
+        elif r["favors"] == "neither":
+            out.append(f"'{r['claim'][:80]}' — 말씀하신 내용은 맞지 않지만, 그 부분 자료에도 틀린 곳이 있어서 고쳐요. {r['correct']}{cite}".strip())
+        elif r["favors"] == "both":
+            out.append(f"'{r['claim'][:80]}' — 일부 맞는 지적이에요. {r['correct']}{cite}".strip())
+        else:
+            out.append(f"'{r['claim'][:80]}' — 맞는 지적이에요. {r['correct']}{cite}".strip())
+    return " ".join(out)[:600]
+
+
 async def judge_wrong(llm: LLM, src: Source, concept: dict, bundle: dict, note: str, *, job_id: str) -> dict:
-    """'틀린 내용이 있어요' 판정. 실패하면 rejected로 (확인 못 한 지적으로 자료를 바꾸지 않음)."""
-    user = P.regen_judge_user(concept, cited_text(src, concept, bundle.get("rubric")), bundle,
-                              lesson_plaintext(bundle.get("lesson") or {}), note)
-    res = await call_json(llm, P.with_docs(P.with_lang(P.REGEN_JUDGE_SYSTEM, src.lang), src), user, purpose="regen_judge",
-                          schema_hint='{"verdict": "confirmed|rejected", "target": "lesson|rubric|hints", "where": str, "reason": str}',
-                          max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade, reasoning=_up(settings.reasoning_grade),
-                          priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"],
-                          fake_meta={"note": note, "concept": concept})
-    o = res.obj if isinstance(res.obj, dict) else {}
-    v = str(o.get("verdict") or "").strip().lower()
-    t = str(o.get("target") or "").strip().lower()
-    return {"verdict": v if v in ("confirmed", "rejected") else "rejected",
-            "target": t if t in ("lesson", "rubric", "hints") else "lesson",
-            "where": _nocode(str(o.get("where") or ""))[:200], "reason": _nocode(str(o.get("reason") or ""))[:300],
-            "llm_ok": res.obj is not None}
+    """'틀린 내용이 있어요' 판정 (v3-0b 중립 판정: 말투 제거 → 주장 → 익명·근거 먼저 → 근거 확인).
+    → {verdict: confirmed|rejected, targets, fixes, keep, claims, reason}. 실패하면 rejected (확인 못 한 지적으로 자료를 바꾸지 않음)."""
+    pts = "\n".join(f"- {p['id']}: {p['text']}" for p in (bundle.get("rubric") or {}).get("points", []))
+    hints = "\n".join(f"- {h}" for h in bundle.get("hints") or [])
+    material = "\n\n".join(["[lesson]\n" + lesson_plaintext(bundle.get("lesson") or {}), "[rubric]\n" + (pts or "-"), "[hints]\n" + (hints or "-")])
+    base = {"verdict": "rejected", "target": "lesson", "targets": [], "fixes": [], "keep": [], "claims": [], "reason": "", "llm_ok": True}
+    claims = await A.extract_claims(llm, "레슨·루브릭·힌트", material, note, ("lesson", "rubric", "hints"), job_id=job_id, concept_id=concept["id"])
+    if not claims:
+        return {**base, "reason": "어디가 왜 틀렸는지 한 줄로 적어 주시면 원문과 대조해 볼게요."}
+    issues = [A.make_issue(f"c{k}", c["claim"], c["target"] or None, subject=f"학습 자료({c['part']})의 내용")
+              for k, c in enumerate(claims, 1)]
+    ctx = f"개념: {concept['name']} — {concept.get('summary', '')}\n쟁점은 이 개념을 가르치는 학습 자료의 내용에 관한 것입니다."
+    if any(not c["target"] for c in claims):   # 자료 쪽 문장을 못 짚은 주장이 있을 때만 자료 전체를 보여 줌 (익명성보다 판정 가능성)
+        ctx += "\n검토 대상 학습 자료(근거가 아님, 무엇을 말하는지 확인용):\n" + material[:3000]
+    res = await A.adjudicate(llm, issues, source=src, cited=cited_text(src, concept, bundle.get("rubric")),
+                             context=ctx, job_id=job_id, concept_id=concept["id"])
+    if res is None:
+        return {**base, "reason": "지금은 원문과 대조하지 못했어요. 잠시 후 다시 눌러 주세요.", "llm_ok": False}
+    rows = _claim_rows(claims, res)
+    fixes = [r for r in rows if r["favors"] in ("student", "both", "neither")]
+    targets = sorted({r["part"] or "lesson" for r in fixes})
+    return {**base, "verdict": "confirmed" if fixes else "rejected", "target": targets[0] if targets else "lesson", "targets": targets,
+            "fixes": [{"target": r["target"], "correct": r["correct"] or r["claim"]} for r in fixes],
+            "keep": [r["claim"] for r in rows if r["favors"] in ("material", "unclear")], "claims": rows, "reason": _explain(rows),
+            "where": "; ".join((r["target"] or "")[:80] for r in fixes)}
 
 
 async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: list[dict], bundle: dict | None,
@@ -155,7 +193,8 @@ async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: 
     note = (note or "").strip()[:NOTE_CHARS]
     reasons = clean_reasons(reasons, note)
     out = {"bundle": bundle, "changed": [], "kept_previous": True, "verdict": None, "reason": None, "checks": {},
-           "attempts": 0, "reasons": reasons, "message": None}
+           "attempts": 0, "reasons": reasons, "message": None, "claims": []}
+    gen_note = "" if "wrong" in reasons else A.strip_tone(note)   # 생성 프롬프트에는 말투를 걷어 낸 글만 ('틀림'은 판정 결과만)
     if not reasons:
         out["message"] = "다시 만들 이유를 골라 주세요."
         return out
@@ -170,7 +209,7 @@ async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: 
     judge = None
     if "wrong" in reasons:
         judge = await judge_wrong(llm, src, concept, bundle, note, job_id=job_id)
-        out.update(verdict=judge["verdict"], reason=judge["reason"])
+        out.update(verdict=judge["verdict"], reason=judge["reason"], claims=judge["claims"])
     parts = plan_parts(reasons, has_history, judge)
     if not parts:
         out["message"] = (judge or {}).get("reason") or "지금 자료가 맞다고 판단해서 바꾸지 않았어요."
@@ -185,6 +224,7 @@ async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: 
         inst.append("루브릭은 검수에서 틀렸다고 확인된 포인트만 고치고, 기준을 낮추거나 포인트 수를 줄이지 마세요.")
     cur = copy.deepcopy(bundle)
     calc = (bundle.get("rubric") or {}).get("calc")
+    verify = (bundle.get("rubric") or {}).get("verify")   # v3-1 검산은 다시 만들어도 그대로
     for attempt in (1, 2):
         new = copy.deepcopy(bundle)
         fail_note = ""
@@ -205,7 +245,7 @@ async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: 
                 keep = {"lesson": new["lesson"], "rubric": new["rubric"]}
             prev = {k: new[k] for k in ("lesson", "rubric", "hints") if k not in keep}
             regen = {"keep": keep, "note": P.regen_note([REGEN_REASONS[r]["label"] for r in reasons if r in REGEN_REASONS],
-                                                        inst, note, prev, judge) + fail_note}
+                                                        inst, gen_note, prev, judge) + fail_note}
             b, rs, n = await generate_bundle(llm, src, concept, all_concepts, goal, instructions, ok_bundles, job_id,
                                              regen=regen, max_attempts=2)
             out["attempts"] += n
@@ -223,6 +263,8 @@ async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: 
             break
         if calc:
             new["rubric"]["calc"] = calc
+        if verify:
+            new["rubric"]["verify"] = verify
         out["checks"] = reason_checks([r for r in reasons if r in REGEN_REASONS and (r != "wrong" or judge["verdict"] == "confirmed")], cur, new)
         if all(out["checks"].values()):
             out.update(bundle=new, kept_previous=False, message=None,
@@ -237,25 +279,49 @@ async def regenerate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: 
 
 async def review_answer(llm: LLM, src: Source, concept: dict, lesson: dict, question: str, answer: str, reason: str,
                         note: str = "", *, job_id: str) -> dict:
-    """→ {verdict: kept|corrected|clarified|None, answer, changed}. None = 재검토 실패(횟수에 세지 않음)."""
+    """→ {verdict: kept|corrected|clarified|None, answer, changed, claims}. None = 재검토 실패(횟수에 세지 않음).
+    wrong: 첫 답 자체(c0, 누가 썼는지 밝히지 않음)와 학생 주장들을 익명으로 근거 먼저 판정 → verdict는 코드가 정하고,
+    답 글은 확정된 판정만 보고 다시 씀(학생 원래 말은 보지 않음). unclear·not_answered: 결론은 그대로 두고 쉽게 다시 씀."""
     reason = reason if reason in REVIEW_REASONS else "wrong"
-    user = P.review_user(concept, lesson_plaintext(lesson), cited_text(src, concept, None), question, answer, reason,
-                         (note or "").strip()[:NOTE_CHARS])
-    res = await call_json(llm, P.with_docs(P.with_lang(P.REVIEW_SYSTEM, src.lang), src), user, purpose="review",
-                          schema_hint='{"verdict": "kept|corrected|clarified", "answer": str, "changed": [str]}',
-                          max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade, reasoning=_up(settings.reasoning_grade),
-                          priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"],
-                          fake_meta={"question": question, "answer": answer, "reason": reason, "note": note})
-    o = res.obj if isinstance(res.obj, dict) else {}
-    v = str(o.get("verdict") or "").strip().lower()
-    text = str(o.get("answer") or "").strip()
-    if v not in ("kept", "corrected", "clarified") or not text:
-        return {"verdict": None, "answer": "지금은 다시 보지 못했어요. 잠시 후 다시 눌러 주세요.", "changed": []}
+    fail = {"verdict": None, "answer": "지금은 다시 보지 못했어요. 잠시 후 다시 눌러 주세요.", "changed": [], "claims": []}
+    cited = cited_text(src, concept, None)
+    sysw = lambda x: P.with_docs(P.with_lang(x, src.lang), src)   # noqa: E731
+    common = dict(max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade, reasoning=_up(settings.reasoning_grade),
+                  priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"])
+    if reason != "wrong":
+        res = await call_json(llm, sysw(P.REVIEW_CLARIFY_SYSTEM), P.review_clarify_user(concept, lesson_plaintext(lesson), cited, question, answer, reason),
+                              purpose="review", schema_hint='{"answer": str}', fake_meta={"verdict": "clarified"}, **common)
+        o = res.obj if isinstance(res.obj, dict) else {}
+        text = str(o.get("answer") or "").strip()
+        if not text:
+            return fail
+        verdict, ch, rows = "clarified", [], []
+    else:
+        claims = await A.extract_claims(llm, "첫 답", answer, note, ("answer",), job_id=job_id, concept_id=concept["id"])
+        issues = [A.material_issue("c0", answer, subject="질문에 대한 답 전체")] + \
+                 [A.make_issue(f"c{k}", c["claim"], c["target"] or None, subject="같은 질문에 대한 내용") for k, c in enumerate(claims, 1)]
+        res = await A.adjudicate(llm, issues, source=src, cited=cited,
+                                 context=f"개념: {concept['name']} — {concept.get('summary', '')}\n질문: {question}", job_id=job_id, concept_id=concept["id"])
+        if res is None:
+            return fail
+        r0 = next((r for r in res if r["id"] == "c0"), {"favors": "unclear", "evidence": [], "correct": "", "why": ""})
+        rows = _claim_rows(claims, res)
+        decided = [{"claim": "첫 답 전체", **{k: r0[k] for k in ("favors", "evidence", "correct", "why")}}] + rows
+        fix = [d for d in decided if d["favors"] in ("student", "both", "neither")]
+        verdict = "corrected" if fix else "clarified" if any(d["favors"] == "unclear" for d in rows) else "kept"
+        w = await call_json(llm, sysw(P.REVIEW_WRITE_SYSTEM), P.review_write_user(concept, cited, question, answer, decided),
+                            purpose="review", schema_hint='{"answer": str, "changed": [str]}', fake_meta={"verdict": verdict}, **common)
+        o = w.obj if isinstance(w.obj, dict) else {}
+        text = str(o.get("answer") or "").strip()
+        if not text:   # 글쓰기만 실패: 판정은 있으니 판정 문장으로
+            text = (" ".join(d["correct"] for d in fix if d["correct"]) if fix else (r0["why"] or "첫 답이 맞아요.")).strip()
+        if not text:
+            return fail
+        ch = [str(x)[:200] for x in o.get("changed") or [] if str(x).strip()][:5] if verdict == "corrected" else []
     if concept.get("kind") == "todo" and code_leak_lines(text) >= ASK_LEAK_LIMIT:
         text = _nocode(text)
     text = await fix_language(llm, text, src, job_id=job_id, concept_id=concept["id"])
-    ch = [str(x)[:200] for x in o.get("changed") or [] if str(x).strip()][:5] if v == "corrected" else []
-    return {"verdict": v, "answer": text[:3000], "changed": ch}
+    return {"verdict": verdict, "answer": text[:3000], "changed": ch, "claims": rows}
 
 
 # ------------------------------------------------------------------ 이의 제기
@@ -351,30 +417,58 @@ def apply_appeal(kind: str, record: dict, item: dict, verdict: str, reason: str,
 async def appeal(llm: LLM, src: Source, concept: dict, rubric: dict, kind: str, record: dict, item: dict, answer: str,
                  reason: str, note: str = "", *, hints_used: int = 0, job_id: str) -> dict:
     """kind: explain | check | impl. record: 그 시도의 결과(explain은 {points, score}). answer: 학생 답안(바뀌지 않음).
-    → {verdict: upheld|overturned|downgraded|None, reason, after, appealable}. None = 판정 실패(횟수에 세지 않음)."""
+    → {verdict: upheld|overturned|downgraded|None, reason, after, appealable, claims}. None = 판정 실패(횟수에 세지 않음).
+    중립 판정: '채점 쪽 진술'(지적)과 '이의 쪽 진술'(이유 버튼 + 말투를 걷어 낸 주장)을 익명으로, 답안은 A줄로 인용.
+    '답에 이미 있어요'는 답안 인용이 확인돼야 받아들인다."""
     from .checkers import _problem_text
     tgt = appeal_target(kind, record, item)
     if tgt is None:
         return {"verdict": None, "reason": "이 판정은 이의를 낼 수 없어요(자동 점검 결과이거나 이미 맞은 항목).", "after": record,
-                "appealable": False}
+                "appealable": False, "claims": []}
     reason = reason if reason in APPEAL_REASONS else "wrong_claim"
     criterion, finding = tgt
-    user = P.appeal_user(concept, cited_text(src, concept, rubric), _problem_text(src, concept), criterion, finding, answer,
-                         reason, (note or "").strip()[:NOTE_CHARS], kind)
-    res = await call_json(llm, P.with_docs(P.with_lang(P.APPEAL_SYSTEM, src.lang), src), user, purpose="appeal",
-                          schema_hint='{"verdict": "upheld|overturned|downgraded", "reason": str}',
-                          max_tokens=settings.max_tokens_grade, temperature=settings.temp_grade, reasoning=_up(settings.reasoning_grade),
-                          priority=PRIORITY_INTERACTIVE, job_id=job_id, concept_id=concept["id"],
-                          fake_meta={"kind": kind, "item": item, "answer": answer, "reason": reason, "note": note})
-    o = res.obj if isinstance(res.obj, dict) else {}
-    v = str(o.get("verdict") or "").strip().lower()
-    if v not in ("upheld", "overturned", "downgraded"):
-        return {"verdict": None, "reason": "지금은 다시 판정하지 못했어요. 잠시 후 다시 눌러 주세요.", "after": record, "appealable": True}
+    claims = await A.extract_claims(llm, "채점 지적", f"채점 기준: {criterion}\n지적: {finding}", note, ("finding",),
+                                    job_id=job_id, concept_id=concept["id"])
+    what = {"explain": "설명", "check": "답안", "impl": "제출 코드"}[kind]
+    c_, f_ = criterion[:200], finding[:300]
+    # 이유마다 쟁점이 다름: 답안에 있나(답안 인용 필요) / 문제 글이 요구하나(문제 글 인용 필요) / 지적이 사실인가
+    sides = {
+        "covered": (f"{what}에 '{c_}' 내용이 들어 있다.", f"{what}에 '{c_}' 내용이 없거나 부족하다: {f_}", "answer", f"{what}에 이 내용이 있는가"),
+        "not_required": (f"문제(과제) 글은 '{c_}'을(를) 요구하지 않는다.", f"문제(과제) 글이 '{c_}'을(를) 요구한다.", "problem",
+                         "문제(과제) 글이 이것을 요구하는가 (채점 기준 자체는 근거가 아님)"),
+        "wrong_claim": (f"다음 지적은 이 {what}에 대해 사실과 다르다: {f_}", f"다음 지적은 이 {what}에 대해 맞다: {f_}", None, "지적 내용이 사실인가"),
+    }
+    student_side, material_side, need, subject = sides[reason]
+    if claims:
+        student_side += " 구체적으로: " + " / ".join(c["claim"] for c in claims)
+    issues = [A.make_issue("c1", student_side, material_side, need=need, subject=subject)]
+    # '지적이 틀렸어요'는 지적이 감점 사유로 맞는지 전체를 봄: 사실인가(c1) + 문제 범위 밖의 추가 요구인가(c2, 한 진술).
+    # 사실이지만 문제가 요구하지 않은 것(개선 방안, 원자료 표 등)만 사소로 내림. c2를 '참'으로 보려면 문제 글 인용이 있어야 함.
+    # (채점 기준 이름 'p5'·'답안 전체'로 묻지 않고 지적 내용으로 물음 — 답의 오류는 문제에 적혀 있지 않아도 언제나 요구된 것)
+    if reason == "wrong_claim":
+        issues.append(A.make_issue(
+            "c2", f"다음 지적은 {what}에 쓴 내용의 오류를 짚은 것이 아니라, 문제(과제) 글이 요구하지 않은 것을 더 쓰라고 요구한다: {f_}",
+            None, need="scope",
+            subject=f"지적이 문제 범위 밖의 추가 요구인가. {what}에 쓴 내용의 사실·계산·논리·문법 오류, 문제 조건 위반, 문제가 요구한 것의 "
+                    "누락·부족을 짚은 지적이면 이 진술은 false. 문제 글에서 요구 범위를 인용해 판단 (채점 기준 자체는 근거가 아님)"))
+    res = await A.adjudicate(llm, issues, source=src, cited=cited_text(src, concept, rubric),
+                             context=f"개념: {concept['name']} — {concept.get('summary', '')}\n문제(과제) 글:\n{_problem_text(src, concept)[:3000]}"
+                                     f"\n채점 기준: {criterion}", answer=answer, job_id=job_id, concept_id=concept["id"])
+    if res is None:
+        return {"verdict": None, "reason": "지금은 다시 판정하지 못했어요. 잠시 후 다시 눌러 주세요.", "after": record, "appealable": True,
+                "claims": []}
+    r = res[0]
+    v = {"student": "overturned", "both": "downgraded"}.get(r["favors"], "upheld")
+    if v == "upheld" and len(res) > 1 and res[1]["favors"] == "student":   # 사실이지만 문제가 요구하지 않은 추가 → 사소
+        r = {**res[1], "why": res[1]["why"] or r["why"]}
+        v = "downgraded"
     if v == "downgraded" and kind == "impl":   # 코드 점검에는 심각도가 없음
         v = "upheld"
-    why = _nocode(str(o.get("reason") or ""))[:300]
-    return {"verdict": v, "reason": why, "after": apply_appeal(kind, record, item, v, why, hints_used), "appealable": True}
+    row = {"claim": student_side, "target": finding, "part": "finding", **{k: r[k] for k in ("favors", "evidence", "correct", "why")}}
+    why = r["why"] or ("원문·답안에서 근거를 찾지 못해서 지적을 유지해요." if r["favors"] == "unclear" else "")
+    return {"verdict": v, "reason": why[:300], "after": apply_appeal(kind, record, item, v, why[:300], hints_used), "appealable": True,
+            "claims": [row]}
 
 
 __all__ = ["REGEN_REASONS", "RETRY_FAILED", "REVIEW_REASONS", "APPEAL_REASONS", "regenerate_bundle", "review_answer", "appeal",
-           "reason_checks", "plan_parts", "clean_reasons", "apply_appeal", "submission_verdict", "impl_verdict", "leak_score", "leak_sentences"]
+           "reason_checks", "plan_parts", "clean_reasons", "apply_appeal", "submission_verdict", "impl_verdict", "leak_score", "leak_sentences", "judge_wrong"]

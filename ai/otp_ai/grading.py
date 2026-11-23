@@ -635,6 +635,10 @@ async def check_submission(llm: LLM, src: Source, concept: dict, rubric: dict, t
         from .validate import numbers_in
         given = {x for d in src.documents if d.kind != "data" for ln in src.lines[d.start - 1:d.end] for x in numbers_in(ln)}
         det += data_numbers(text, calc, given)   # 과제 글에 주어진 수(이론값 등)는 비교하지 않음
+    if (rubric.get("verify") or {}).get("ok") and text.strip():   # v3-1: 검산 값과 학생 최종 값 (값은 보여 주지 않음)
+        from .verify import as_calc, calc_verify
+        det += await calc_verify(llm, src, concept, rubric["verify"], text, job_id=job_id)
+        calc = calc + as_calc(rubric["verify"])   # 점검 댓글에서 검산 값을 지움 (hide_calc)
     note, shown = None, text
     steps_src: list[str] = []
     if g.submit_note:

@@ -48,11 +48,12 @@ v2는 과제 유형을 넓히는 단계였고 ai-1.0.0으로 마무리했습니�
 | 0.15.0 | 0·5 | 글 답안 점검 판정을 한 규칙으로: `ImplItem.severity`(글 답안 점검의 issue 항목), `SubmissionIssue.severity`, `ProofStep.severity` = major·minor. major가 없으면 looks_correct (유형별 예외 규칙 없앰). `CheckItem.id` `logic_selfstart`는 문제가 '자가 시작인지 판단'을 물으면 학생 결론과 식의 실제 동작이 맞는지를 봄 |
 | **1.0.0** | 전체 | v2 마무리. 0.15.0과 필드가 같고 버전만 고정. JSON Schema 내보내기에 `SubmissionCheck` 추가. 이후 v3는 1.x.0으로 필드 추가만 |
 
-### v2 → v3에서 바뀐 것 (ai-1.0.0 → ai-1.1.0, 브랜치 `ai_v3`, 진행 중)
+### v2 → v3에서 바뀐 것 (ai-1.0.0 → ai-1.2.0, 브랜치 `ai_v3`, 진행 중)
 
 | 버전 | 구역 | 바뀐 것 |
 |---|---|---|
 | 1.1.0 | 5-2·6 | 학생 요청(v3-0). `RegenResult`·`ReviewResult`·`AppealResult`, `RegenReason`·`ReviewReason`·`AppealReason`, `AIModule.regenerate_bundle`·`review_answer`·`appeal`. `LLMCallRecord.purpose`에 `bundle_request`·`regen_judge`·`review`·`appeal`. 저장·횟수·판 관리는 백엔드(ai/README "v3 변경 사항 1") |
+| 1.2.0 | 2·5·5-2·6 | 중립 판정(v3-0b)과 격리 실행·검산(v3-1). `RegenResult`·`ReviewResult`·`AppealResult`에 `claims`(`ClaimJudgement`, `Evidence`). `Rubric.verify`(`VerifyResult`, `VerifyValue`, `VerifyRun`; 학생에게 보여 주지 않음). `CheckItem.id`에 `calc_verify`. `SandboxResult`, `AIModule.run_python`. `LLMCallRecord.purpose`에 `claim_extract`·`adjudicate`·`verify_code`·`calc_extract`(`regen_judge`·`appeal`은 더 안 나옴). 배포·화면 할 일은 ai/README "v3 변경 사항 2" |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 

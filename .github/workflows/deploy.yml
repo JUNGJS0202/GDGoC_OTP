@@ -1,17 +1,20 @@
 # 배포: CI(테스트·이미지 확인) → Docker 이미지 빌드·push(Artifact Registry) → Cloud Run 배포 → 동작 확인
 # 수동 실행만 (Actions 탭 > Deploy > Run workflow).
 # 필요한 GitHub Variables: GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOYER_SA, GCP_RUNTIME_SA, GCP_CLOUDSQL_INSTANCE
-#   (외부 LLM을 쓸 때만) LLM_BASE_URL, LLM_MODEL
-# 비밀값은 GitHub에 두지 않는다. Cloud Run이 Secret Manager에서 직접 읽는다 (basic-auth, database-url, llm-api-key).
+#   (선택) LLM_BASE_URL·LLM_MODEL (local: OpenAI 호환 서버), GPT_MODEL, CLAUDE_MODEL (비우면 AI 모듈 기본 모델)
+# 비밀값은 GitHub에 두지 않는다. Cloud Run이 Secret Manager에서 직접 읽는다.
+#   필수: basic-auth, database-url
+#   선택: llm-api-key(local), gpt-api-key, claude-api-key — 값(버전)이 들어 있는 것만 연결한다.
+#         키가 연결된 공급자는 과제마다 고를 수 있고, 아래 llm_provider는 기본 공급자다.
 name: Deploy
 
 on:
   workflow_dispatch:
     inputs:
       llm_provider:
-        description: "LLM (fake: 가짜 LLM으로 배포 경로 확인, openai: 외부 API)"
+        description: "기본 LLM 공급자 (fake: 가짜 LLM, local: OpenAI 호환 서버(로컬 GPU 터널), gpt: OpenAI API, claude: Anthropic API)"
         type: choice
-        options: [fake, openai]
+        options: [fake, local, gpt, claude]
         default: fake
 
 # 배포는 한 번에 하나만. 진행 중인 배포는 취소하지 않고 끝날 때까지 기다린다
@@ -67,9 +70,30 @@ jobs:
         run: |
           ENV_VARS="OTP_LLM_PROVIDER=$LLM_PROVIDER,OTP_DEBUG_API=0"
           SECRETS="OTP_BASIC_AUTH=basic-auth:latest,OTP_DATABASE_URL=database-url:latest"
-          if [ "$LLM_PROVIDER" = "openai" ]; then
-            ENV_VARS="$ENV_VARS,OTP_LLM_BASE_URL=${{ vars.LLM_BASE_URL }},OTP_LLM_MODEL=${{ vars.LLM_MODEL }}"
-            SECRETS="$SECRETS,OTP_LLM_API_KEY=llm-api-key:latest"
+
+          # 선택 설정: GitHub Variables에 값이 있을 때만 넣는다 (없으면 AI 모듈 기본값)
+          add_env() { if [ -n "$2" ]; then ENV_VARS="$ENV_VARS,$1=$2"; fi; }
+          add_env OTP_LLM_BASE_URL "${{ vars.LLM_BASE_URL }}"
+          add_env OTP_LLM_MODEL    "${{ vars.LLM_MODEL }}"
+          add_env OTP_GPT_MODEL    "${{ vars.GPT_MODEL }}"
+          add_env OTP_CLAUDE_MODEL "${{ vars.CLAUDE_MODEL }}"
+
+          # 선택 시크릿(공급자 키): 값(버전)이 있는 것만 연결한다. 버전이 없는 시크릿을 연결하면 배포가 실패하기 때문.
+          # 배포 계정은 이 시크릿들의 메타데이터만 볼 수 있다 (secretmanager.viewer, 값은 못 읽음)
+          has_version() { [ -n "$(gcloud secrets versions list "$1" --filter='state=ENABLED' --limit=1 --format='value(name)')" ]; }
+          for pair in local:llm-api-key:OTP_LLM_API_KEY gpt:gpt-api-key:OTP_GPT_API_KEY claude:claude-api-key:OTP_CLAUDE_API_KEY; do
+            IFS=: read -r p secret env <<< "$pair"
+            if has_version "$secret"; then
+              SECRETS="$SECRETS,$env=$secret:latest"
+              echo "공급자 $p: 키 연결 ($secret)"
+            elif [ "$LLM_PROVIDER" = "$p" ] && [ "$p" != "local" ]; then
+              echo "::error::기본 공급자 $p 의 키가 없습니다. gcloud secrets versions add $secret 로 먼저 넣으세요."
+              exit 1
+            fi
+          done
+          if [ "$LLM_PROVIDER" = "local" ] && [ -z "${{ vars.LLM_BASE_URL }}" ]; then
+            echo "::error::local 공급자는 GitHub Variable LLM_BASE_URL(OpenAI 호환 서버 주소)이 필요합니다."
+            exit 1
           fi
           # --max-instances 1: 작업 큐와 LLM 잠금이 프로세스 안에 있어서 인스턴스는 반드시 1개
           # --no-cpu-throttling: 응답을 보낸 뒤에도 백그라운드 생성 작업에 CPU를 준다
@@ -89,7 +113,7 @@ jobs:
         run: |
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
           echo "서비스 주소: $URL" >> "$GITHUB_STEP_SUMMARY"
-          echo "LLM: $LLM_PROVIDER · 이미지: $IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          echo "기본 LLM: $LLM_PROVIDER · 이미지: $IMAGE" >> "$GITHUB_STEP_SUMMARY"
           # Basic Auth가 걸려 있어서 비밀번호 없이 부르면 401이 정상 (앱이 떠서 응답한다는 뜻)
           code=$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 3 --retry-all-errors "$URL/api/health")
           echo "GET /api/health → HTTP $code"

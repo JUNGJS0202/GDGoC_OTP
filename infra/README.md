@@ -13,7 +13,7 @@ GCP 프로젝트 gdgoc-otp (asia-northeast3)
  ├── [Terraform] Artifact Registry "otp"       Docker 이미지 (최근 10개 유지, 7일 넘은 것 자동 삭제)
  ├── [Terraform] 서비스 계정 otp-deployer, otp-runtime
  ├── [Terraform] WIF pool "github" / provider "github-oidc"
- ├── [Terraform] Secret Manager "basic-auth", "llm-api-key", "database-url" (상자만. 값은 직접 넣음)
+ ├── [Terraform] Secret Manager 필수 "basic-auth", "database-url" / 선택 "llm-api-key", "gpt-api-key", "claude-api-key" (상자만. 값은 직접 넣음)
  ├── [Terraform] Cloud SQL "otp-db" (PostgreSQL 17, db-f1-micro) / DB "otp"   사용자는 직접 만듦
  └── [배포 워크플로] Cloud Run 서비스 "otp" (최대 인스턴스 1, 최소 0) ──Unix 소켓──▶ Cloud SQL
 ```
@@ -80,7 +80,7 @@ terraform output github_variables
 
 이 레포 > Settings > Secrets and variables > Actions > **Variables** 탭에 추가한다:
 `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_RUNTIME_SA`, `GCP_CLOUDSQL_INSTANCE`.
-외부 LLM을 쓸 때는 `LLM_BASE_URL`, `LLM_MODEL`도 추가한다. 비밀값(Secrets)은 GitHub에 넣지 않는다.
+LLM 설정(선택)은 아래 "LLM 공급자"를 본다. 비밀값(Secrets)은 GitHub에 넣지 않는다.
 
 시크릿 값(`basic-auth` 등)은 Secret Manager에 이미 들어 있으므로 다시 넣지 않아도 된다.
 
@@ -104,14 +104,33 @@ terraform output github_variables
 ```bash
 printf '%s' 'team:비밀번호' | gcloud secrets versions add basic-auth --data-file=-
 # database-url: 위 "데이터베이스" 2단계
-# 외부 LLM을 쓸 때
-printf '%s' '실제_API_키' | gcloud secrets versions add llm-api-key --data-file=-
+# LLM 공급자 키: 아래 "LLM 공급자"
 ```
 
 **3. GitHub Variables**: 위와 같음
 
 **4. 첫 배포**: Actions 탭 > Deploy > Run workflow > `fake`. 끝나면 실행 요약에 서비스 주소가 나온다.
 (`workflow_dispatch` 워크플로는 기본 브랜치에 있어야 버튼이 보인다)
+
+## LLM 공급자
+
+AI 모듈(ai-0.3.0~)의 공급자는 `local`(OpenAI 호환 서버, 로컬 GPU 터널), `gpt`(OpenAI API), `claude`(Anthropic API), `fake`(가짜)다. Deploy를 실행할 때 고르는 `llm_provider`는 **기본 공급자**이고, 키가 연결된 공급자는 과제마다 따로 고를 수 있다(백엔드가 job별 공급자를 지원한 뒤).
+
+| 공급자 | 시크릿 (값은 직접 넣음) | GitHub Variables (선택) |
+|---|---|---|
+| `local` | `llm-api-key` (서버가 키를 요구할 때) | `LLM_BASE_URL`(필수, 예: `https://…/v1`), `LLM_MODEL` |
+| `gpt` | `gpt-api-key` | `GPT_MODEL` (비우면 AI 모듈 기본값) |
+| `claude` | `claude-api-key` | `CLAUDE_MODEL` (비우면 AI 모듈 기본값) |
+
+```bash
+printf '%s' 'sk-...' | gcloud secrets versions add gpt-api-key --data-file=-
+printf '%s' 'sk-ant-...' | gcloud secrets versions add claude-api-key --data-file=-
+```
+
+- Deploy는 **값(버전)이 들어 있는 키 시크릿만** Cloud Run에 연결한다(버전 없는 시크릿을 연결하면 배포가 실패하므로). 이를 위해 배포 계정은 이 세 시크릿의 메타데이터만 볼 수 있다(`secretmanager.viewer`, 값은 못 읽음).
+- 기본 공급자를 `gpt`/`claude`로 골랐는데 그 키가 없으면, `local`인데 `LLM_BASE_URL`이 없으면 배포 전에 멈춘다.
+- 키를 새로 넣거나 바꾼 뒤에는 다시 배포해야 앱에 반영된다(시크릿은 인스턴스가 뜰 때 읽음).
+- 외부 API를 고르면 업로드한 과제(이미지·스캔 PDF 포함)가 그 회사로 전송된다. 긴 입력(30쪽·약 30k 토큰 초과)은 AI 모듈이 로컬로 돌리므로, 로컬 서버가 없으면 `E_TOO_LARGE`가 된다.
 
 ## 알아 둘 것
 

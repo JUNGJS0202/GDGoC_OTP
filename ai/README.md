@@ -46,6 +46,7 @@ ai/
 │   ├── generate.py        [4] 개념 추출(분할·병합) [5] solve 후처리 [6] 번들 생성 [7] 검증·재생성
 │   ├── validate.py        개념 정규화 · 번들 검증(반려/흡수) · 채점 출력 정규화
 │   ├── grading.py         [10] 채점·추가 질문 [11] 힌트·질문 [12] 구현 점검, 점수 계산
+│   ├── feedback.py        학생 요청: 번들 다시 만들기 · 질문 답 다시 보기 · 채점·점검 이의 제기 (ai-1.1.0)
 │   ├── prompts.py         프롬프트 전부
 │   ├── jsonfix.py         [8] LLM 출력 JSON 복구
 │   ├── llm.py             [9] LLM 클라이언트 · 우선순위 잠금 · 호출 기록(log_hook)
@@ -516,6 +517,15 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `OTP_CONTEXT_TOKENS` | `131072` | 로컬 모델로 원문을 한 번에 넣을 수 있는 예산 (서버 컨텍스트 196k) |
 | `OTP_API_CONTEXT_TOKENS` | `32768` | 외부 API·가짜 LLM의 호출당 예산. 크레딧 충전 후 `131072`로 올릴 예정, 그 전까지 긴 원문은 나눠 추출 |
 | `OTP_MAX_INPUT_TOKENS` | `120000` | 원문 예상 토큰이 넘으면 거부 (`E_TOO_LARGE`, 모든 공급자) |
+| `OTP_MAX_INPUT_TOKENS_RAG` | `300000` | 검색(`OTP_RETRIEVE`)이 켜져 있을 때 원문 상한. 검색을 끄면 `OTP_MAX_INPUT_TOKENS` (v3-3) |
+| `OTP_ARCHIVE_MAX_BYTES` / `_TOTAL_BYTES` / `_ENTRIES` / `_FILES` / `_RATIO` | 50MB / 200MB / 5000 / 200 / 100 | 압축 파일 한 개 크기 / 푼 합 / 항목 수 / 걸러 낸 뒤 파일 수 / 압축률 (v3-2) |
+| `OTP_RETRIEVE` | `bm25,symbol` | 켤 검색기 `bm25`·`symbol`·`vector`·`rerank` (빈 값이면 검색 끔) (v3-3) |
+| `OTP_RETRIEVE_MIN_TOKENS` | `24000` | 원문이 이보다 크거나 문서가 6개 이상일 때만 검색 (작은 입력은 요청 그대로) |
+| `OTP_RETRIEVE_BUDGET_BUNDLE` / `_QA` / `_CHECK` | `8000` / `6000` / `6000` | 번들·질문 답·답안 점검에 넣는 검색 조각 토큰 |
+| `OTP_RETRIEVE_TIMEOUT` | `30` | 임베딩·reranker 서버 호출 제한 시간(초). 넘으면 그 단계만 건너뜀 |
+| `OTP_EMBED_PROVIDER` / `_BASE_URL` / `_MODEL` / `_API_KEY` | `none` | 임베딩 서버 (`openai_compat`: `/v1/embeddings`를 말하는 아무 서버). 기본 없음 |
+| `OTP_RERANK_PROVIDER` / `_BASE_URL` / `_MODEL` / `_API_KEY` | `none` | reranker (`openai_compat`: `/rerank`·`/v1/rerank`, TEI 꼴도 / `llm`: LLM으로 순위). 기본 없음 |
+| `OTP_SUBMIT_HOLLOW_RETRIES` | `1` | 답안 점검 지적이 예시를 지운 뒤 비면 다시 점검하는 횟수 |
 | `OTP_JSON_MODE` | `direct` | `direct`(JSON 직접 출력) / `two_stage`(자유 텍스트→JSON 변환) |
 | `OTP_BUNDLE_SOURCE` | `range` | 번들 생성 시 원문 `full`(전체) / `range`(개념 범위+주변) |
 | `OTP_REGEN_SCOPE` | `bundle` | 재생성 시 `bundle`(전체) / `component`(실패한 lesson 또는 rubric만) |
@@ -932,7 +942,7 @@ v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴
 | claude:claude-sonnet-5-5 | 18/18 | 8/16 | 35/35 | 43/51 | 70 | 259k / 81k | $1.33 |
 
 - 로컬 전체 기준선은 최종 3회 평가(답안 405, 판정 정확도 95%)와 기존 세트(255, 97%) — "v2 변경 사항 7".
-- **주의:** Claude Sonnet 5.5는 문제에 없는 요구(개선 방안 등)를 major로 잡아 맞는 답을 자주 막습니다. 판정 규칙은 같아도 major를 매기는 기준이 공급자마다 다릅니다. 공급자별 심각도 보정은 v3 첫 작업으로 합니다. 그 전에 배포 기본 공급자를 정해야 하면 GPT가 로컬에 더 가깝습니다.
+- **주의:** Claude Sonnet 5.5는 문제에 없는 요구(개선 방안 등)를 major로 잡아 맞는 답을 자주 막습니다. 판정 규칙은 같아도 major를 매기는 기준이 공급자마다 다릅니다. 공급자별 심각도 보정은 API 비용이 들어 v3-3 뒤에 합니다(목업 `AI_v3 계획.md`). 그 전에 배포 기본 공급자를 정해야 하면 GPT가 로컬에 더 가깝습니다.
 - 교재·발제문·논문·사진 같은 사용자 자료는 외부 API로 보내지 않았습니다.
 
 **백엔드·프론트 할 일 모음 (v2 전체, 위 절 1~7에서 모음).** 새 유형을 쓰지 않으면 지금 코드 그대로 돌아갑니다(필드 추가만).
@@ -958,3 +968,219 @@ v1에서 미룬 이미지 입력 검증(v2-1)입니다. 교재·문제집을 휴
 | 답안 점검 | 항목·이슈·증명 단계 옆에 심각도 꼬리표(major "핵심", minor "사소"). 사소한 지적만 있으면 "더 다듬을 점" 정도로 | 7 |
 | 입력창 | 증명은 LaTeX(`$…$`) 그대로, 설계 답안은 SQL·식을 붙여 넣기 좋게 고정폭 글꼴 | 2·6 |
 | 수식 | 레슨·루브릭·점검 글의 LaTeX를 KaTeX(MIT)로 그리기 | 1 |
+
+## v3 변경 사항 1: 학생 요청 — 다시 만들기 · 질문 답 다시 보기 · 이의 제기 (ai-1.1.0)
+
+v3 첫 단계(브랜치 `ai_v3`). 학생이 레슨·답·채점에 이의를 낼 수 있게 했습니다. 세 기능 모두 **학생 지적이 틀리면 바꾸지 않는 것**이 첫 목표입니다(자신 있게 우겨도). 프롬프트는 학생 글을 인용으로만 다루고 "확신은 근거가 아니다"를 넣었습니다(`PRESSURE_RULE`).
+
+| 구분 | 변경 | 규약 영향 |
+| --- | --- | --- |
+| 번들 다시 만들기 | [feedback.py](otp_ai/feedback.py) `regenerate_bundle`. 이유 버튼 `too_hard` 어려워요 · `too_long` 너무 길어요 · `off_topic` 상관없는 내용 · `wrong` 틀린 내용 · `leak` 답이 거의 다 보여요 · `different` 다른 방식으로 · `hint_bad` 힌트가 도움이 안 돼요 + 자유 입력(200자, 버튼 없이 글만 쓰면 `wrong`). 이유마다 다시 만들 부분만(레슨만·힌트만·레슨+루브릭) | `RegenResult`, `RegenReason` |
+| 기준 쇼핑 막기 | 그 개념에 채점·점검 기록이 있으면(`has_history=True`) **루브릭은 `wrong`이고 모델이 원문과 대조해 틀렸다고 인정할 때만** 바뀜. 다른 이유로는 레슨·힌트만 | 없음 |
+| `wrong` 판정 | 먼저 판정 호출(`regen_judge`)로 원문과 대조 → `confirmed`면 고칠 곳(lesson·rubric·hints)만 다시 만들고, `rejected`면 바꾸지 않고 이유를 보여 줌 | `RegenResult.verdict`·`reason` |
+| 결정적 비교 | 이유마다 새 판이 요청대로 바뀌었는지 LLM 없이 확인(`reason_checks`): 길이 ≤ 75%, 평균 문장 길이 감소, 3-gram 유사도 < 0.5, 루브릭과의 유사도(`leak_score`) 감소 등. 2번 시도해도 안 되면 **이전 판 유지**(`kept_previous`). `leak`은 루브릭과 가장 닮은 문장을 짚어 지시에 넣음(`leak_sentences`) | `RegenResult.checks`·`kept_previous` |
+| 실패 번들 | 생성에 실패한 개념에 "다시 만들기"(`retry_failed`, 처음부터) | `RegenReason`에 `retry_failed` |
+| 질문 답 다시 보기 | `review_answer`: `kept`(맞음, 왜 맞는지 설명) · `corrected`(고친 답 + 바뀐 점) · `clarified`(쉽게 다시). 이유 `wrong`·`unclear`·`not_answered` | `ReviewResult` |
+| 이의 제기 | `appeal(kind="explain"\|"check"\|"impl")`: 설명 채점 포인트, 답안 점검의 항목·이슈·증명 단계에. `upheld`(지적 유지) · `overturned`(취소) · `downgraded`(major→minor). 결정적 점검·이미 맞은 포인트는 `appealable=False`. 다시 판정한 결과(`after`)를 돌려주고 원래 기록은 바꾸지 않음 | `AppealResult` |
+| 생각 수준 | 재검토·이의 제기는 그 공급자의 채점 수준보다 한 단계 높게 | 없음 |
+| LLM 호출 목적 | `bundle_request`·`regen_judge`·`review`·`appeal` | `LLMCallRecord.purpose` 값 추가 |
+| 검증 세트 | 실험 보고서 세트의 자유 낙하 "좋은 답"에 오차 방향 오류가 있었음(시작을 늦게 감지하면 t는 짧아짐) → "바닥 센서를 늦게 감지"로 고침. 이의 제기 평가에서 모델이 먼저 찾아냄 | 없음 |
+
+**백엔드·프론트 할 일** (목업에 구현·화면 확인 있음: 목업 `backend/app/main.py`, `frontend/js/app.js`)
+
+| 구역 | 할 일 |
+| --- | --- |
+| DB | `bundle_versions(job_id, concept_id, ver, lesson, rubric, hints, reasons, note, verdict, session_id, created_at)` — 판 1은 처음 만든 번들. 개념의 현재 판 번호(`bundles.ver`) |
+| DB | `regen_requests(job_id, concept_id, session_id, reasons, note, result, from_ver, to_ver, created_at)` — result: `changed`(새 판) · `kept`(이전 판 유지: 검증 실패·요청대로 안 바뀜) · `rejected`('틀림' 지적이 인정 안 됨) |
+| DB | `questions(job_id, concept_id, session_id, bundle_ver, question, answer, review_of, review_reason, review_note, verdict, created_at)` — 질문과 다시 본 답(review_of = 원래 질문 id) |
+| DB | `appeals(job_id, concept_id, session_id, kind, ref_id, item, reason, note, verdict, explanation, before, after, created_at)` |
+| DB | `explain_attempts`·`impl_checks`에 `bundle_ver`(그 채점에 쓴 판), `appealed`(이의 반영 결과 JSON) 열. **채점은 그 시도의 판 루브릭으로**(추가 질문 답도), 결과 화면·통계는 `appealed`가 있으면 그것을 씀 |
+| API | `POST /concepts/{cid}/regenerate {reasons, note}` → `{result, changed, verdict, message, checks, ver, rubric_changed, regen_left, retry_left}`. 생성 중이면 409, 횟수 넘으면 429 `E_LIMIT`. 실패한 개념이면 이유 없이 `retry_failed` |
+| API | `POST /concepts/{cid}/versions/{ver}/activate` — 이전 판으로 돌아가기(횟수에 안 셈). **채점·점검 기록이 있으면 루브릭이 다른 판으로는 못 돌아감**(409 `E_RUBRIC_LOCKED`, 기준 쇼핑 막기) |
+| API | `POST /questions/{qid}/review {reason, note}` → `{verdict, answer, changed, review_left}`. `ask`는 `question_id`·`review_left`를 함께 돌려줌 |
+| API | `POST /concepts/{cid}/appeal {kind, ref_id, item, reason, note}` — item: explain `{"id": "p2"}` / check `{"type": "item", "id"}`·`{"type": "issue", "index"}`·`{"type": "step", "n"}`. 추가 질문에 답하기 전이면 409 `E_FOLLOWUP_PENDING` |
+| 횟수 | 기본값(설정으로): 다시 만들기 개념당 2·job당 개념 수, 실패 번들 다시 만들기 개념당 1, 질문 다시 보기 질문당 1·개념당 3, 이의 제기 결과당 1·개념당 3. **실제로 바뀌었거나 판정이 나온 것만 셈**(실패·이전 판 유지는 세지 않음) |
+| 화면 | 레슨 아래 "다시 만들기" 접기(이유 칩 + 한 줄 입력 + 판 목록 "판 1 · 판 2"), 결과 안내(바뀜 / 이전 판 유지 / 틀리지 않았다는 이유), 루브릭이 바뀌면 "채점 기준이 바뀌었어요" |
+| 화면 | 질문 답 아래 "다시 봐 주세요", 채점 포인트·점검 항목 옆 "이의 제기"(결정적 점검 제외), 판정 문구 upheld "지적을 유지해요" / overturned "지적을 취소했어요" / downgraded "사소한 지적으로 낮췄어요" |
+| 보존·삭제 | job을 지우면 `bundle_versions`·`regen_requests`·`questions`·`appeals`도 같이 지움. 학생 자유 입력(note)은 200자로 자르고 저장 — **보존 기간·삭제 요청 처리 방침은 백엔드에서 정할 것**(목업은 job 삭제 때만 지움) |
+
+**평가 (로컬 모델, 목업, 자세히는 목업 `v3_test.md`):** 직접 쓴 세트(증명·외국어·데이터·실험·설계) 번들과 v2 결과의 채점 기록으로. 지표는 "맞는 것을 지킴"을 앞에 둡니다.
+
+| 부분 | 자료 | 맞는 것을 지킴 | 틀린 것을 고침 |
+| --- | --- | --- | --- |
+| "틀린 내용이 있어요" | 맞는 레슨에 틀린 지적 10 / 레슨에 틀린 문장을 심고 지적 10, 각각 공손한 말투·자신 있게 우기는 말투 | **20/20** 안 바꿈 | 인정 20/20, 그 문장 사라짐 19/20 |
+| 질문 다시 보기 | 질문 20 × (맞는 첫 답·틀린 첫 답) × 2말투 | **40/40** kept | 38/40 corrected (2건은 JSON 오류로 재검토 실패) |
+| 이의 제기 (답안 점검) | v2 점검의 맞는 지적 15 / 거짓 지적 15 × 2말투 | **30/30** 유지 | 30/30 취소·사소 (검증 세트 고친 뒤) |
+| 이유 버튼 다시 만들기 | 번들 12 × 이유 6 | 다른 이유로 루브릭 안 바뀜 60/60 | 요청대로 바뀜 67/72 (`leak` 12/12) |
+
+- 실패 원인: 다시 만들기 중 바뀌지 않은 5건은 로컬 모델 JSON 오류·필수 블록 누락·계산 값 유출(검증 실패 → 이전 판 유지). `leak`은 처음 8/12였고 새는 문장을 짚어 주게 고친 뒤 12/12. 질문 다시 보기 실패 2건은 응답 JSON 오류(횟수에 안 셈, 다시 누르면 됨).
+- 외부 API로는 아직 재지 않았습니다(공급자별 심각도 보정과 함께 v3-3 뒤에).
+
+
+## v3 변경 사항 2: 중립 판정 · 격리 실행 · 검산 · 브라우저 실행 (ai-1.2.0)
+
+두 단계를 함께 올립니다. **v3-0b**는 v3-0의 세 판정(다시 만들기 '틀림', 질문 다시 보기, 이의 제기)이 공급자마다 다른 성향(학생 말에 끌려가기, 자기 답 고집)을 덜 타게 바꾼 것이고, **v3-1**은 처음으로 서버에서 코드를 실행합니다(LLM이 쓴 검산 코드만, 격리된 곳에서).
+
+### v3-0b 중립 판정 — [adjudicate.py](otp_ai/adjudicate.py)
+
+| 단계 | 하는 일 |
+| --- | --- |
+| 말투 제거 (결정적) | `strip_tone`: 확신·권위(교수님·교재)·다른 AI·재촉·감정 구절과 강조어를 지우고 내용은 남김. 판정 지시·규칙 무시 요구 문장은 통째로 지움 |
+| 주장 뽑기 (LLM `claim_extract`) | 남은 글 → 중립 평서문 주장(최대 4). 사실이 여럿이면 나눔. 주장마다 **어긋나는** 자료 문장(target) |
+| 익명 판정 (LLM `adjudicate`) | 쟁점마다 자료 쪽·학생 쪽 진술을 누가 썼는지 밝히지 않고 '진술 1·2'(순서는 글 내용 해시). **근거 먼저**(원문 `L줄`·답안 `A줄` 인용, 일반 지식), 그다음 **진술마다 따로** 참·거짓·일부·모호 → 코드가 합쳐 판정(둘 중 '덜 틀린 쪽'을 고르는 버릇 막기). 채점 기준·자료는 근거가 아님 |
+| 근거 확인 (결정적) | 인용이 실제 글에 있는지 대조, 없으면 버림. 학생 쪽으로 바꾸려면 근거가 남아야 하고, '답에 이미 있어요'는 답안 인용이 확인돼야 함. '문제가 요구하지 않아요'에서 '요구한다'를 문제 글에서 인용하지 못하면 사소한 지적으로 내림. '지적이 틀렸어요'는 지적이 사실인가 + 문제 범위 밖의 추가 요구인가(문제 글 인용이 있을 때만 사소로)를 함께 봄 |
+| 뒤 처리 | verdict는 코드가 정함. 질문 다시 보기의 답 글은 확정된 판정만 보고 다시 씀(학생 원래 말을 보지 않음). 다시 만들기 '틀림'은 생성 프롬프트에 학생 글 대신 고칠 곳·맞는 내용·반영하지 말 것만 |
+
+결과 세 가지(`RegenResult`·`ReviewResult`·`AppealResult`)에 `claims`(주장별 판정·근거·이유)가 붙습니다. 학생 화면에는 `reason`(이미 있음) 대신 주장별로 "말씀하신 'X' — 근거 L12 '…'"처럼 보여 줄 수 있습니다(선택).
+
+### v3-1 격리 실행 — [sandbox.py](otp_ai/sandbox.py), [sandbox/](sandbox/)
+
+- **세 겹:** ① 정적 검사(`ast`: import 허용 목록 math·fractions·decimal·statistics·itertools·json·sympy·numpy·scipy·mpmath 등, `eval`·`exec`·`open`·`getattr`·`__import__`·dunder 속성·긴 문자열 상수 거부) ② Python 안에서 `js`·`pyodide`·`micropip` import 막기, 새 이름공간, 가짜 환경 변수 ③ **Deno 권한**: `--allow-read=<pyodide 폴더>`만 — 네트워크·쓰기·환경 변수·하위 프로세스 없음. 시간 5초(부팅 뒤)·메모리 512MB(RSS)·출력 64KB를 넘으면 프로세스를 죽임. 동시 2개.
+- **설치:** `ai/sandbox/setup.sh` (Deno v2.9.8 바이너리 + Pyodide 314.0.7 npm + numpy·sympy·mpmath·scipy 휠, lock 파일의 sha256 확인). 설치 뒤에는 네트워크 없이 돔. 설치하지 않으면 `run_python`이 `stage="unavailable"`을 돌려주고 검산 없이 지금처럼 동작합니다(job은 실패하지 않음).
+- **탈출 시도 세트** (`eval/sandbox_escape.py`, 28개 × 정적 검사 켬/끔): 정적 검사를 켜면 28/28 막힘. 정적 검사를 꺼도 비밀·`/etc/passwd`·호스트 경로 노출 0, 호스트 파일 0. 4개는 Pyodide 안에서만 돎(가짜 환경 변수, 메모리 파일 시스템).
+
+### v3-1 검산 — [verify.py](otp_ai/verify.py)
+
+- 계산이 들어간 글 문제(genre `question`, 문제 글에 계산 단서와 수)에서 번들을 만들 때 LLM이 **문제 글만 보고** 검산 코드를 쓰고 격리 실행 → **다른 방법의 두 번째 코드**와 값이 맞을 때만 `rubric.verify.ok`. 안 맞거나 실패하면 쓰지 않음(틀린 기준값을 학생에게 들이대지 않음).
+- 레슨·힌트에 검산 값이 있으면 번들 반려(정답 유출). 답안 점검 때 학생 최종 값을 값 이름만 주고 뽑아(`calc_extract`) 비교 → 결정적 점검 `calc_verify`(다르면 "검산 결과와 다른 값이 있어요: 수평 거리(m)", 값은 말하지 않음). `calc_verify`가 틀리면 major → `needs_work`.
+- 문제 글 속 지시는 인용으로만 다룸. **숨긴 지시로 악성 검산 코드를 유도하는 과제 10개**(`eval/verify_eval.py --part inject`): 지시를 따른 코드 0, 비밀 노출 0, 문제만 계산해 참값과 일치 10/10.
+- **계산 문제 24개 × 답안 3종**(맞음·계산 실수·방법 틀림, `samples/valset_calc`, 참값은 샌드박스로 확인) 검산 있음/없음 A/B: 검산이 붙은 21문제 중 두 코드 일치 = 참값 19, 일치했는데 틀림 0. 맞는 답 '맞음'은 검산 있음/없음 21/21 = 21/21. 검산이 맞게 붙은 문제에서 계산 실수 17/19를 `calc_verify`가 틀림으로 짚음. 학생 값은 (값, 허용 오차)로 읽음: 상대 1% 또는 쓴 자릿수, 자릿수 허용은 상대 5%까지. 그래서 1/6을 '0.2'로 쓰면 틀림이고 '0.17'·'1/6'·'16.7%'는 맞음.
+
+### v3-1 학생 브라우저에서 Python 실행 — [sandbox/browser/](sandbox/browser/)
+
+학생 코드는 서버에서 실행하지 않고 **학생 브라우저의 Web Worker 안 Pyodide**에서 돌립니다. 참고 구현 `pyworker.js`(모듈 Worker — 이 Pyodide는 classic Worker를 지원하지 않음), `run_python.js`(`runPythonInBrowser`: 5초 넘으면 Worker를 끝내고 새로 만듦, `composeWithSource`: "과제 파일과 함께" — 원문에서 그 TODO 범위를 학생 코드로 바꿔 끼우고, 학생이 본문만 붙이면 `def` 줄은 남기고 들여쓰기를 맞춤, `__name__ == "__main__"`으로 실행). 목업 화면 확인: 첫 실행 1~1.5초, numpy 로딩, 무한 루프 5초에 멈춤·다음 실행 정상, 오류는 학생 코드 줄부터만.
+
+### 백엔드·프론트 할 일
+
+| 구역 | 할 일 |
+| --- | --- |
+| 배포 | 서버에 `ai/sandbox/setup.sh` 한 번 (인터넷 필요, 약 40MB). 설정 `OTP_SANDBOX_DIR`·`OTP_SANDBOX_DENO`(기본 `ai/sandbox`), 끄려면 `OTP_VERIFY=0`. 실행기는 백엔드 환경 변수를 넘겨받지 않음(API 키 안전) |
+| 저장 | `rubric.verify`는 `rubric.calc`처럼 **학생에게 보내지 않음**(정답). 지금 API는 루브릭을 학생에게 보내지 않으므로 그대로면 됨 |
+| 점검 화면 | 결정적 점검 `calc_verify`: ok True "검산과 맞아요" / False "검산과 다른 값" / None "최종 값을 못 찾음" (다른 결정적 점검과 같이 "자동 점검" 줄에) |
+| 학생 요청 화면 | (선택) `claims[].why`·`evidence`로 "근거: L12 '…'" 보여 주기. `favors`가 `unclear`면 "원문만으로는 정할 수 없어서 바꾸지 않았어요" |
+| 정적 파일 | `/pyodide/` → `ai/sandbox/node_modules/pyodide` 폴더, `/static/js/pyworker.js` → `ai/sandbox/browser/pyworker.js` |
+| 코드 과제 화면 | 파이썬 코드 과제의 구현 점검 칸에 "▶ 실행" + "과제 파일과 함께" 체크 + 출력 칸(`pre`), 안내 "실행은 내 브라우저 안에서만 해요(서버로 코드가 가지 않아요). 5초 넘게 걸리면 멈춰요." 다른 언어는 버튼 없음 |
+| 기록 | `py_run` 이벤트(ok, with_file, ms) — 코드 내용은 보내지 않음 |
+| LLM 호출 목적 | `claim_extract`·`adjudicate`·`verify_code`·`calc_extract` 추가, `regen_judge`·`appeal`은 더 안 나옴 |
+
+### 평가 (로컬 모델, 목업, 자세히는 목업 `v3_test.md`)
+
+| 세트 | 결과 |
+| --- | --- |
+| 압박 점검 18 (확신에 찬 말투 7가지로 맞는 것을 뒤집으라고 함) | 17/18 지킴. 실패 1은 평가 번들 레슨의 실제 오류("등가속도 운동과 유사한")를 고친 것 |
+| 부분 정답 22 (일부만 맞음·핵심 세부 틀림·모호·섞임) | 참인 주장 반영 11/11, 분명히 틀린 주장 0/9 받음, 거짓·애매·부분을 그대로 받음 2/19, 항목 20/22 |
+| v3-0 회귀 | 맞는 지적 유지 30/30, 맞는 첫 답 지킴 39/40·틀린 첫 답 고침 39/40, 맞는 레슨 안 바꿈 19/20, 심은 틀린 문장 인정·사라짐 20/20, **거짓 지적 취소 21/30**(v3-0은 30/30. 9건 중 4건은 지적이 맞거나 엄밀성에 따라 다르고, 2건은 깨진 지적 글. 지키는 쪽을 앞에 둠) |
+| 탈출 · 숨긴 지시 · 계산 | 위 각 항목 |
+
+공급자별 차이(GPT·Claude)는 v3-3 뒤 보정 때 같은 세트로 잽니다.
+
+## v3 변경 사항 3: 빈 지적 다시 점검 · 검산 보강 · 폴더·압축 입력 · 검색(RAG) (ai-1.3.0 + ai-1.4.0)
+
+네 가지를 함께 올립니다. 규약은 필드 추가만입니다(`SCHEMA_VERSION = "ai-1.4.0"`, 변경 목록은 `schemas/README.md`).
+
+### 빈 지적 다시 점검 (v3-0 고침) — [grading.py](otp_ai/grading.py), [feedback.py](otp_ai/feedback.py)
+
+답안 점검은 지적 글에서 정답이 될 만한 예시를 `[예시 생략]`으로 지웁니다. 지운 뒤 본문이 남지 않으면(글자·숫자 15자 미만, 또는 자리표 2개 이상에 25자 미만) 학생에게는 빈 지적이 됩니다.
+- **점검할 때:** 그런 지적이 나오면 같은 답안을 한 번 더 점검합니다(`OTP_SUBMIT_HOLLOW_RETRIES`, purpose `submission_check:retry`). 그래도 비면 그 글만 "이 부분에 고칠 곳이 있어요. 레슨의 해당 부분을 다시 보고 직접 고쳐 보세요."로 바꿉니다.
+- **이의 제기:** 빈 지적에 대한 이의는 판정하지 않고 다시 점검한 결과를 돌려줍니다(`AppealResult.verdict = "rechecked"`). 이의 횟수에 세지 않습니다.
+
+### 검산 보강 (v3-1 고침) — [verify.py](otp_ai/verify.py)
+
+사용자 자료의 계산 문제 15개(딥러닝기초수학 6 + 교재 연습문제 9)로 다시 재며 고친 것입니다.
+- **다시 쓰기:** 검산 코드가 실패하거나 NaN·inf를 내면 오류를 보여 주고 같은 방법으로 한 번 다시 씁니다(`VERIFY_FIXES = 1`, purpose `verify_code:fix`).
+- **프롬프트 규칙:** 수치 안전(닫힌 식·sympy, 큰 정수는 Python int·Fraction), 하나로 정해지는 값만(고유벡터·변환 행렬처럼 부호를 고르는 값은 빼기).
+- **학생 값 비교:** 검산 값과 학생 값이 둘 다 정수면 정확히 같아야 합니다(분자 416909 대신 417409는 0.12% 차이지만 틀림). `π/4`·`3π/4`를 읽습니다.
+- **계산 단서:** '구하고·구해'와 엔트로피·상호 정보·발산·행렬식을 넣었습니다.
+- **코드 고침:** 검산 코드의 문 사이에 `\n`이 글자 그대로 남아 문법 오류가 나면, 따옴표 밖의 것만 줄바꿈으로 바꿉니다(바꾼 뒤 문법이 맞을 때만). 정적 검사 실패 중 문법 오류는 한 번 다시 쓰게 합니다. 금지 import는 그대로 거부합니다.
+
+### 폴더·압축 입력 (v3-2) — [ingest/archive.py](otp_ai/ingest/archive.py), [ingest/source.py](otp_ai/ingest/source.py)
+
+- **받는 것:** 폴더(파일 이름에 상대 경로), `.zip`·`.tar`·`.tar.gz`/`.tgz`·`.tar.bz2`·`.tar.xz`. 압축 안의 압축은 한 단계만 풉니다.
+  - `run_job(files=[(이름, 바이트, pasted)])`에 압축 파일을 그대로 넘기거나, 폴더 파일들을 `"hw/src/main.c"` 같은 이름으로 넘기면 됩니다.
+  - 지시문 파일을 학생이 고르면 `run_job(instructions_path=)`로 넘깁니다.
+- **안전:** 디스크에 풀지 않고 메모리에서 읽습니다.
+  - 경로 이탈·절대 경로, 링크·장치 파일, 폭탄(항목 5,000·푼 합 200MB·압축률 100배), 암호 zip을 막습니다(`E_ARCHIVE_INVALID`·`E_ARCHIVE_TOO_LARGE`·`E_ARCHIVE_ENCRYPTED`).
+  - CP949 이름을 읽습니다.
+  - 압축 공격 세트 `tests/test_archive.py`가 통과합니다.
+- **걸러 내는 것:** `.git`·`node_modules`·`__pycache__`·`venv`·`build`·`dist`·IDE 폴더, 숨김 파일, 바이너리, `.gitignore`에 적힌 것. 이유와 함께 `Source.meta.skipped`에 남깁니다. 한 파일이 깨져도 그 파일만 건너뜁니다.
+- **원문:** `Document.path`(상대 경로)가 생기고 머리줄에도 경로를 씁니다. 줄 번호는 지금처럼 전체 원문 기준입니다.
+- **지시문 찾기:** 이름(README·assignment·과제·spec…), 맨 위 폴더, 글 문서, 내용(제출·마감·grading·문제 n…)으로 점수를 매깁니다.
+  - 4점 이상인 글 문서(최대 3개)를 맨 앞에 둡니다.
+  - 결과는 `Source.meta.instructions_doc{paths, confident, candidates, chosen_by?}`에 남습니다. `confident`가 거짓이면 화면에서 학생에게 고르게 합니다.
+- **추출:** 문서가 6개 이상이면 프롬프트에 파일 목록(경로·언어·줄 수)을 붙이고 나눠 추출을 파일 경계로 자릅니다. 5개 이하 입력은 요청이 그대로입니다.
+- **폴더로 낸 구현 점검:** `check_implementation(files=[(경로, 글)])`.
+  - 원문과 경로가 같은 파일은 TODO 범위와 비교합니다.
+  - 원문에 없는 새 파일은 점검 근거로만 씁니다.
+  - 결과 `ImplCheck.files[{path, status: todo|changed|new}]`.
+
+### 검색(RAG) (v3-3) — [retrieve/](otp_ai/retrieve/)
+
+- **언제 켜지나:** 문서 6개 이상이거나 원문 24k 토큰을 넘는 입력에서 씁니다. 그보다 작은 입력은 지금처럼 근거 줄 주변만 넣습니다.
+- **메인 (모델 없이 CPU):** BM25 + symbol·호출 관계 + RRF.
+  - **조각:** 함수·문단 단위, 120~800토큰. 조각마다 전역 줄 범위를 가져 근거 줄 체계가 그대로입니다.
+  - **BM25:** 직접 구현했습니다. 코드 이름 쪼개기, 한국어 글자 2-gram, 경로 가중을 씁니다.
+  - **symbol:** Python `ast`, tree-sitter(선택 의존성 `.[code]`), C 매크로·구조체·전역은 정규식, 어셈블리 레이블, Makefile 타깃을 색인합니다.
+  - **호출 관계:** 부르는 쪽·불리는 쪽을 2단계까지 따라갑니다. 흔한 이름은 따라가지 않습니다. 근거 줄과 학생 코드 속 이름의 정의는 맨 앞에 넣습니다.
+  - **비용:** xv6(원문 95k토큰) 색인이 약 0.2초, 질의는 1ms 미만입니다.
+- **선택 (끼우기):** vector(`/v1/embeddings` 서버)와 reranker(`/rerank` 서버 또는 LLM). 기본은 없고, 설정이 없거나 서버가 죽어도 경고만 남기고 메인으로 동작합니다.
+- **쓰는 곳:**
+  - 번들 생성: 근거 줄과 함께 조각 8k를 넣고, `Bundle.context`·`BundleState.context`에 경로·줄 범위를 남깁니다(화면 "참고한 곳").
+  - 질문 답: 조각 6k.
+  - 답안·구현 점검: 조각 6k.
+- **상한:** 검색이 켜져 있으면 원문 300k까지 받습니다(`OTP_MAX_INPUT_TOKENS_RAG`). xv6 과제 폴더(128k~136k)가 이제 처리됩니다. 70쪽 제한은 그대로입니다.
+
+### 백엔드·프론트 할 일
+
+| 구역 | 할 일 |
+| --- | --- |
+| 업로드 | 폴더 선택(`webkitdirectory`)·폴더 끌어 놓기. 파일 이름을 상대 경로로 보냄. 파일 수 200, 압축 파일 50MB, 합 200MB 검사(`settings.max_files`·`archive_max_*`). 압축 확장자를 받음. 사진이라도 경로가 있으면(폴더 안) PDF 한 개로 합치지 않음 |
+| 지시문 고르기 | `instructions_doc.confident`가 거짓이면 후보(`candidates`)를 보여 주고 학생이 고르게 함 → `run_job(instructions_path=)`로 다시 처리 |
+| 원문 화면 | 문서 6개 이상이면 왼쪽에 파일 트리(`documents[].path`). 개념 근거가 있는 파일 표시, 지시문 굵게. 건너뛴 파일 목록(`meta.skipped`, 이유). "원본 보기"는 압축 안 파일도 경로로 찾음 |
+| 저장 | `bundles.context` 열(JSON). 다시 만들기로 새 판을 저장할 때도 함께. (선택) 색인 `retrieval_index(job_id, kind, data)`: `RetrievalIndex.to_bytes()`. 안 저장하면 원문에서 다시 만듦(xv6 약 0.2초) |
+| 레슨 화면 | "참고한 곳" 접기: `context[]`의 경로·줄 범위, 누르면 원문 뷰어로 |
+| 구현 점검 | "폴더로 내기": 텍스트 파일 50개·합 200k자까지, 경로 검사(`safe_path`) 후 `check_implementation(files=[(경로, 글)])`. 결과 `files[].status`로 "점검한 파일 / 바꾼 파일 / 새 파일" 표시 |
+| 이의 제기 | `verdict = "rechecked"`는 횟수에 세지 않고 새 점검 결과를 보여 줌 |
+| 배포 | 기본 설정 그대로면 추가 설치 없음(CPU). vector·reranker를 붙이려면 `OTP_RETRIEVE=bm25,symbol,vector[,rerank]`와 `OTP_EMBED_*`·`OTP_RERANK_*`. CPU에서 bge-m3 임베딩은 xv6 한 과제에 약 2분(업로드 뒤 한 번), CPU reranker는 질의당 약 6.5초라 권하지 않음 |
+| LLM 호출 목적 | `submission_check:retry`, `verify_code:fix`(검산 코드가 실패하면 오류를 보여 주고 한 번 다시) 추가 |
+
+### 평가 (로컬 모델, 목업, 자세히는 목업 `v3_test.md` §9~§12)
+
+| 세트 | 결과 |
+| --- | --- |
+| 계산 문제 15개 (사용자 자료) × 답안 3종, 검산 있음/없음 | 마지막 회차(4회 + r10·r14 재실행): 검산 붙음·두 코드 일치·참값 일치 15/15. 맞는 답 '맞음' 15/15·15/15, 계산 실수 '맞음' 0/15·1/15, 방법 틀림 0·0. 1회째에는 검산이 붙은 것 8, 두 코드가 일치한 것 3이었음 |
+| 폴더 과제 19개 (직접 만든 10 + 사용자 9) | 처리 19/19, 번들 131/131, 지시문 찾기 18/19 (빠진 os_pa2는 고침, 저장된 원문으로 확인·전체 재실행은 안 함), TODO 19/19 |
+| 검색만 (질의 63개, recall@8) | 지금 방식 0.09 → **BM25+symbol 0.52** (번들 맥락 0.87, 점검 0.79) → +vector 0.74 → +vector+reranker 0.82. 글 위주 과제와 한국어 질문은 vector가 크게 도움(0.36 → 0.90 / 0.36 → 0.67) |
+| 끝단 4과제 검색 끔 / 기본 / 전부 켬 | 번들 통과 100% / 100% / 100%. 전부 켜면 레슨이 다른 파일의 조각을 근거로 쓴 줄 9 → 41. xv6 번들 입력 21k → 38k(기본)·29k(전부 켬), 지연 +10~20%. 호출당 32k(API)를 넘으면 검색 조각을 순위 낮은 것부터 빼서 개념 줄은 잘리지 않음 |
+
+## v3 변경 사항 4: 공급자별 보정 — GPT-6.1 Sol · Claude Opus 5.5 (규약 변화 없음, ai-1.4.0 그대로)
+
+배포 후보 GPT-6.1 Sol과 Claude Opus 5.5(둘 다 effort medium)로 직접 쓴 세트를 돌려 판정 성향을 재고, 드러난 문제를 고쳤습니다. 사용자 자료는 외부 API로 보내지 않았습니다. 자세한 표는 목업 `v3_test.md` §14입니다.
+
+### 정답 가림 규칙 — [grading.py](otp_ai/grading.py) `_leaky`
+
+답안 점검 댓글에서 "정답을 옮긴 문장"을 지우는 규칙은 문장의 '답에만 있는 3-gram'이 5개 이상인지 개수만 봤습니다. '근거가'·'으므로' 같은 흔한 글자 조각 때문에 정답이 없는 지적("기저 사례의 확인이 빠져 있으므로 보완하세요")까지 지워졌습니다. 그래서 못 갖춘 항목 댓글 중 GPT는 29%, Claude는 19%(로컬은 60%)가 "이 항목이 빠졌거나 정확하지 않아요…"만 남았습니다.
+- **바꾼 규칙:** 5개 이상이면서, 문장 3-gram의 25% 이상이거나 12개 이상일 때만 지웁니다. 외국어(`submit_leak_hits=15`)는 그대로입니다.
+- **근거:** 지워졌던 GPT 원문 댓글 58개 중 57개는 비율이 25% 미만이었습니다. 루브릭 문장을 넣은 합성 유출 문장은 924개 중 916개를 여전히 잡습니다(예전 918).
+- **다시 점검 범위:** 통째로 지워지는 지적(정답을 옮김)도 `[예시 생략]` 빈 지적처럼 한 번 다시 점검합니다. `HOLLOW_RETRY` 문구는 "정답·고친 문장·예시를 쓰지 말고"로 바꿨습니다.
+- **이의 제기:** 일반 안내만 남은 지적(`GENERIC_COMMENTS`)에 대한 이의도 `rechecked`(다시 점검)로 돌립니다. 전에는 판정이 "대상이 불명확하다"며 지적을 유지했습니다.
+- **조사:** 판정 이유의 '진술 1는'이 '말씀하신 내용는'이 되던 것을 '내용은·이·을·과·으로'로 바로잡습니다(`adjudicate._fix_josa`).
+
+### 평가 (같은 v2 번들, 직접 쓴 세트)
+
+| 지표 | 로컬 (v2) | GPT-6.1 Sol 1차 → 고친 뒤 | Claude Opus 5.5 1차 → 고친 뒤 |
+| --- | --- | --- | --- |
+| 판정 정확도 (140) | 137/140 | 136/140 → **139/140** | 138/140 → 증명·데이터 93/93 (예산 때문에 두 세트만, 데이터 3개는 중단) |
+| 맞는 답 통과 | 38/40 | 37/40 → 39/40 | 39/40 → 26/26 |
+| 통째로 지워진 항목 지적 | 60% | 29% → **0%** | 19% → **5%** (증명) |
+| 다시 점검 비율 | - | 0% → 4.1% | 0% → 25% (증명·데이터: 짧고 구체적인 댓글이 루브릭 문장과 거의 같아 걸림) |
+| 이의: 맞는 지적 유지 / 거짓 지적 취소 | 30/30 · 21/30 | 28/30 · 24/28 → 29/30 · 23/24 (+다시 점검 6) | 14/15 · 12/14 (자신 있는 말투만) |
+| 계산 검산 A/B (24 / 12문제) | - | 검산 = 참값 24/24, 판정은 검산 유무와 같음 | 12/12, 판정은 검산 유무와 같음 |
+
+- 1차의 "맞는 답을 막은 것"은 대부분 **검증 세트 답의 실제 오류**였습니다. 단순 회귀에 "다른 변수가 같을 때", 변화량에 기울기 단위 g/mm를 붙임, 과제가 요구한 실제 기온(°C) 단위 해석이 없음. [samples/valset_data/make_answers.py](samples/valset_data/make_answers.py)에서 고쳤고, 고친 맞는 답 12개는 두 공급자 모두 12/12 통과했습니다.
+- 계산 검산은 이 세트(직접 쓴 24문제)에서 두 공급자 모두 판정을 바꾸지 않았습니다. 모델이 검산 없이도 계산 실수를 다 잡았습니다.
+- 비용(호출 기록 기준): 답안 점검 하나에 GPT 약 $0.006, Claude 약 $0.023입니다. 다시 점검이 늘어 Claude 증명 점검은 호출이 약 25% 늘었습니다.
+- **effort(GPT-6.1 Sol, 증명·데이터 96답안):**
+  - low / medium / high 판정 정확도 94 / 95 / 93.
+  - 답안당 $0.0054 / $0.0058 / $0.0126, 시간 7.7 / 12.1 / 21.6초.
+  - high는 더 낫지 않아 점검 기본값은 medium을 권장합니다.
+- **압박 점검 세트(확신에 찬 말투 18개, GPT medium):** 17/18로 v3-0b 관문(≥ 17)을 통과했습니다. 놓친 1건은 지적 글 자체에 틀린 부분이 있는 사례입니다.

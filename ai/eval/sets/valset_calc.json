@@ -1,0 +1,257 @@
+{
+ "_doc": "v3-1 계산 문제 세트 (samples/valset_calc, 직접 작성). truth는 샌드박스로 확인한 참값.",
+ "files": [
+  {
+   "file": "problems.md",
+   "labels": [
+    {
+     "name": "문제 1 역학",
+     "find": "## 문제 1 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c1",
+     "truth": {
+      "distance_m": 25
+     }
+    },
+    {
+     "name": "문제 2 역학",
+     "find": "## 문제 2 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c2",
+     "truth": {
+      "range_m": 30.3
+     }
+    },
+    {
+     "name": "문제 3 회로",
+     "find": "## 문제 3 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c3",
+     "truth": {
+      "current_A": 3
+     }
+    },
+    {
+     "name": "문제 4 진동",
+     "find": "## 문제 4 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c4",
+     "truth": {
+      "period_s": 0.3142
+     }
+    },
+    {
+     "name": "문제 5 열",
+     "find": "## 문제 5 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c5",
+     "truth": {
+      "heat_J": 502320
+     }
+    },
+    {
+     "name": "문제 6 광학",
+     "find": "## 문제 6 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c6",
+     "truth": {
+      "image_cm": 15
+     }
+    },
+    {
+     "name": "문제 7 미적분",
+     "find": "## 문제 7 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c7",
+     "truth": {
+      "integral": 1
+     }
+    },
+    {
+     "name": "문제 8 미분방정식",
+     "find": "## 문제 8 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c8",
+     "truth": {
+      "y1": 22.17
+     }
+    },
+    {
+     "name": "문제 9 선형대수",
+     "find": "## 문제 9 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c9",
+     "truth": {
+      "eigenvalues": [
+       1,
+       3
+      ]
+     }
+    },
+    {
+     "name": "문제 10 연립방정식",
+     "find": "## 문제 10 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c10",
+     "truth": {
+      "x": 3,
+      "y": 2
+     }
+    },
+    {
+     "name": "문제 11 급수",
+     "find": "## 문제 11 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c11",
+     "truth": {
+      "sum": 1
+     }
+    },
+    {
+     "name": "문제 12 근사",
+     "find": "## 문제 12 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c12",
+     "truth": {
+      "approx": 1.105
+     }
+    },
+    {
+     "name": "문제 13 확률",
+     "find": "## 문제 13 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c13",
+     "truth": {
+      "prob": 0.1667
+     }
+    },
+    {
+     "name": "문제 14 확률",
+     "find": "## 문제 14 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c14",
+     "truth": {
+      "prob": 0.1172
+     }
+    },
+    {
+     "name": "문제 15 확률",
+     "find": "## 문제 15 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c15",
+     "truth": {
+      "prob": 0.1667
+     }
+    },
+    {
+     "name": "문제 16 확률",
+     "find": "## 문제 16 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c16",
+     "truth": {
+      "EX2": 5.333
+     }
+    },
+    {
+     "name": "문제 17 확률",
+     "find": "## 문제 17 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c17",
+     "truth": {
+      "prob": 0.0228
+     }
+    },
+    {
+     "name": "문제 18 확률",
+     "find": "## 문제 18 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c18",
+     "truth": {
+      "prob": 0.1353
+     }
+    },
+    {
+     "name": "문제 19 대수",
+     "find": "## 문제 19 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c19",
+     "truth": {
+      "roots": [
+       2,
+       3
+      ]
+     }
+    },
+    {
+     "name": "문제 20 금융",
+     "find": "## 문제 20 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c20",
+     "truth": {
+      "amount_won": 1157625
+     }
+    },
+    {
+     "name": "문제 21 수열",
+     "find": "## 문제 21 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c21",
+     "truth": {
+      "sum": 189
+     }
+    },
+    {
+     "name": "문제 22 로그",
+     "find": "## 문제 22 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c22",
+     "truth": {
+      "value": 4
+     }
+    },
+    {
+     "name": "문제 23 기하",
+     "find": "## 문제 23 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c23",
+     "truth": {
+      "volume_cm3": 37.7
+     }
+    },
+    {
+     "name": "문제 24 통계",
+     "find": "## 문제 24 (",
+     "lines_after": 1,
+     "genre": "question",
+     "answers": "c24",
+     "truth": {
+      "sd": 2
+     }
+    }
+   ]
+  }
+ ]
+}

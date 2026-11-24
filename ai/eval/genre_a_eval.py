@@ -49,6 +49,8 @@ SETS = {"proof": ("valset_proof.json", "valset_proof"), "language": ("valset_lan
         "proposal_real": ("valset_proposal_real.json", "valset_proposal_real"), "paper_real": ("valset_paper_real.json", "valset_paper_real"),
         # v2 최종: 최신 technical report·FL·ZeRO 논문 (git 제외)
         "paper2_real": ("valset_paper2_real.json", "valset_paper2_real"),
+        # v3-1: 계산 문제 (직접 작성, 검산 A/B)
+        "calc": ("valset_calc.json", "valset_calc"),
         # v2 최종 반복 평가: 유형마다 지금까지 안 쓰거나 덜 쓴 자료 (git 제외)
         **{f"final_{g}": (f"valset_final_{g}.json", f"valset_final_{g}")
            for g in ("proof", "language", "data", "lab", "case", "design", "proposal", "question")}}

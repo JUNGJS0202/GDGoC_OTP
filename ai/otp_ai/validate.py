@@ -635,8 +635,9 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                     source_chars: set[str] | None = None,
                     extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default",
                     hint_leak_limit: int = 0, problem: str = "", calc: list[dict] | None = None,
-                    source_text: str = "") -> Verdict:
-    """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..}.
+                    source_text: str = "", strict: bool = False) -> Verdict:
+    """obj: 파싱된 LLM 출력. keep: 부분 재생성 시 이미 통과한 구성요소 {"lesson":..} 또는 {"rubric":..,"hints":..},
+    v3-0 학생 요청 재생성은 {"lesson":..,"rubric":..}(힌트만 새로)도. strict: 구성요소를 남겨 둔 재생성에서도 정답 문장 유출을 봄.
     problem: 문제 진술 글 (A단계 유출 규칙이 명제·과제 문장을 빼고 비교할 때 씀).
     hint_leak_limit: 미완성 과제의 힌트 하나에 문장 같은 인라인 코드가 이만큼 이상(그중 대입·제어문 포함)이거나
     호출만 limit+1개 이상이면 반려 (0이면 검사 안 함, hint_leaks 참고)."""
@@ -655,10 +656,14 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
             v.absorbed.append("lesson_flat")
         lesson = normalize_lesson(lesson_raw, concept, n_lines, level, v, mode)
     if "rubric" in keep:
-        rubric, hints = keep["rubric"], keep.get("hints", [])
+        rubric = keep["rubric"]
+        hints = keep.get("hints", []) if "hints" in keep or "lesson" not in keep else normalize_hints(obj.get("hints"))   # v3-0: 힌트만 새로
+        if "hints" not in keep and "lesson" in keep:
+            keep = {**keep, "hints_new": True}
     else:
         rubric = normalize_rubric(obj.get("rubric"), concept, lesson, n_lines, level, v, extra_allowed, mode)
         hints = normalize_hints(obj.get("hints"))
+    new_hints = "rubric" not in keep or "hints_new" in keep   # 이번 출력에서 힌트를 새로 받았는가
     if concept.get("kind") in ("todo", "question") and not hints:
         v.absorbed.append("no_hints")
     if mode == "task" and 0 < len(hints) < 3:
@@ -667,7 +672,7 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
     # 정답 유출: 미완성 과제(todo)의 레슨·힌트에 3줄 이상 코드 블록이 있으면 반려
     if concept.get("kind") == "todo" or mode == "task":
         bundle_tmp = {"lesson": lesson if "lesson" not in keep else {"blocks": []},
-                      "rubric": {"points": []}, "hints": hints if "rubric" not in keep else []}
+                      "rubric": {"points": []}, "hints": hints if new_hints else []}
         for holder, key in text_slots(bundle_tmp):
             for m in _FENCE_CODE.finditer(holder[key]):
                 if len([ln for ln in m.group(1).splitlines() if ln.strip()]) >= 3:
@@ -678,7 +683,7 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
                 continue
             break
         # 인라인 코드로 정답 줄을 그대로 주는 힌트 (예: `dx = probs / N`). 코드 블록 검사로는 못 잡는다.
-        if hint_leak_limit > 0 and "rubric" not in keep and "rubric" not in v.failed_parts:
+        if hint_leak_limit > 0 and new_hints and "rubric" not in v.failed_parts:
             for i, ht in enumerate(hints, 1):
                 n = hint_leaks(ht, hint_leak_limit)
                 if n:
@@ -689,17 +694,17 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
 
     # 2단계: 글 문제의 정답 유출 = 레슨·힌트에 채점 포인트(답의 핵심 문장)와 아주 비슷한 문장
     g = genre_of(concept)
-    if mode == "task" and "answer_sentence" in g.leak_rules and rubric["points"] and not keep:
+    if mode == "task" and "answer_sentence" in g.leak_rules and rubric["points"] and (not keep or strict):
         leak = answer_leaks(lesson, hints, rubric["points"], g.leak_cats)
         if leak:
             v.reasons.append(f"레슨이나 힌트에 채점 포인트와 거의 같은 문장이 있습니다 (\"{leak[:40]}…\"). "
                              "답의 핵심 문장은 쓰지 말고 무엇을 생각할지만 안내하세요.")
             v.failed_parts.add("lesson")
     # A단계: 증명의 식 변형 (등호·부등호가 이어진 식이 두 개 이상, 또는 세 번 이상 이어진 식 하나)
-    lk = leak_texts(lesson if "lesson" not in keep else {"blocks": []}, hints if "rubric" not in keep else [])
+    lk = leak_texts(lesson if "lesson" not in keep else {"blocks": []}, hints if new_hints else [])
     lk_part = "lesson" if "lesson" not in keep else "rubric"
     if mode == "task" and "proof_steps" in g.leak_rules:
-        der = derivations(leak_texts(lesson if "lesson" not in keep else {"blocks": []}, hints if "rubric" not in keep else [],
+        der = derivations(leak_texts(lesson if "lesson" not in keep else {"blocks": []}, hints if new_hints else [],
                                      skip=("tools",)), problem)   # 쓰는 정의·정리(tools)는 식이 있어도 됨
         if len(der) >= 2 or any(n >= 2 for _, n in der):
             v.reasons.append(f"레슨이나 힌트에 증명의 식 변형이 있습니다 (${der[0][0][:40]}$). 식 변형은 학생이 하게 하고, "
@@ -765,7 +770,7 @@ def validate_bundle(obj: Any, concept: dict, n_lines: int, level: str,
     if lang_check:
         part_bundle = {"lesson": lesson if "lesson" not in keep else {"blocks": []},
                        "rubric": rubric if "rubric" not in keep else {"points": []},
-                       "hints": hints if "rubric" not in keep else []}
+                       "hints": hints if new_hints else []}
         texts = [holder[key] for holder, key in text_slots(part_bundle)]
         bad = sorted({ch for t in texts for ch in t if _is_cjk_ideograph(ch)} - (source_chars or set()))
         if bad:

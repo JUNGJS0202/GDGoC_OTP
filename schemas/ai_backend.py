@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-1.0.0"   # v2 마무리 (2026-11-22). 0.15.0과 필드가 같음 — 버전만 고정
+SCHEMA_VERSION = "ai-1.4.0"   # ai-1.3.0 v3-2 폴더·압축 입력(Document.path, meta.skipped) + ai-1.4.0 v3-3 검색(BundleState.context) (필드 추가만)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -71,6 +71,7 @@ ErrorCode = Literal[
     "E_PDF_NO_TEXT", "E_PDF_INVALID",                                                       # 검증: PDF (ai-0.6.0)
     "E_OCR_REQUIRED",                                                                       # 검증: 이미지인데 받아쓰기 결과 없음 (ai-0.7.0)
     "E_DATA_INVALID", "E_DATA_TOO_LARGE", "E_OFFICE_INVALID",                               # 검증: 데이터(csv·xlsx)·오피스(docx·pptx) (ai-0.9.0)
+    "E_ARCHIVE_INVALID", "E_ARCHIVE_TOO_LARGE", "E_ARCHIVE_ENCRYPTED",                      # 검증: 압축 파일 (ai-1.3.0) — 깨짐·형식 / 폭탄·크기 / 암호
     "E_LLM_UNAVAILABLE", "E_NO_CONCEPTS", "E_NO_BUNDLES",                                         # 생성
     "E_GRADE_FAILED",                                                                             # 채점 (GradeError → 백엔드가 이 코드로 응답)
     "E_INTERNAL",                                                                                 # 예상 못 한 오류
@@ -141,6 +142,7 @@ class Document(Model):
     start: Line                                  # 이 문서의 첫 줄 (전역 번호)
     end: Line                                    # 마지막 줄
     segments: list[Segment] = Field(default_factory=list)
+    path: str | None = None                      # ai-1.3.0 폴더·압축 안 상대 경로 ("hw/src/main.c"). 낱개 파일이면 None. 머리줄에도 이 경로
 
 
 class Source(Model):
@@ -153,6 +155,9 @@ class Source(Model):
     cells: list[Cell] | None = None              # ipynb 셀 매핑 (py면 None, 호환용)
     chunks: list[Chunk] = Field(default_factory=list)   # 조각 목록
     meta: dict[str, Any] = Field(default_factory=dict)  # 디코딩 정보 등 (encoding, nbformat …).
+    # ai-1.3.0 폴더·압축 입력이면: skipped[{path, reason}] (reason: skipped_dir hidden system_file binary gitignore too_large unsafe_path
+    #  link_or_device nested_archive duplicate too_many_images unsupported_type empty …, 500개까지), n_skipped,
+    #  instructions_doc {paths[], confident, candidates[{path, score}], chosen_by?: "student"} (지시문으로 본 문서, 맨 앞에 둠)
                                                  # ai-0.6.0 PDF: meta.pages = [{doc, page, start, end}] (전역 줄 번호, 각 쪽 첫 줄은 머리줄 "[p.N]")
     documents: list[Document] = Field(default_factory=list)   # ai-0.3.0. 예전에 저장한 원문엔 없을 수 있음
                                                  # (otp_ai.Source 로 되살리면 kind·cells 에서 다시 계산)
@@ -343,6 +348,30 @@ class CalcResult(Model):
     error: str | None = None                     # 계산하지 못한 이유 (열 이름이 없음 등)
 
 
+class VerifyValue(Model):
+    label: str                                   # 영어 이름 (distance_m, prob, roots …)
+    value: float
+
+
+class VerifyRun(Model):
+    ok: bool
+    stage: str | None = None                     # 실패 단계: static | sandbox | timeout | memory | output | crash | unavailable
+    error: str | None = None
+    ms: int = 0
+
+
+class VerifyResult(Model):
+    """ai-1.2.0 (v3-1): 계산 글 문제의 검산. LLM이 문제 글만 보고 쓴 코드 둘을 격리 실행기에서 돌려 값이 맞을 때만 ok.
+    학생에게 보여 주지 않음(정답). ok가 False면 점검에 쓰지 않음(기록만)."""
+
+    ok: bool
+    values: list[VerifyValue] = Field(default_factory=list)
+    labels: dict[str, str] = Field(default_factory=dict)    # 이름 → 뜻(단위), 학생 값 뽑기에 씀
+    code: str | None = None
+    code2: str | None = None
+    runs: list[VerifyRun] = Field(default_factory=list)
+
+
 class Rubric(Model):
     """개념 하나의 설명 과제와 채점 기준."""
 
@@ -351,6 +380,7 @@ class Rubric(Model):
     points: list[RubricPoint] = Field(min_length=2, max_length=7)   # full 2~6개, task 3~7개, prereq 2~6개 (검증 강도 normal)
     misconceptions: list[str] = Field(default_factory=list, max_length=3)   # 흔한 오해
     calc: list[CalcResult] | None = None         # ai-0.12.0 genre data·lab: 우리 코드가 데이터로 계산한 결과 (학생에게 보여 주지 않음)
+    verify: VerifyResult | None = None           # ai-1.2.0 genre question: 검산 (학생에게 보여 주지 않음)
 
     @model_validator(mode="after")
     def _check(self) -> Rubric:
@@ -362,12 +392,20 @@ class Rubric(Model):
         return self
 
 
+class BundleContext(Model):
+    """ai-1.4.0 번들을 만들 때 검색(RAG)으로 함께 넣은 원문 조각 하나."""
+
+    path: str                                    # 문서 경로(또는 이름)
+    lines: Range                                 # 전역 줄 범위
+
+
 class Bundle(Model):
     """generate_bundle 이 돌려주는 번들 (성공 시)."""
 
     lesson: Lesson
     rubric: Rubric
     hints: list[str] = Field(default_factory=list, max_length=3)   # todo 개념의 단계별 힌트 (task는 방향/도구/의사코드 3개)
+    context: list[BundleContext] = Field(default_factory=list)     # ai-1.4.0 검색으로 함께 본 원문 조각 (검색을 안 쓰면 키가 없음)
 
 
 class BundleState(Model):
@@ -381,6 +419,7 @@ class BundleState(Model):
     attempts: int = Field(default=0, ge=0)       # 생성 시도 횟수 (첫 생성 포함, 최대 1 + OTP_MAX_REGEN)
     fail_reason: list[str] | None = None         # failed일 때 마지막 반려 사유
     ready_at: float | None = None                # ok가 된 시각 (유닉스 초)
+    context: list[BundleContext] = Field(default_factory=list)   # ai-1.4.0 검색으로 함께 본 원문 조각 (화면 "참고한 곳"). 검색을 안 쓴 입력이면 []
 
     @model_validator(mode="after")
     def _check(self) -> BundleState:
@@ -497,6 +536,15 @@ class ImplCheck(Model):
     verdict: Literal["looks_correct", "needs_work", "incomplete"]
     next_step: str = ""                          # 다음에 할 일 (코드 없음)
     llm_ok: bool                                 # False면 LLM 점검 실패, 문법 검사만 유효
+    files: list[ImplFile] = Field(default_factory=list)   # ai-1.3.0 폴더로 낸 제출 (check_implementation(files=))의 파일별 짝
+
+
+class ImplFile(Model):
+    """ai-1.3.0 폴더 제출 파일 하나와 원문의 짝: todo = TODO가 있는 원문 파일(점검 대상), changed = 원문에 있는 다른 파일,
+    new = 원문에 없는 새 파일(근거로만)."""
+
+    path: str
+    status: Literal["todo", "changed", "new"]
 
 
 class CheckItem(Model):
@@ -510,6 +558,7 @@ class CheckItem(Model):
                                                  #  grounding_sentences(원문과 겹치지 않는 문장, ok=None), case_facts(사례 사실 인용, ok=True|None)
                                                  # ai-0.14.0: ddl_parse, ddl_pk(기본 키 없음), ddl_fk(없는 테이블·열 참조), logic_expr(Σm/∏M 명세와 식 검산), logic_seq·logic_selfstart(카운터 세는 순서·자가 시작), fsm_reset(요구한 리셋 상태),
                                                  #  outline_items(지침 항목 ↔ 초안 제목)
+                                                 # ai-1.2.0: calc_verify(학생 최종 값 ↔ 검산 값, 값 이름만 알려 줌. ok=None이면 값을 못 찾음)
     ok: bool | None                              # None = 확인할 수 없음
     text: str
 
@@ -551,6 +600,83 @@ class SubmissionCheck(Model):
 
 
 # ──────────────────────────────────────────────────────────────
+# 5-2. 학생 요청 (ai-1.1.0, v3-0) — 번들 다시 만들기 · 질문 답 다시 보기 · 채점·점검 이의 제기
+#      공통: 학생 지적이 틀리면 바꾸지 않는다. 횟수 제한·판 저장·기록은 백엔드가 한다 (ai/README "v3 변경 사항 1").
+# ──────────────────────────────────────────────────────────────
+
+RegenReason = Literal["too_hard", "too_long", "off_topic", "wrong", "leak", "different", "hint_bad", "retry_failed"]
+ReviewReason = Literal["wrong", "unclear", "not_answered"]
+AppealReason = Literal["covered", "not_required", "wrong_claim"]
+
+
+class Evidence(Model):
+    """판정 근거 하나 (ai-1.2.0). ref: 원문 줄 "L12" · 학생 답안 줄 "A3" · "general"(일반 지식). verified: 인용이 실제 글에 있음(우리 코드가 대조)."""
+
+    ref: str
+    quote: str
+    verified: bool
+
+
+class ClaimJudgement(Model):
+    """학생 주장 하나의 중립 판정 (ai-1.2.0, v3-0b). 말투를 걷어 낸 주장을 누가 썼는지 숨기고 근거 먼저 판정한 결과.
+    favors: material(지금 내용이 맞음) · student(학생 지적이 맞음) · both(둘 다 맞거나 일부만) · neither(둘 다 틀림) · unclear(정할 수 없음 → 바꾸지 않음)"""
+
+    claim: str                                   # 중립 평서문으로 바꾼 학생 주장
+    target: str | None = None                    # 주장과 어긋나는 자료 문장 (없으면 None → 주장 하나만 판정)
+    part: str | None = None                      # lesson | rubric | hints | answer | finding
+    favors: Literal["material", "student", "both", "neither", "unclear"]
+    evidence: list[Evidence] = Field(default_factory=list)
+    correct: str = ""                            # 맞는 내용 한 문장
+    why: str = ""                                # 학생에게 보여 줄 이유 ('진술 1·2'는 '말씀하신 내용·지금 내용'으로 바꿈)
+
+
+class RegenResult(Model):
+    """regenerate_bundle 결과. kept_previous면 bundle은 이전 판 그대로 (요청대로 안 바뀌었거나 '틀림' 지적이 인정되지 않음)."""
+
+    bundle: dict[str, Any] | None                # 새 판 또는 이전 판 {lesson, rubric, hints} (retry_failed 실패면 None)
+    changed: list[Literal["lesson", "rubric", "hints"]] = Field(default_factory=list)
+    kept_previous: bool
+    verdict: Literal["confirmed", "rejected"] | None = None   # 'wrong'일 때 판정 (원문과 대조해 실제로 틀렸는가)
+    reason: str | None = None                    # 판정 이유 (rejected면 학생에게 보여 줄 설명)
+    checks: dict[str, bool] = Field(default_factory=dict)     # 이유별 결정적 비교 (too_long: 글자 수 ≤ 75% 등)
+    attempts: int = 0
+    reasons: list[RegenReason] = Field(default_factory=list)
+    message: str | None = None
+    claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
+
+
+class ReviewResult(Model):
+    """review_answer 결과. verdict None = 재검토 실패 (횟수에 세지 않음)."""
+
+    verdict: Literal["kept", "corrected", "clarified"] | None
+    answer: str
+    changed: list[str] = Field(default_factory=list)          # corrected일 때 바뀐 점
+    claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
+
+
+class AppealResult(Model):
+    """appeal 결과. after는 다시 판정해 반영한 기록 (explain: {points, score} / check: SubmissionCheck / impl: ImplCheck 모양).
+    원래 기록은 바꾸지 않는다. 결정적 점검·이미 맞은 포인트는 appealable=False."""
+
+    verdict: Literal["upheld", "overturned", "downgraded", "rechecked"] | None   # ai-1.3.0 rechecked: 지적 글이 비어 있어(예시를 지운 뒤)
+    reason: str                                                                  #  같은 답안을 다시 점검한 결과 (횟수에 세지 않음)
+    after: dict[str, Any]
+    appealable: bool
+    claims: list[ClaimJudgement] = Field(default_factory=list)   # ai-1.2.0 주장별 판정 (근거·이유)
+
+
+
+class SandboxResult(Model):
+    """ai-1.2.0 run_python 결과 (격리 실행기 Deno + Pyodide). 실행기가 없으면 ok=False, stage="unavailable" (job을 실패시키지 않음)."""
+
+    ok: bool
+    result: Any = None                           # 코드 마지막 식의 값 (json.dumps 문자열이면 JSON으로 풂)
+    stdout: str = ""
+    error: str | None = None
+    stage: Literal["static", "sandbox", "timeout", "memory", "output", "crash", "unavailable"] | None = None
+    ms: int = 0
+
+# ──────────────────────────────────────────────────────────────
 # 6. LLM 호출 기록 — LLM(log_hook=f) 이면 호출마다 f(record). 저장은 백엔드가 맡는다
 # ──────────────────────────────────────────────────────────────
 
@@ -562,6 +688,8 @@ class LLMCallRecord(Model):
                                                  # followup, ask, ask_retry, submit, impl_check (two_stage면 :free / :to_json),
                                                  # ocr, ocr_figure (ai-0.7.0, 받아쓰기), submission_check (ai-0.9.0, 글 답안 점검)
                                                  # ocr_orient (ai-0.11.0, 사진 방향 판별)
+                                                 # bundle_request·regen_judge·review·appeal (ai-1.1.0, 학생 요청)
+                                                 # claim_extract·adjudicate (ai-1.2.0, 중립 판정 — regen_judge·appeal은 더 안 씀), verify_code·calc_extract (ai-1.2.0, 검산)
     job_id: str | None = None
     concept_id: str | None = None
     attempt: int | None = None
@@ -593,7 +721,9 @@ class AIModule(Protocol):
                       done: dict | None = None, on_stage: Any = None, on_concepts: Any = None,
                       on_bundle: Any = None, on_attempt: Any = None,
                       provider: Provider | None = None,
-                      files: list[tuple[str, bytes]] | None = None) -> Any: ...      # → JobResult. provider 없으면 설정 기본값
+                      files: list[tuple[str, bytes]] | None = None,
+                      instructions_path: str | None = None) -> Any: ...   # → JobResult. provider 없으면 설정 기본값.
+    # ai-1.3.0: files에 압축 파일이나 상대 경로 이름("hw/src/main.c")을 넘기면 폴더 과제. instructions_path = 학생이 고른 지시문 경로
                       # files (ai-0.5.0): 함께 올린 파일 [(이름, 바이트)] (지시문·코드·PDF·이미지, 최대 5개). raw=None이면 files만
 
     # 설명 제출 시점 (사용자가 기다림)
@@ -612,9 +742,22 @@ class AIModule(Protocol):
     def next_hint(self, concept: dict, bundle: dict, used: int) -> str | None: ...          # LLM 호출 없음
     async def ask(self, llm: Any, src: Any, concept: dict, lesson: dict, question: str, *, job_id: str) -> str: ...
     async def check_implementation(self, llm: Any, src: Any, concept: dict, rubric: dict, code: str, *,
-                                   job_id: str) -> dict: ...                                # → ImplCheck
+                                   job_id: str, files: list[tuple[str, str]] | None = None) -> dict: ...
+    # → ImplCheck. ai-1.3.0 files = 폴더로 낸 제출 [(경로, 글)] (결과 ImplCheck.files)
     async def check_submission(self, llm: Any, src: Any, concept: dict, rubric: dict, text: str, *,
                                job_id: str) -> dict: ...                                    # → SubmissionCheck (ai-0.9.0, genre가 code가 아닌 task)
+
+    # 학생 요청 (ai-1.1.0, v3-0). has_history: 그 개념에 채점·점검 기록이 있음 → 루브릭은 'wrong'이 인정될 때만 바뀜
+    async def regenerate_bundle(self, llm: Any, src: Any, concept: dict, all_concepts: list[dict], bundle: dict | None,
+                                reasons: list[str], note: str = "", *, has_history: bool, goal: Goal, instructions: str | None,
+                                ok_bundles: list[dict], job_id: str) -> dict: ...         # → RegenResult
+    async def review_answer(self, llm: Any, src: Any, concept: dict, lesson: dict, question: str, answer: str, reason: str,
+                            note: str = "", *, job_id: str) -> dict: ...                 # → ReviewResult
+    async def appeal(self, llm: Any, src: Any, concept: dict, rubric: dict, kind: Literal["explain", "check", "impl"], record: dict,
+                     item: dict, answer: str, reason: str, note: str = "", *, hints_used: int = 0, job_id: str) -> dict: ...   # → AppealResult
+
+    # 격리 실행 (ai-1.2.0, v3-1). 검산(Rubric.verify)은 generate_bundle·check_submission 안에서 저절로 쓰임
+    async def run_python(self, code: str, *, timeout: float | None = None, memory_mb: int | None = None) -> dict: ...   # → SandboxResult
 
 
 # ──────────────────────────────────────────────────────────────
@@ -622,7 +765,8 @@ class AIModule(Protocol):
 # (다른 언어 쪽에서 참고하거나 프론트 타입을 만들 때 사용. 생성물은 .gitignore)
 # ──────────────────────────────────────────────────────────────
 
-EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck, LLMCallRecord)
+EXPORTS = (Source, ExtractResult, Concept, Bundle, BundleState, JobResult, GradeOutput, ImplCheck, SubmissionCheck,
+           RegenResult, ReviewResult, AppealResult, ClaimJudgement, VerifyResult, SandboxResult, LLMCallRecord)
 
 if __name__ == "__main__":
     import json

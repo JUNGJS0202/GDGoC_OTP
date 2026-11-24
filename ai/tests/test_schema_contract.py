@@ -275,3 +275,37 @@ def test_design_proposal_bundle_and_check_match_contract(llm_and_calls, genre):
     r = S.SubmissionCheck.model_validate(asyncio.run(check_submission(llm, src, c, b["rubric"], ans, job_id="j")))
     want = "ddl_fk" if genre == "design" else "outline_items"
     assert any(x.id == want and x.ok is False for x in r.deterministic)
+
+
+def test_folder_job_matches_contract(llm_and_calls):
+    """ai-1.3.0·1.4.0: 압축 파일 하나로 낸 폴더 과제 → Document.path, meta.skipped·instructions_doc, 번들 context, 폴더 제출 점검."""
+    import io
+    import zipfile
+    from otp_ai import grading as G
+    from otp_ai.runner import run_job
+    llm, calls = llm_and_calls
+    files = {"hw/README.md": "# HW\n\nImplement total() in src/calc.py using helpers.add.\n제출: calc.py\n",
+             "hw/src/calc.py": "from helpers import add\n\n\ndef total(xs):\n    # TODO: add로 합 구하기\n    pass\n",
+             "hw/src/helpers.py": "def add(a, b):\n    return a + b\n",
+             **{f"hw/src/m{i}.py": f"def f{i}(x):\n    return x + {i}\n" for i in range(5)},
+             "hw/.env": "KEY=1\n", "hw/.git/HEAD": "ref\n"}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n, d in files.items():
+            z.writestr(n, d)
+    job = asyncio.run(run_job(llm, buf.getvalue(), "hw.zip", scope="solve"))
+    assert job.status == "ready", (job.error_code, job.error_message)
+    d = dataclasses.asdict(job)
+    S.JobResult.model_validate(d)
+    assert job.source.documents[0].path == "hw/README.md" and {s["reason"] for s in job.source.meta["skipped"]} == {"hidden", "skipped_dir"}
+    assert any(b.context for b in job.bundles.values())
+    for b in job.bundles.values():
+        S.BundleState.model_validate(dataclasses.asdict(b))
+    task = next(c for c in job.concepts if c["role"] == "task")
+    b = job.bundles[task["id"]]
+    chk = asyncio.run(G.check_implementation(llm, job.source, task, b.rubric, "", job_id=job.job_id,
+                                             files=[("src/calc.py", "def total(xs):\n    return add2(xs)\n"), ("src/extra.py", "def add2(xs):\n    return sum(xs)\n")]))
+    S.ImplCheck.model_validate(chk)
+    assert [f["status"] for f in chk["files"]] == ["todo", "new"] and chk["imports"]["undefined"] == []
+    for rec in calls:
+        S.LLMCallRecord.model_validate(rec)

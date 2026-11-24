@@ -95,7 +95,13 @@ def plan_parts(src: Source, budget: int) -> list[tuple[int, int]]:
     parts: list[tuple[int, int]] = []
     cur_s, cur_e, cur_tok = None, None, 0
     pieces: list[tuple[int, int]] = []
+    by_file = len(src.documents) >= settings.file_list_min_docs   # v3-2: 폴더 과제는 파일 경계로 자름 (파일 하나가 예산보다 크면 그 파일만 청크로)
+    big_docs = [d for d in src.documents if estimate_tokens(src.numbered(d.start, d.end)) > budget] if by_file else []
+    if by_file:
+        pieces += [(d.start, d.end) for d in src.documents if d not in big_docs]
     for c in src.chunks:  # 아주 큰 청크(긴 줄)는 줄 단위로 다시 쪼갬
+        if by_file and not any(d.start <= c.start <= d.end for d in big_docs):
+            continue
         tok = estimate_tokens(src.numbered(c.start, c.end))
         if tok <= budget:
             pieces.append((c.start, c.end))
@@ -111,7 +117,7 @@ def plan_parts(src: Source, budget: int) -> list[tuple[int, int]]:
                 e += 1
             pieces.append((s, e - 1))
             s = e
-    for s, e in pieces:
+    for s, e in sorted(pieces):
         tok = estimate_tokens(src.numbered(s, e))
         if cur_s is not None and cur_tok + tok > budget:
             parts.append((cur_s, cur_e))
@@ -164,7 +170,8 @@ def _number(res: ExtractResult) -> ExtractResult:
 async def _extract(llm: LLM, src: Source, instructions: str | None, job_id: str,
                    on_note: Callable[[str], Awaitable[None]] | None, scope: str, sites: list[dict]) -> ExtractResult:
     solve = scope == "solve"
-    budget = max(2000, _source_budget(instructions) - (estimate_tokens(P.todo_sites_text(sites)) if solve else 0))
+    budget = max(2000, _source_budget(instructions) - (estimate_tokens(P.todo_sites_text(sites)) if solve else 0)
+                 - estimate_tokens(P.file_list_note(src)))   # v3-2: 파일 목록도 시스템 프롬프트에 들어감 (5개 이하는 0)
     parts = plan_parts(src, budget)
     maxc = settings.max_concepts
     fake_meta = {"chunks": [c.__dict__ for c in src.chunks], "n_lines": src.n_lines, "filename": src.filename,
@@ -476,6 +483,7 @@ def finalize_solve(cs: list[dict], sites: list[dict], src: Source, maxc: int) ->
     assign_genres(ordered, src)
     return ordered, added
 
+
 def assign_genres(cs: list[dict], src: Source) -> None:
     """v2-0-2: task 개념의 과제 유형. 코드 TODO → code. 글 문제 → 모델이 낸 값, 없으면 문제 글의 규칙 힌트, 그래도 없으면 question.
     선행 개념(prereq)에는 붙이지 않는다 (가르치는 방식은 그것을 쓰는 task를 따름)."""
@@ -494,8 +502,20 @@ def assign_genres(cs: list[dict], src: Source) -> None:
 # ------------------------------------------------------------------ [5][6] 번들 원문 범위
 
 def bundle_excerpt(src: Source, concept: dict, instructions: str | None,
-                   extra: list[list[int]] | None = None) -> tuple[str, str]:
+                   extra: list[list[int]] | None = None, optional: list[tuple[int, int]] | None = None) -> tuple[str, str, int]:
+    """optional(v3-3): 검색 조각 범위(순위 순). 예산을 넘으면 뒤(순위 낮은 것)부터 반씩 빼서, 앞에서부터 자르다가 개념 자신의
+    범위가 잘리는 일이 없게 함 (호출당 32k인 API에서 xv6 번들 입력이 23k + 검색 8k를 넘을 수 있음). → (글, 설명, 남긴 optional 수)"""
     budget = context_budget() - settings.max_tokens_bundle - SYSTEM_OVERHEAD - estimate_tokens(instructions or "") - 1500
+    opt = list(optional or [])
+    while opt:
+        text, note = _bundle_excerpt(src, concept, budget, list(extra or []) + opt)
+        if "(예산 초과로 생략)" not in text:
+            return text, note, len(opt)
+        opt = opt[:len(opt) // 2]
+    return (*_bundle_excerpt(src, concept, budget, extra), 0)
+
+
+def _bundle_excerpt(src: Source, concept: dict, budget: int, extra: list | None) -> tuple[str, str]:
     if settings.bundle_source == "full":
         full = src.numbered()
         if estimate_tokens(full) <= budget:
@@ -549,6 +569,22 @@ async def repair_language(llm: LLM, bundle: dict, allowed: set[str], *, job_id: 
     return bundle
 
 
+async def retrieve_context(llm: LLM, src: Source, concept: dict, *, budget: int, query: str | None = None):
+    """v3-3: 개념(또는 질문)과 관련된 원문 조각 검색. 검색을 안 쓰는 입력이면 None. 실패해도 None (job은 그대로)."""
+    from .retrieve import enabled, get_reranker, index_for, should_retrieve
+    if not should_retrieve(src):
+        return None
+    try:
+        idx = index_for(src)
+        q = query or f"{concept.get('name', '')} — {concept.get('summary', '')}"
+        rr = get_reranker(llm) if "rerank" in enabled() else None
+        return await idx.search(q, [tuple(r) for r in concept.get("ranges") or []], k=8, budget=budget, reranker=rr)
+    except Exception as e:   # noqa: BLE001 — 검색은 보조라 실패해도 생성은 계속
+        import logging
+        logging.getLogger("otp.retrieve").warning("retrieve failed: %s", e)
+        return None
+
+
 def excerpt_ranges(excerpt: str) -> list[tuple[int, int]]:
     """`L0123| ...` 형식 발췌에 실제로 들어 있는 줄 번호를 연속 구간으로."""
     nums = sorted({int(m) for m in re.findall(r"^L(\d+)\|", excerpt, re.M)})
@@ -588,10 +624,13 @@ class AttemptRecord:
 async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: list[dict], goal: str,
                           instructions: str | None, ok_bundles: list[dict], job_id: str,
                           on_attempt: Callable[[AttemptRecord, Verdict | None], Awaitable[None]] | None = None,
-                          on_regen: Callable[[int], Awaitable[None]] | None = None
+                          on_regen: Callable[[int], Awaitable[None]] | None = None,
+                          regen: dict | None = None, max_attempts: int | None = None
                           ) -> tuple[dict | None, list[str], int]:
     """→ (bundle 또는 None, 마지막 반려 사유, 시도 횟수).
-    concept["role"]이 task/prereq면 과제 해결 모드 번들, 아니면 기존(파일 전체) 번들."""
+    concept["role"]이 task/prereq면 과제 해결 모드 번들, 아니면 기존(파일 전체) 번들.
+    regen (v3-0 학생 요청 재생성): {"keep": 남길 구성요소, "note": 사용자 메시지 끝에 붙일 재생성 지시}.
+    keep은 모든 시도에서 그대로(자동 부분 재생성 대신), 검증은 strict(남긴 루브릭에 대한 정답 문장 유출도 봄)."""
     mode = concept.get("role") if concept.get("role") in ("task", "prereq") else "default"
     by_id = {c["id"]: c for c in all_concepts}
     needs = [by_id[i] for i in concept.get("needs") or [] if i in by_id]
@@ -602,7 +641,13 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     # 2단계: 여러 문서면 짧은 글 문서(지시문)도 발췌에 넣어 레슨·루브릭이 요구 사항 줄을 인용할 수 있게
     if len(src.documents) > 1:
         extra = list(extra) + [(d.start + 1, d.end) for d in src.documents if d.kind == "text" and d.end - d.start <= 80]
-    excerpt, note = bundle_excerpt(src, concept, instructions, extra)
+    # v3-3: 큰 원문·폴더 과제는 근거 줄 밖의 관련 조각(다른 파일의 정의·호출 관계·지시문의 해당 절)을 검색해 함께 보여 줌
+    rag = await retrieve_context(llm, src, concept, budget=settings.retrieve_budget_bundle)
+    excerpt, note, kept = bundle_excerpt(src, concept, instructions, extra, rag.ranges() if rag is not None else None)
+    if rag is not None:
+        rag.pieces = rag.pieces[:kept]          # 예산 때문에 뺀 조각은 '참고한 곳'에도 넣지 않음
+    if rag is not None and rag.pieces:
+        note += " + 검색으로 찾은 관련 조각(다른 파일의 정의·호출 관계·지시문 해당 부분, 전역 줄 번호 그대로)"
     base_system = {"task": getattr(P, genre_of(concept).task_system), "prereq": P.PREREQ_SYSTEM}.get(mode, P.BUNDLE_SYSTEM)
     base_system = P.with_docs(base_system, src)
     lnote = P.lang_note(src.lang)
@@ -615,11 +660,15 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
     keep: dict = {}
     reasons: list[str] = []
     last_v: Verdict | None = None
-    total = 1 + max(0, settings.max_regen)
+    total = max_attempts or (1 + max(0, settings.max_regen))
     fake_meta = {"concept": concept, "n_lines": src.n_lines, "lines": src.lines}
     src_chars = {ch for ln in src.lines for ch in ln if ord(ch) > 0x2FFF}  # 원문에 있는 한자는 허용
     problem = "\n".join(ln for s_, e_ in concept["ranges"] for ln in src.lines[s_ - 1:e_])   # A단계 유출 규칙용 문제 진술
     calc = concept_calc(src, concept) if mode == "task" else []   # B단계: 데이터 분석 문항의 계산 표
+    verify = None   # v3-1: 계산 글 문제의 검산 (격리 실행기). 학생 요청 재생성은 이전 검산을 그대로 씀
+    if mode == "task" and regen is None:
+        from .verify import make_verify
+        verify = await make_verify(llm, src, concept, problem, job_id=job_id)
     src_text = "\n".join(src.lines)   # C단계: 조문 번호가 원문에 있는지
     if calc:   # 데이터 요약 줄의 수(평균 등)와 과제 글에 주어진 수(이론값·장치 값)는 학생도 보는 값이라 유출로 세지 않음
         problem += "\n" + "\n".join(ln for d in src.documents for ln in src.lines[d.start - 1:d.end])
@@ -632,7 +681,20 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
         else:
             user = P.solve_bundle_user(concept, others, needs, used_by, excerpt, note, goal, instructions, reasons or None)
         keep = {}
-        if attempt > 1 and settings.regen_scope == "component" and last_v and last_v.bundle:
+        if regen is not None:
+            keep = dict(regen.get("keep") or {})
+            if "lesson" in keep and "rubric" in keep:
+                system = base_system + P.HINTS_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
+                user += "\n\n확정된 레슨:\n" + json.dumps(keep["lesson"], ensure_ascii=False)
+                user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
+            elif "lesson" in keep:
+                system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
+                user += "\n\n확정된 레슨:\n" + json.dumps(keep["lesson"], ensure_ascii=False)
+            elif "rubric" in keep:
+                system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
+                user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
+            user += "\n\n" + regen["note"]
+        elif attempt > 1 and settings.regen_scope == "component" and last_v and last_v.bundle:
             if last_v.failed_parts == {"rubric"}:
                 keep = {"lesson": last_v.bundle["lesson"]}
                 system = base_system + P.RUBRIC_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
@@ -641,7 +703,7 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 keep = {"rubric": last_v.bundle["rubric"], "hints": last_v.bundle["hints"]}
                 system = base_system + P.LESSON_ONLY_SYSTEM[len(P.BUNDLE_SYSTEM):] + lnote
                 user += "\n\n확정된 루브릭:\n" + json.dumps(keep["rubric"], ensure_ascii=False)
-        res = await call_json(llm, system, user, purpose="bundle" if attempt == 1 else "bundle_regen",
+        res = await call_json(llm, system, user, purpose="bundle_request" if regen is not None else "bundle" if attempt == 1 else "bundle_regen",
                               schema_hint=BUNDLE_SCHEMA, max_tokens=settings.max_tokens_bundle,
                               temperature=settings.temp_gen, reasoning=settings.reasoning_gen,
                               job_id=job_id, concept_id=concept["id"], attempt=attempt,
@@ -653,19 +715,19 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
                 await on_attempt(AttemptRecord(attempt, "reject", reasons, res.fixes, res.raw), None)
             continue
         v = validate_bundle(res.obj, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                            allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+                            allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text, regen is not None)
         if not v.ok and v.bundle and v.reasons and all(x.startswith(LANG_REASON_PREFIX) for x in v.reasons):
             fixed = await repair_language(llm, v.bundle, src_chars, job_id=job_id, concept_id=concept["id"], attempt=attempt)
             if fixed is not None:
                 v2 = validate_bundle(fixed, concept, src.n_lines, settings.validation, ok_bundles, keep, src_chars,
-                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+                                     allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text, regen is not None)
                 if v2.ok:
                     v2.absorbed = v.absorbed + ["lang_fix"]
                     v = v2
         if not v.ok and attempt == total and v.bundle and v.reasons and all(x.startswith(PROOF_LEAK_PREFIX) for x in v.reasons):
             # A단계: 마지막 시도까지 증명 식 변형 유출로만 반려 → 그 식을 지우고 다시 검증 (A2 실측: p3 '2^{k+1} = 2·2^k'를 매번 씀)
             v2 = validate_bundle(redact_derivations(v.bundle, problem), concept, src.n_lines, settings.validation, ok_bundles, keep,
-                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text)
+                                 src_chars, allowed_extra, mode, settings.hint_leak_limit, problem, calc, src_text, regen is not None)
             if v2.ok:
                 v2.absorbed = v.absorbed + ["proof_redact"]
                 v = v2
@@ -673,12 +735,25 @@ async def generate_bundle(llm: LLM, src: Source, concept: dict, all_concepts: li
             # 잘리지 않았는데 괄호 닫기로만 읽힌 출력이 검증에서 떨어짐 → 중간이 깨진 JSON. 엉뚱한 사유 대신 정확한 사유로 반려
             v.reasons = [JSON_SYNTAX_REASON]
             v.failed_parts = {"lesson", "rubric"}
+        if v.ok and verify and verify.get("ok"):   # v3-1: 레슨·힌트에 검산 값(정답)이 있으면 반려
+            from .verify import verify_leaks
+            texts = [b.get("text") for b in (v.bundle.get("lesson") or {}).get("blocks", []) if isinstance(b.get("text"), str)]
+            texts += [h for h in v.bundle.get("hints") or [] if isinstance(h, str)]
+            hit = verify_leaks(texts, verify, problem)
+            if hit:
+                v.ok = False
+                v.reasons.append(f"레슨이나 힌트에 최종 답 값이 있습니다 ({hit[0]} ≈ {hit[1]}). 값은 학생이 계산하게 하고, 방법과 순서만 안내하세요.")
+                v.failed_parts = {"lesson"}
         if on_attempt:
             await on_attempt(AttemptRecord(attempt, "ok" if v.ok else "reject", v.reasons,
                                            res.fixes + v.absorbed, res.raw), v)
         if v.ok:
             if calc:
                 v.bundle["rubric"]["calc"] = calc   # 채점·점검에서만 씀 (레슨에는 없음)
+            if verify:
+                v.bundle["rubric"]["verify"] = verify   # 학생에게 보여 주지 않음 (calc와 같은 취급)
+            if rag is not None and rag.pieces:   # v3-3: 참고한 곳 (화면 "참고한 곳", 규약 Bundle.context)
+                v.bundle["context"] = rag.as_context()
             return v.bundle, [], attempt
         reasons, last_v = v.reasons[:8], v
     return None, reasons, total
@@ -716,7 +791,6 @@ def concept_calc(src: Source, concept: dict) -> list[dict]:
         except StatsError as e:
             out.append({"op": o, "error": str(e)})
     return out
-
 
 
 __all__ = ["ExtractResult", "finalize_solve", "extract_concepts", "generate_bundle", "ExtractError", "LLMError", "estimate_tokens", "plan_parts"]

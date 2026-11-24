@@ -82,7 +82,7 @@ EXPS = {
                      ops=["error(col=2*1.200/t_s^2, true=9.80)"],
                      quantity="중력 가속도 g", formula="h = ½gt², h = 1.200 m에서 g = 2h/t²",
                      setup="쇠공을 1.200 m 높이에서 떨어뜨리고 광센서 타이머로 낙하 시간 t를 15회 쟀다.",
-                     specific="타이머가 공이 떨어지기 시작한 순간을 늦게 감지하면 t가 길게 측정되어 g가 작게 나온다. 공기 저항도 t를 늘려 g를 작게 만든다",
+                     specific="타이머가 공이 바닥 센서를 지나는 순간을 늦게 감지하면 t가 길게 측정되어 g가 작게 나온다. 공기 저항도 t를 늘려 g를 작게 만든다",
                      vague="실험 오차 때문이다"),
     "titration": dict(make=titration, title="산염기 적정으로 NaOH 농도 구하기", true=0.100, unit="M",
                       ops=["error(col=0.1000*25.00/V_NaOH_mL, true=0.100)"],
@@ -124,9 +124,10 @@ def report(key, e, r, flaw=None):
         parts += ["", "## 5. 고찰 (오차 분석)",
                   (f"오차는 {e['vague']}." if flaw == "vague_error" else
                    f"측정값이 {direction} 나온 원인으로, {e['specific']}."),
-                  "표준오차에 비해 이론값과의 차이가 커서 우연 오차보다 계통 오차가 크다고 본다." if flaw != "vague_error" else "",
+                  "표준오차에 비해 이론값과의 차이가 커서 우연 오차보다 계통 오차가 크다고 본다." if flaw not in ("vague_error", "no_compare") else "",
                   "", "## 6. 결론",
-                  f"{e['quantity']}는 {mean_s} {e['unit']}로 이론값과 {rel:.2f}% 차이가 났다. "
+                  (f"{e['quantity']}는 {mean_s} {e['unit']}로 측정되었다. " if flaw == "no_compare" else   # 비교 누락 초안은 결론에도 비교가 없어야 함 (v2 최종: 심은 오류를 깨끗하게)
+                   f"{e['quantity']}는 {mean_s} {e['unit']}로 이론값과 {rel:.2f}% 차이가 났다. ")
                   + ("다음 실험에서는 위 원인을 줄이도록 장치를 개선하겠다." if flaw != "vague_error" else "실험을 더 정확히 하면 좋겠다.")]
     return "\n".join(x for x in parts if x is not None)
 

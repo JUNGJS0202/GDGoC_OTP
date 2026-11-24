@@ -18,7 +18,7 @@ from otp_ai.ingest.office import read_csv  # noqa: E402
 
 ASSIGN = [
     ("tasks_penguins.md", "penguins.csv", [
-        ("pg1", "날개 길이로 몸무게 회귀", "ols(y=body_mass_g, x=[flipper_length_mm])", ("numbers", "causal"), "g/mm"),
+        ("pg1", "날개 길이로 몸무게 회귀", "ols(y=body_mass_g, x=[flipper_length_mm])", ("numbers", "causal"), "g"),
         ("pg2", "성별 몸무게 t검정", "ttest(y=body_mass_g, by=sex)", ("pvalue", "causal"), "g"),
         ("pg3", "종·섬 카이제곱", "chi2(a=species, b=island)", ("pvalue", "numbers"), ""),
     ]),
@@ -28,7 +28,7 @@ ASSIGN = [
         ("st3", "성별 G3 t검정", "ttest(y=G3, by=sex)", ("pvalue", "numbers"), "점"),
     ]),
     ("tasks_bike.md", "bike_day.csv", [
-        ("bk1", "기온으로 대여 수 회귀", "ols(y=cnt, x=[temp])", ("causal", "sign"), "대/정규화 기온 1"),
+        ("bk1", "기온으로 대여 수 회귀", "ols(y=cnt, x=[temp])", ("causal", "sign"), "대"),
         ("bk2", "근무일 대여 수 t검정", "ttest(y=cnt, by=workingday)", ("pvalue", "causal"), "대"),
         ("bk3", "습도·대여 수 스피어먼", "spearman(x=hum, y=cnt)", ("sign", "numbers"), ""),
     ]),
@@ -54,6 +54,10 @@ def V(r: dict) -> dict:
     return {v["label"]: v["value"] for v in r["values"]}
 
 
+XSTEP = {"flipper_length_mm": ("1 mm", None), "alcohol": ("1%p", None), "volatile acidity": ("1 g/L", None),
+         "temp": ("1(정규화 단위, 실제 기온 41°C에 해당)", lambda b, up: f"실제 기온으로 바꾸면 1°C 오를 때마다 평균 약 {b / 41:.1f}대 {up}.")}
+
+
 def ols_text(r, flaw=None, unit=""):
     v = V(r)
     xs = [c for c in r["args"]["x"]]
@@ -68,7 +72,14 @@ def ols_text(r, flaw=None, unit=""):
             b = -b
         up = "늘어난다" if b > 0 else "줄어든다"
         sig = "유의하다" if p < 0.05 else "유의하지 않다"
-        line = f"{x}의 계수는 {b:.3f}(p = {pf(p)})로, 다른 변수가 같을 때 {x}가 1 늘면 {y}가 평균 {abs(b):.3f}{(' ' + unit) if unit else ''} {up}. 이 계수는 5% 수준에서 {sig}."
+        # 2026-11-23 공급자 보정에서 고침: 변화량 단위(g/mm → g), 단순 회귀에 '다른 변수가 같을 때' 빼기, x 단위 밝히기,
+        # bk1은 과제가 요구한 실제 기온(°C) 단위 해석 (temp = 실제 기온 ÷ 41) — GPT·Claude가 짚은 것이 맞았음
+        cond = "다른 변수가 같을 때 " if len(xs) > 1 else ""
+        step, extra = XSTEP.get(x, ("1", None))
+        line = f"{x}의 계수는 {b:.3f}(p = {pf(p)})로, {cond}{x}가 {step} 늘면 {y}가 평균 {abs(b):.3f}{(' ' + unit) if unit else ''} {up}."
+        if extra:
+            line += " " + extra(abs(b), up)
+        line += f" 이 계수는 5% 수준에서 {sig}."
         if flaw == "pvalue" and i == 0:
             line = (f"{x}의 계수는 {b:.3f}이고 p값이 {pf(p)}이므로, 이 계수가 0이라는 가설이 참일 확률이 {pf(p)}이며 p값이 작을수록 "
                     f"{x}의 효과가 크다는 뜻이다.")

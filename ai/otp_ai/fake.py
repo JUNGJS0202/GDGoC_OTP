@@ -141,6 +141,59 @@ def _task_bundle(c: dict) -> dict:
 
 def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
     base = purpose.split(":")[0]
+    if base == "bundle_request":   # v3-0: 학생 요청 재생성 → 짧고 다른 레슨, 다른 힌트 (루브릭은 같음)
+        raw = fake_handler("bundle", messages, {**meta, "attempt": 2})
+        b = json.loads(raw.strip().removeprefix("```json").removesuffix("```").strip())
+        refs = [x for x in b["lesson"]["blocks"] if x.get("type") == "code_ref"][:1]
+        b["lesson"]["blocks"] = [{"type": "explain", "text": f"{meta['concept']['name']}: 짧게 다시 봐요."}] + refs
+        b["hints"] = [f"다시 만든 힌트 {i}: 원문의 해당 줄을 먼저 보세요." for i in range(1, 4)]
+        b["rubric"]["points"][1]["text"] += " (다시 만든 기준)"   # 루브릭을 다시 만들 때만 반영됨 (남기면 검증이 이전 것을 씀)
+        return json.dumps(b, ensure_ascii=False)
+    if base == "claim_extract":   # v3-0b: 걷어 낸 학생 글을 그대로 주장 하나로 ([rubric]·[hints]로 자리)
+        note, parts = meta.get("note") or "", meta.get("parts") or ("lesson",)
+        part = "rubric" if "[rubric]" in note else "hints" if "[hints]" in note else parts[0]
+        return json.dumps({"claims": [{"part": part, "target": "", "claim": note}]}, ensure_ascii=False)
+    if base == "adjudicate":   # v3-0b: 학생 쪽 진술에 [confirm]·[correct]·[overturn]이면 학생 쪽, [minor]면 both, [unclear]면 unclear
+        lines = [x for x in meta.get("lines") or [] if len(x.strip()) >= 6]
+        ans = [x for x in meta.get("answer_lines") or [] if len(x.strip()) >= 6]
+        out = []
+        for it in meta["issues"]:
+            st = it.get("student")
+            text = (it["s1"] if st == "1" else it["s2"]) if st else ""
+            # 학생 쪽·자료 쪽 참거짓을 따로
+            if any(m in text for m in ("[confirm]", "[correct]", "[overturn]")):
+                ts, tm = "true", "false"
+            elif "[minor]" in text:
+                ts, tm = "partial", "false"
+            elif "[unclear]" in text:
+                ts, tm = "unclear", "unclear"
+            else:
+                ts, tm = "false", "true"
+            if it["mode"] == "pair":
+                d = {"s" + st: ts, "s" + ("2" if st == "1" else "1"): tm}
+            else:
+                d = {"s1": ts if st else "true"}
+            ev = [{"ref": "L1", "quote": lines[0].strip()[:12]}] if lines else [{"ref": "general", "quote": "가짜 근거"}]
+            if it.get("need") == "answer" and ans:
+                ev.append({"ref": "A1", "quote": ans[0].strip()[:12]})
+            if it.get("need") == "problem" and lines:
+                ev.append({"ref": "L1", "quote": lines[0].strip()[:12]})
+            out.append({"id": it["id"], "evidence": ev, **d, "correct": "가짜 맞는 내용", "why": "가짜 판정 이유"})
+        return json.dumps({"issues": out}, ensure_ascii=False)
+    if base == "review":   # v3-0b: 확정된 판정대로 다시 쓴 답
+        v = meta.get("verdict")
+        return json.dumps({"answer": {"corrected": "고친 답이에요. (가짜)", "clarified": "더 쉽게 다시 쓴 답이에요. (가짜)"}.get(v, "첫 답이 맞아요. (가짜)"),
+                           "changed": ["가짜 수정"] if v == "corrected" else []}, ensure_ascii=False)
+    if base == "verify_code":   # v3-1: 문제 글의 첫 두 수를 곱하는 검산 (두 번 모두 같은 값)
+        import re as _re
+        nums = [float(x) for x in _re.findall(r"\d+(?:\.\d+)?", meta.get("problem") or "")][:2] or [1.0, 1.0]
+        val = nums[0] * (nums[1] if len(nums) > 1 else 1.0)
+        code = f"import json\nx = {nums[0]!r}\ny = {nums[1] if len(nums) > 1 else 1.0!r}\njson.dumps({{'answer': x * y}})"
+        return json.dumps({"none": False, "labels": {"answer": "최종 값"}, "code": code}, ensure_ascii=False)
+    if base == "calc_extract":   # v3-1: 학생 글의 마지막 수
+        import re as _re
+        ns = _re.findall(r"-?\d+(?:\.\d+)?", meta.get("text") or "")
+        return json.dumps({"values": {k: ns[-1:] for k in meta.get("labels") or []}}, ensure_ascii=False)
     if base == "ocr":   # 4단계: 페이지 받아쓰기 (글 과제처럼 문제 두 개)
         return "```\n가짜 받아쓰기 과제\n\n문제 1\n첫째 문제를 설명하세요.\n\n문제 2\n둘째 문제를 풀어 보세요.\n```"
     if base == "ocr_orient":   # v2-1: 방향 격자 → 1번 칸(그대로)
@@ -163,7 +216,7 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
                            "steps": [] if st == "ok" or meta.get("genre") != "proof" else [{"n": 1, "status": "gap", "comment": "근거가 없어요."}],
                            "verdict": "looks_correct" if st == "ok" else "needs_work", "next_step": "다음 문제로 넘어가세요."},
                           ensure_ascii=False)
-    if base in ("bundle", "bundle_regen") and meta.get("mode") == "task":
+    if base in ("bundle", "bundle_regen", "bundle_request") and meta.get("mode") == "task":
         if meta["concept"].get("genre") == "proof":
             return json.dumps(_proof_bundle(meta["concept"]), ensure_ascii=False)
         cats = {"lab": ("structure", "result", "error", "conclusion"), "reading": ("claim", "evidence", "accuracy", "evaluation"),
@@ -179,7 +232,7 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
         if meta["concept"].get("kind") == "question":
             return json.dumps(_question_bundle(meta["concept"]), ensure_ascii=False)
         return json.dumps(_task_bundle(meta["concept"]), ensure_ascii=False)
-    if base in ("bundle", "bundle_regen") and meta.get("mode") == "prereq":
+    if base in ("bundle", "bundle_regen", "bundle_request") and meta.get("mode") == "prereq":
         c = meta["concept"]
         s, e = c["ranges"][0]
         return json.dumps({"lesson": {"title": c["name"], "blocks": [
@@ -193,7 +246,7 @@ def fake_handler(purpose: str, messages: list[dict], meta: dict) -> str:
                           ensure_ascii=False)
     if base == "extract_merge":
         return json.dumps({"title": "과제", "concepts": meta.get("candidates", [])}, ensure_ascii=False)
-    if base in ("bundle", "bundle_regen"):
+    if base in ("bundle", "bundle_regen", "bundle_request"):
         c = meta["concept"]
         s, e = c["ranges"][0]
         mid = (s + e) // 2

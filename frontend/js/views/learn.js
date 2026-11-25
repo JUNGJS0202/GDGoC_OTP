@@ -14,20 +14,60 @@
   const MAX_EXPLAIN = 2000;
   const MAX_CODE = 20000;
 
-  // ── 원문 코드 보기 ──
+  // ── 원문 코드 보기 (밝은 배경 + 파이썬 색칠, ipynb는 Colab처럼 셀끼리 묶어서) ──
+  // 원문은 한 번만 색칠해 둔다. ipynb(src.cells)는 셀마다 따로: 코드 셀만 파이썬 색, 텍스트 셀은 그대로,
+  // "# %% [cell N: …]" 머리줄은 그리지 않고 셀 칸의 경계로 쓴다. 줄 번호는 원문 줄 번호 그대로(채점 근거와 맞춤).
+  const painted = new WeakMap();
+  function paint(src) {
+    if (painted.has(src)) return painted.get(src);
+    const rows = [];
+    let cellOf = null;
+    if (src.cells && src.cells.length) {
+      cellOf = [];
+      for (const c of src.cells) {
+        for (let n = c.start; n <= c.end; n++) cellOf[n] = c;
+        const body = src.lines.slice(c.start, c.end); // 머리줄(c.start) 다음 줄부터 c.end까지
+        const r = c.type === "code" ? Code.rows(body.join("\n")) : body.map((s) => [{ t: "", s }]);
+        r.forEach((row, k) => { rows[c.start + 1 + k] = row; });
+      }
+    } else {
+      Code.rows(src.lines.join("\n")).forEach((row, k) => { rows[k + 1] = row; });
+    }
+    const p = { rows, cellOf };
+    painted.set(src, p);
+    return p;
+  }
+
   function codeView(src, range, { context = 1, note } = {}) {
     if (!src || !src.lines) return h("div.code.code--empty", fmtLines(range));
     const [a, b] = range;
     const from = Math.max(1, a - context);
     const to = Math.min(src.lines.length, b + context);
-    const rows = [];
-    for (let n = from; n <= to; n++) {
-      rows.push(h("span.code__ln" + (n >= a && n <= b ? ".is-hl" : ""),
-        h("i", n), h("span", src.lines[n - 1] || " ")));
+    const p = paint(src);
+    const line = (n) => h("span.code__ln" + (n >= a && n <= b ? ".is-hl" : ""),
+      h("i", n), h("span", p.rows[n] && p.rows[n].length ? Code.nodes(p.rows[n]) : " "));
+
+    let body;
+    if (!p.cellOf) {
+      const rows = [];
+      for (let n = from; n <= to; n++) rows.push(line(n));
+      body = h("pre", h("code", rows));
+    } else {
+      // 셀마다 한 칸: [n] + 그 셀의 줄들. 셀 사이 빈 줄 · 머리줄은 건너뜀
+      const groups = [];
+      for (let n = from; n <= to; n++) {
+        const c = p.cellOf[n];
+        if (!c || n === c.start) continue;
+        if (!groups.length || groups[groups.length - 1].cell !== c) groups.push({ cell: c, rows: [] });
+        groups[groups.length - 1].rows.push(line(n));
+      }
+      body = h("div.code__cells", groups.map((g) => h("div.code__cell" + (g.cell.type !== "code" ? ".is-text" : ""),
+        h("span.code__cellno", g.cell.type === "code" ? `[${g.cell.index}]` : "텍스트"),
+        h("pre", h("code", g.rows)))));
     }
-    return h("figure.code",
+    return h("figure.code" + (p.cellOf ? ".code--nb" : ""),
       h("figcaption", h("span", src.filename || ""), h("span", fmtLines(range))),
-      h("pre", h("code", rows)),
+      body,
       note ? h("p.code__note", note) : null);
   }
 

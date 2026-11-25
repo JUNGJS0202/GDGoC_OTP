@@ -66,8 +66,8 @@ h1, h2, p { margin: 0; }
   position: relative;
   display: grid;
   place-items: center;
-  width: 50px;
-  height: 50px;
+  width: var(--icon-btn);
+  height: var(--icon-btn);
   border-radius: 50%;
   background: var(--c-bg);
   box-shadow: var(--nm-raised-sm);
@@ -76,8 +76,8 @@ h1, h2, p { margin: 0; }
 .icon-btn:active { box-shadow: var(--nm-inset-sm); }
 .icon-btn .dot {
   position: absolute;
-  top: 13px;
-  right: 14px;
+  top: 26%;
+  right: 28%;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -203,6 +203,92 @@ h1, h2, p { margin: 0; }
 .bond__fill { height: 100%; width: 0; border-radius: inherit; background: var(--c-primary); transition: width .5s ease; }
 .bond__lv { font-weight: 700; color: var(--c-primary); }
 
+/* ── 불꽃 그림 (js/streak.js Streak.flame) — 모바일 스트릭 카드와 데스크탑 패널이 같이 쓴다 ── */
+.flame { display: inline-block; line-height: 0; }
+.flame svg { width: 100%; height: 100%; overflow: visible; }
+.flame__outer { fill: #d9dde8; }
+.flame__core { fill: #eef0f6; }
+.flame__spark { fill: #e6e9f1; }
+.flame.is-lit .flame__outer { fill: var(--c-fire); }
+.flame.is-lit .flame__core { fill: var(--c-fire-core); }
+.flame.is-lit .flame__spark { fill: #ffe0b8; }
+.flame.is-lit .flame__body { transform-origin: 58px 128px; animation: flame-flicker 2.4s ease-in-out infinite; }
+.flame.is-lit .flame__core { transform-origin: 58px 120px; animation: flame-core 1.6s ease-in-out infinite; }
+.flame.is-lit .flame__spark { animation: spark-up 3s ease-in-out infinite; }
+.flame.is-lit .flame__spark--2 { animation-delay: .8s; }
+.flame.is-lit .flame__spark--3 { animation-delay: 1.6s; }
+@keyframes flame-flicker { 0%, 100% { transform: scale(1, 1) rotate(0); } 30% { transform: scale(1.03, .97) rotate(-1.5deg); } 65% { transform: scale(.98, 1.04) rotate(1.5deg); } }
+@keyframes flame-core { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08, .94); } }
+@keyframes spark-up { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-6px); opacity: .55; } }
+
+/* ── StreakCard: 불꽃 + 이번 주 출석 + "N일 연속 학습!" (레퍼런스: 뜨끈한 불꽃 카드) ── */
+.streak {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 22px 20px 20px;
+  text-align: center;
+}
+.streak.is-lit { background: radial-gradient(80% 55% at 50% 22%, var(--c-fire-soft) 0%, var(--c-surface) 70%); }
+.streak__badge {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--c-ink-mute);
+}
+.streak.is-lit .streak__badge { color: var(--c-fire-dark); }
+.streak__flame { width: 92px; height: 100px; }
+.streak__flame .flame { width: 100%; height: 100%; }
+.streak.is-lit .streak__flame { filter: drop-shadow(0 8px 14px var(--c-fire-glow)); }
+.streak__week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  width: 100%;
+  max-width: 320px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.streak__day { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.streak__wd { font-size: 13px; font-weight: 700; color: var(--c-ink-mute); }
+.streak__dot {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #e8ebf2;
+  color: #fff;
+}
+.streak__day.is-on .streak__dot {
+  background: var(--c-fire);
+  box-shadow: inset 0 -3px 0 var(--c-fire-dark), 0 4px 10px var(--c-fire-glow);
+}
+.streak__day.is-on .streak__dot svg { stroke-width: 3; }
+.streak__day.is-today .streak__wd { color: var(--c-fire-dark); }
+.streak__day.is-today:not(.is-on) .streak__dot { box-shadow: inset 0 0 0 2px var(--c-fire); background: var(--c-fire-soft); }
+.streak__day.is-future .streak__dot { opacity: .6; }
+.streak__title { margin-top: 18px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.streak.is-lit .streak__title { color: #3a2a12; }
+.streak__msg { margin-top: 6px; font-size: 14.5px; line-height: 1.5; color: var(--c-ink-sub); word-break: keep-all; }
+.streak__best {
+  margin-top: 12px;
+  padding: 5px 12px;
+  border-radius: var(--r-btn);
+  background: var(--c-bg);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--c-ink-sub);
+}
+.streak.is-lit .streak__best { background: var(--c-fire-soft); color: var(--c-fire-dark); }
+
 /* ── StatCard ── */
 .stats {
   display: grid;
@@ -282,8 +368,8 @@ h1, h2, p { margin: 0; }
 .round-btn {
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
+  width: var(--round-btn);
+  height: var(--round-btn);
   border-radius: 50%;
   background: var(--c-primary);
   color: #fff;
@@ -309,8 +395,8 @@ h1, h2, p { margin: 0; }
   top: 22px;
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
+  width: var(--round-btn);
+  height: var(--round-btn);
   border-radius: 50%;
   background: var(--c-primary);
   color: #fff;
@@ -324,10 +410,10 @@ h1, h2, p { margin: 0; }
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   display: flex;
-  justify-content: space-between;
-  gap: 4px;
-  width: min(386px, calc(100% - 44px));
-  padding: 8px;
+  justify-content: center;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  padding: 7px;
   border-radius: var(--r-btn);
   /* 밝은 블루 유리 바 */
   background: linear-gradient(180deg, rgba(196, 207, 240, .72), rgba(166, 182, 232, .72));
@@ -341,11 +427,11 @@ h1, h2, p { margin: 0; }
 }
 /* 버튼: 바보다 한 톤 어두운 반투명 유리 구슬 (뒤가 비침) */
 .tab {
-  flex: 1;
+  flex: none;
   display: grid;
   place-items: center;
-  max-width: 84px;
-  aspect-ratio: 1;
+  width: var(--tab);
+  height: var(--tab);
   border-radius: 50%;
   color: #fff;
   background: rgba(98, 114, 176, .45);
@@ -354,7 +440,7 @@ h1, h2, p { margin: 0; }
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18);
   transition: background .2s ease, transform .15s ease;
 }
-.tab svg { width: 28px; height: 28px; }
+.tab svg { width: var(--tab-icon); height: var(--tab-icon); }
 .tab:active { transform: scale(.95); }
 .tab.is-active {
   background: var(--c-black);
@@ -362,5 +448,5 @@ h1, h2, p { margin: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pet *, .pet.is-jumping .pet__body-wrap { animation: none !important; }
+  .pet *, .pet.is-jumping .pet__body-wrap, .flame * { animation: none !important; }
 }

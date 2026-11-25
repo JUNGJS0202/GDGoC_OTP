@@ -30,9 +30,11 @@
   --c-bad-soft: #f8dfe4;
 
   /* 코드 */
-  --c-code-bg: #1e2433;
-  --c-code-ink: #dfe5f4;
-  --c-code-hl: rgba(110, 140, 240, 0.22);
+  --c-code-bg: #ffffff;               /* 밝은 코드 배경 (Color Scripter · Colab 라이트 느낌) */
+  --c-code-ink: #1f2430;
+  --c-code-line: #e3e7ef;             /* 코드 칸 테두리 */
+  --c-code-gutter: #a0a8ba;           /* 줄 번호 · [n] */
+  --c-code-hl: rgba(67, 99, 200, 0.09);
   --font-mono: "JetBrains Mono", "D2Coding", Consolas, "SFMono-Regular", Menlo, monospace;
 
   --r-md: 18px;
@@ -43,9 +45,25 @@
   --pet-line: #5a3e36;
   --pet-blush: #f2b8c2;
 
+  /* 스트릭 불꽃 (스트릭에만 쓰는 따뜻한 포인트색) */
+  --c-fire: #ff9a1f;
+  --c-fire-dark: #e9790b;
+  --c-fire-core: #ffd23f;
+  --c-fire-soft: #fff1dc;
+  --c-fire-glow: rgba(255, 154, 31, .35);
+
   /* 반경 */
   --r-card: 28px;
   --r-btn: 999px;
+
+  /* 버튼 크기 — 모바일 기본값. 데스크탑은 css/desktop.css 에서 키운다 */
+  --btn-h: 46px;          /* .btn */
+  --btn-h-sm: 38px;       /* .btn--sm, .btn--text */
+  --btn-font: 15px;
+  --icon-btn: 44px;       /* 헤더 원형 버튼, 아바타 */
+  --round-btn: 48px;      /* 카드 안 원형 화살표 버튼 */
+  --tab: 54px;            /* 탭바 버튼 */
+  --tab-icon: 24px;
 
   /* 뉴모피즘 그림자 */
   /* 약한 뉴모피즘: 어두운 그림자는 옅고 넓게 퍼뜨리고, 밝은 그림자는 짧게 */

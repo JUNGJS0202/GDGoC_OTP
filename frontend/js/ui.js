@@ -63,6 +63,17 @@
     chart: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 15v-3M12 15V9M15 15v-5"/>',
     send: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>',
     tool: '<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3z"/>',
+    flame: '<path d="M12 3c.8 3.4 5 5.3 5 10a5 5 0 0 1-10 0c0-2.3 1-3.8 2.3-4.8.2 1.7 1 2.8 2.2 3.2C11 9.2 11.2 6 12 3z"/>',
+    bag: '<path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10"/>',
+    snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/>',
+    sparkle: '<path d="M12 4l1.8 4.7 4.7 1.8-4.7 1.8L12 17l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18.5 16v4M16.5 18h4"/>',
+    image: '<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 16l4.5-4.5 4 4 2.5-2.5L20 18"/><circle cx="15.5" cy="9.5" r="1.5"/>',
+    more: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
+    left: '<path d="M15 6l-6 6 6 6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    right: '<path d="M9 6l6 6-6 6"/>',
   };
   function icon(name, size = 22) {
     const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -137,7 +148,7 @@
         i++;
         while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
         i++;
-        root.append(h("pre.md-pre", h("code", buf.join("\n"))));
+        root.append(h("pre.md-pre", h("code", window.Code ? Code.block(buf.join("\n")) : buf.join("\n"))));
       } else if (/^\s*\$\$/.test(line)) {
         const buf = [line.replace(/^\s*\$\$/, "")];
         i++;
@@ -282,8 +293,11 @@
   const put = (el, ...c) => append(el, c);
   const replace = (el, ...c) => { el.replaceChildren(); return append(el, c); };
 
+  /** 데스크탑 레이아웃 기준 (css/desktop.css 와 같은 값). 바뀌면 app.js가 화면을 다시 그린다 */
+  const desk = window.matchMedia("(min-width: 1024px)");
+
   window.UI = {
     h, append, put, replace, inline, math, icon, md, toast, showError, ring, spinner, busy, autoGrow, textarea,
-    fmtDate, fmtLines, LABEL, PROCESSING, BUNDLE_BUSY, store,
+    fmtDate, fmtLines, LABEL, PROCESSING, BUNDLE_BUSY, store, desk,
   };
 })();

@@ -5,61 +5,79 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#eaeef6" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='17' r='13' fill='%23fffdf8' stroke='%235a3e36' stroke-width='2'/%3E%3Ccircle cx='11.5' cy='16' r='1.8' fill='%235a3e36'/%3E%3Ccircle cx='20.5' cy='16' r='1.8' fill='%235a3e36'/%3E%3Cpath d='M16 4c-1-3 3-4 4-2' stroke='%239fdcb0' stroke-width='2.5' fill='none'/%3E%3C/svg%3E" />
-  <title>OTP · 펫에게 설명하며 배우는 과제</title>
+  <title>OTP · 학습메이트에게 설명하며 배우는 과제</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/home.css" />
   <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/desktop.css" />
 </head>
 <body>
-  <main class="app">
-    <!-- Header: 홈에서는 메뉴, 다른 화면에서는 뒤로 -->
-    <header class="header">
-      <button class="icon-btn" id="navBack" aria-label="메뉴" aria-controls="menu" aria-expanded="false"></button>
-      <a class="header__logo" href="#/">OTP</a>
-      <div class="header__right">
-        <a class="icon-btn" href="#/jobs" aria-label="학습 기록 알림">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
-          <span class="dot" id="bellDot" aria-hidden="true" hidden></span>
-        </a>
-        <a class="avatar" href="#/me" aria-label="내 프로필">나</a>
-      </div>
-    </header>
+  <div class="app">
+    <main class="main">
+      <!-- Header: 로고 · 주요 메뉴 · 알림/프로필 -->
+      <header class="header">
+        <a class="header__logo" href="#/">OTP</a>
+        <!-- 주요 메뉴: 모바일은 하단 플로팅 탭바(position: fixed), 데스크탑은 로고 옆 내비 (css/desktop.css) -->
+        <nav class="tabbar" aria-label="주요 메뉴">
+          <a class="tab" href="#/" data-tab="home" aria-label="홈" title="홈">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5V20h-5v-5.5h-6V20H4z"/></svg>
+            <span class="tab__label">홈</span>
+          </a>
+          <a class="tab" href="#/upload" data-tab="upload" aria-label="과제 업로드" title="과제 올리기">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v4h14v-4"/></svg>
+            <span class="tab__label">올리기</span>
+          </a>
+          <a class="tab" href="#/jobs" data-tab="history" aria-label="학습 기록" title="학습 기록">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 15v-3M12 15V9M15 15v-5"/></svg>
+            <span class="tab__label">학습 기록</span>
+          </a>
+          <a class="tab" href="#/shop" data-tab="shop" aria-label="상점" title="상점">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10"/></svg>
+            <span class="tab__label">상점</span>
+          </a>
+          <a class="tab" href="#/me" data-tab="me" aria-label="프로필" title="프로필">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5 7-5s5.8 1.4 7 5"/></svg>
+            <span class="tab__label">프로필</span>
+          </a>
+        </nav>
+        <div class="header__right">
+          <a class="icon-btn" href="#/jobs" aria-label="학습 기록 알림">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+            <span class="dot" id="bellDot" aria-hidden="true" hidden></span>
+          </a>
+          <a class="avatar" href="#/me" aria-label="내 프로필">나</a>
+        </div>
+      </header>
 
-    <!-- 화면 (js/views/*.js 가 채움) -->
-    <div id="view" class="view" aria-live="polite"></div>
-  </main>
+      <!-- 화면 (js/views/*.js 가 채움) -->
+      <div id="view" class="view" aria-live="polite"></div>
+    </main>
 
-  <!-- 메뉴 -->
-  <div class="menu" id="menu" aria-hidden="true">
-    <nav class="menu__panel card" aria-label="메뉴">
-      <a href="#/upload">새 과제 올리기</a>
-      <a href="#/jobs">학습 기록</a>
-      <a href="#/me">프로필 · 서버 상태</a>
-    </nav>
+    <!-- 데스크탑 오른쪽 패널: 프로필 · 내 과제 · 학습 캘린더 (js/side.js). 모바일에서는 숨김 -->
+    <aside class="side" id="side" aria-label="내 학습 요약"></aside>
   </div>
 
-  <!-- FloatingTabBar -->
-  <nav class="tabbar" aria-label="주요 메뉴">
-    <a class="tab" href="#/" data-tab="home" aria-label="홈">
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5V20h-5v-5.5h-6V20H4z"/></svg>
-    </a>
-    <a class="tab" href="#/upload" data-tab="upload" aria-label="과제 업로드">
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v4h14v-4"/></svg>
-    </a>
-    <a class="tab" href="#/jobs" data-tab="history" aria-label="학습 기록">
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 15v-3M12 15V9M15 15v-5"/></svg>
-    </a>
-    <a class="tab" href="#/me" data-tab="me" aria-label="프로필">
-      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 4-5 7-5s5.8 1.4 7 5"/></svg>
-    </a>
-  </nav>
+  <!-- 파일을 끌고 들어오면 화면 전체를 어둡게 덮는 안내 (js/app.js 전역 드롭). 클릭은 통과 -->
+  <div class="drop-overlay" id="dropOverlay" aria-hidden="true">
+    <div class="drop-overlay__hole"></div>
+    <div class="drop-overlay__box">
+      <span class="drop-overlay__icon">
+        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 15v4h14v-4"/></svg>
+      </span>
+      <strong>여기에 놓으세요</strong>
+      <span>.py · .ipynb 파일을 놓으면 새 과제로 올려요</span>
+    </div>
+  </div>
 
-  <!-- 순서: 도구 → 서버(가짜 포함) → 펫 → 화면 → 라우터. file:// 에서도 되도록 ES 모듈을 쓰지 않는다 -->
+  <!-- 순서: 도구(코드 색칠 · 코드 편집기 포함) → 서버(가짜 포함) → 펫 · 스트릭 → 화면 → 오른쪽 패널 → 라우터. file:// 에서도 되도록 ES 모듈을 쓰지 않는다 -->
   <script src="js/ui.js"></script>
+  <script src="js/code.js"></script>
+  <script src="js/codepad.js"></script>
   <script src="js/api.js"></script>
   <script src="js/mock.js"></script>
   <script src="js/pet.js"></script>
+  <script src="js/streak.js"></script>
   <script>window.Views = {};</script>
   <script src="js/views/home.js"></script>
   <script src="js/views/upload.js"></script>
@@ -68,6 +86,8 @@
   <script src="js/views/results.js"></script>
   <script src="js/views/history.js"></script>
   <script src="js/views/me.js"></script>
+  <script src="js/views/shop.js"></script>
+  <script src="js/side.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

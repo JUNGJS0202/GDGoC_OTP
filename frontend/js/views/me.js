@@ -1,5 +1,5 @@
 /*
- * 프로필 — 펫 친밀도, 세션(펫 A/B 그룹), 서버 상태(GET /api/health)
+ * 프로필 — 학습메이트(코드 이름 pet) 친밀도, 세션(A/B 그룹), 서버 상태(GET /api/health)
  * 사용자 계정은 아직 없다. 세션 = 이 브라우저.
  */
 (function () {
@@ -11,7 +11,7 @@
     UI.put(root, h("section.page-head", h("h1", "프로필"), h("p", "계정 없이 이 브라우저에 기록이 묶여요.")));
 
     if (ctx.pet) {
-      const face = h("button.pet.pet--sm", { "aria-label": "펫 쓰다듬기" });
+      const face = h("button.pet.pet--sm", { "aria-label": "학습메이트 쓰다듬기" });
       const lv = h("strong");
       const fill = h("div.bond__fill");
       const upd = (v) => { lv.textContent = "Lv." + (Math.floor(v / 10) + 1); fill.style.width = (v % 10) * 10 + "%"; };
@@ -45,9 +45,9 @@
         h("h3.form-label", "세션"),
         h("ul.kv",
           h("li", h("span", "세션 ID"), h("code", s ? s.session_id.slice(0, 12) + "…" : "없음")),
-          h("li", h("span", "펫"), h("b", ctx.pet ? "켜짐" : "꺼짐")),
+          h("li", h("span", "학습메이트"), h("b", ctx.pet ? "켜짐" : "꺼짐")),
           API.MOCK ? h("li", h("span", "모드"), h("b", "미리보기 (가짜 서버)")) : null),
-        h("p.form-hint", "펫 기능은 실험(A/B) 때문에 세션마다 무작위로 정해져요."),
+        h("p.form-hint", "학습메이트 기능은 실험(A/B) 때문에 세션마다 무작위로 정해져요."),
         reset),
       h("section.card.form-card", h("h3.form-label", "서버 상태"), health));
 

@@ -1,6 +1,6 @@
 /*
  * 과제 올리기 — POST /api/jobs (multipart)
- *   파일(.py / .ipynb) 또는 코드 붙여넣기, 학습 목표(goal), 학습 범위(scope), 과제 안내문(instructions)
+ *   파일(.py / .ipynb) 또는 코드 붙여넣기(Color Scripter 같은 코드 편집기, js/codepad.js, 언제나 .py), 학습 목표(goal), 학습 범위(scope), 과제 안내문(instructions)
  *   성공하면 #/job/:id 로 가서 생성 진행을 보여 준다.
  */
 (function () {
@@ -35,6 +35,8 @@
   window.Views.upload = function (root, _params, ctx) {
     let mode = "file";
     let file = null;
+    // 홈(데스크탑)의 새 과제 올리기 카드나 화면 어디엔가 놓은 파일 · 붙여 넣은 코드 (편집기를 만들기 전에 꺼낸다)
+    const ho = App.takeHandoff();
 
     // ── 파일 / 붙여넣기 전환 ──
     const segFile = h("button.seg-btn.is-on", { type: "button", "aria-pressed": "true" }, icon("file", 18), "파일 올리기");
@@ -73,6 +75,34 @@
       dropIcon.replaceChildren(icon(bad ? "warn" : "file", 26));
       if (!bad) file = f;
       validate();
+      if (!bad && ext === ".ipynb") checkNotebook(f);
+    }
+
+    // .ipynb는 올리기 전에 한 번 열어 보고 셀 수를 보여 준다 (붙여넣기 칸에 노트북 내용을 붙여 넣은 경우도 여기로 온다)
+    let checking = 0;
+    async function checkNotebook(f) {
+      const my = ++checking;
+      dropSub.textContent = fmtSize(f.size) + " · 노트북 확인 중…";
+      let info = null;
+      try {
+        const nbj = JSON.parse(await f.text());
+        const cells = Array.isArray(nbj.cells) ? nbj.cells
+          : Array.isArray(nbj.worksheets) && nbj.worksheets[0] && Array.isArray(nbj.worksheets[0].cells) ? nbj.worksheets[0].cells : null;
+        if (cells) {
+          const filled = cells.filter((c) => c && [].concat(c.source || c.input || []).join("").trim());
+          info = { code: filled.filter((c) => (c.cell_type || "code") === "code").length, text: filled.filter((c) => c.cell_type && c.cell_type !== "code").length };
+        }
+      } catch { /* 아래에서 형식 오류로 처리 */ }
+      if (my !== checking || file !== f) return; // 그 사이에 다른 파일을 골랐으면 무시
+      if (!info || !(info.code + info.text)) {
+        file = null;
+        drop.classList.replace("has-file", "is-bad");
+        dropIcon.replaceChildren(icon("warn", 26));
+        dropSub.textContent = info ? "내용이 있는 셀이 없어요." : "노트북(.ipynb) 형식이 아니에요.";
+        validate();
+        return;
+      }
+      dropSub.textContent = `${fmtSize(f.size)} · 코드 셀 ${info.code}개` + (info.text ? ` · 텍스트 셀 ${info.text}개` : "") + " 확인 · 다른 파일을 고르려면 다시 누르기";
     }
     input.addEventListener("change", () => setFile(input.files[0]));
     ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("is-over"); }));
@@ -80,10 +110,13 @@
     drop.addEventListener("drop", (e) => setFile(e.dataTransfer.files[0]));
 
     // ── 붙여넣기 ──
-    const code = UI.textarea({ placeholder: "여기에 파이썬 코드를 붙여 넣어 주세요", max: MAX_PASTE, rows: 8, mono: true, label: "코드" });
-    const fname = h("input.field.field--line", { type: "text", placeholder: "파일 이름 (선택, 예: hw2.py)", maxLength: 120, "aria-label": "파일 이름" });
-    const paste = h("div.paste", { hidden: true }, code.el, fname);
-    code.ta.addEventListener("input", validate);
+    // Color Scripter 같은 코드 편집기 (js/codepad.js). 언제나 .py 로 보낸다 (기본 이름 Untitled.py).
+    // 노트북(.ipynb) 내용을 붙여 넣으면 파일로 바꿔 "파일 올리기"로 옮기고 위에서 한 번 확인한다
+    const nb = CodePad.editor({
+      ...((ho && ho.pad) || {}), max: MAX_PASTE, onChange: () => validate(),
+      onFile: (f) => { setMode("file"); setFile(f); },
+    });
+    const paste = h("div.paste", { hidden: true }, nb.el);
 
     // ── 목표 · 범위 · 안내문 ──
     const goals = choice("goal", GOALS, "explain", (g) => h("span.choice__body",
@@ -100,9 +133,10 @@
     const hint = h("p.form-hint");
 
     function validate() {
-      const ok = mode === "file" ? !!file : code.ta.value.trim().length > 0;
+      const tooLong = mode === "paste" && !nb.isEmpty() && nb.value().code.length > MAX_PASTE;
+      const ok = mode === "file" ? !!file : !nb.isEmpty() && !tooLong;
       submit.disabled = !ok;
-      hint.textContent = ok ? "" : mode === "file" ? "파일을 골라 주세요." : "코드를 붙여 넣어 주세요.";
+      hint.textContent = ok ? "" : mode === "file" ? "파일을 골라 주세요." : tooLong ? "코드가 너무 길어요. 파일로 올려 주세요." : "코드를 붙여 넣어 주세요.";
       return ok;
     }
 
@@ -111,15 +145,16 @@
         h("h3.form-label", "과제"),
         h("div.seg-switch", segFile, segPaste),
         drop, paste),
+      // 안내문은 과제(코드)와 짝이라 과제 카드 바로 아래에 둔다
+      h("details.card.form-card.form-more",
+        h("summary.form-label", "과제 안내문 추가", h("small", "선택")),
+        instr.el),
       h("section.card.form-card",
         h("h3.form-label", "학습 목표", h("small", "통과 점수")),
         goals),
       h("section.card.form-card",
         h("h3.form-label", "학습 범위"),
         scopes),
-      h("details.card.form-card.form-more",
-        h("summary.form-label", "과제 안내문 추가", h("small", "선택")),
-        instr.el),
       h("div.form-submit", hint, submit));
 
     form.addEventListener("submit", async (e) => {
@@ -130,8 +165,8 @@
         try {
           const r = await API.jobs.create({
             file: mode === "file" ? file : null,
-            code: mode === "paste" ? code.ta.value : null,
-            filename: mode === "paste" ? fname.value.trim() || null : null,
+            code: mode === "paste" ? nb.value().code : null,
+            filename: mode === "paste" ? nb.value().filename : null,
             goal: fd.get("goal"),
             scope: fd.get("scope"),
             instructions: instr.ta.value.trim() || null,
@@ -150,6 +185,12 @@
         h("h1", "과제 올리기"),
         h("p", ctx && ctx.pet ? `${Pet.NAME}가 코드를 읽고 개념별 레슨을 만들어 줄게요.` : "코드를 읽고 개념별 레슨을 만들어 줘요.")),
       form);
+    if (ho && ho.mode === "paste") setMode("paste");
+    if (ho && ho.file) setFile(ho.file);
     validate();
+
+    // 이 화면에 있는 동안은 화면 어디에 놓은 파일도 바로 이 폼에 넣는다 (app.js 전역 드롭)
+    App.setDropTarget((f) => { setMode("file"); setFile(f); });
+    return () => App.setDropTarget(null);
   };
 })();

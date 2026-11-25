@@ -13,7 +13,7 @@ GCP 프로젝트 gdgoc-otp (asia-northeast3)
  ├── [Terraform] Artifact Registry "otp"       Docker 이미지 (최근 10개 유지, 7일 넘은 것 자동 삭제)
  ├── [Terraform] 서비스 계정 otp-deployer, otp-runtime
  ├── [Terraform] WIF pool "github" / provider "github-oidc"
- ├── [Terraform] Secret Manager 필수 "basic-auth", "database-url" / 선택 "llm-api-key", "gpt-api-key", "claude-api-key" (상자만. 값은 직접 넣음)
+ ├── [Terraform] Secret Manager 필수 "database-url" / 선택 "llm-api-key", "gpt-api-key", "claude-api-key" (상자만. 값은 직접 넣음)
  ├── [Terraform] Cloud SQL "otp-db" (PostgreSQL 17, db-f1-micro) / DB "otp"   사용자는 직접 만듦
  └── [배포 워크플로] Cloud Run 서비스 "otp" (최대 인스턴스 1, 최소 0) ──Unix 소켓──▶ Cloud SQL
 ```
@@ -82,7 +82,8 @@ terraform output github_variables
 `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_RUNTIME_SA`, `GCP_CLOUDSQL_INSTANCE`.
 LLM 설정(선택)은 아래 "LLM 공급자"를 본다. 비밀값(Secrets)은 GitHub에 넣지 않는다.
 
-시크릿 값(`basic-auth` 등)은 Secret Manager에 이미 들어 있으므로 다시 넣지 않아도 된다.
+시크릿 값(`database-url` 등)은 Secret Manager에 이미 들어 있으므로 다시 넣지 않아도 된다.
+`basic-auth` 시크릿은 로그인 기능이 생겨서(2026-11-24) 배포에 더 연결하지 않는다. Terraform에는 상자가 남아 있고, 지워도 된다.
 
 ## 처음부터 만들 때 (새 GCP 프로젝트)
 
@@ -102,7 +103,6 @@ LLM 설정(선택)은 아래 "LLM 공급자"를 본다. 비밀값(Secrets)은 Gi
 **2. 시크릿 값 넣기** (Terraform 밖에서. 상태 파일에 비밀값을 남기지 않기 위해)
 
 ```bash
-printf '%s' 'team:비밀번호' | gcloud secrets versions add basic-auth --data-file=-
 # database-url: 위 "데이터베이스" 2단계
 # LLM 공급자 키: 아래 "LLM 공급자"
 ```

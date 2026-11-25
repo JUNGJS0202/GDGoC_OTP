@@ -92,7 +92,7 @@ jobs:
       - name: 컨테이너 실행
         run: |
           docker run -d --name otp --network host \
-            -e PORT=8080 -e OTP_LLM_PROVIDER=fake \
+            -e PORT=8080 -e OTP_LLM_PROVIDER=fake -e OTP_COOKIE_SECURE=0 \
             -e OTP_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp \
             otp:ci
           for i in $(seq 1 30); do
@@ -100,11 +100,14 @@ jobs:
             sleep 1
           done
           curl -fs localhost:8080/api/health || { docker logs otp; exit 1; }
-      - name: 업로드 한 건 처리 확인
+      - name: 가입 → 업로드 한 건 처리 확인
         run: |
-          JOB=$(curl -fs -F file=@ai/samples/valset/08_tiny.py localhost:8080/api/jobs | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
+          # 로그인 없이는 401, 가입하면 세션 쿠키(jar)로 업로드
+          [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:8080/api/jobs)" = "401" ]
+          curl -fs -c jar -H 'Content-Type: application/json' -d '{"username":"ci_user","password":"ci-password-123"}' localhost:8080/api/auth/signup > /dev/null
+          JOB=$(curl -fs -b jar -F file=@ai/samples/valset/08_tiny.py localhost:8080/api/jobs | python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
           for i in $(seq 1 30); do
-            ST=$(curl -fs localhost:8080/api/jobs/$JOB | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+            ST=$(curl -fs -b jar localhost:8080/api/jobs/$JOB | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
             echo "status: $ST"
             [ "$ST" = "ready" ] && exit 0
             [ "$ST" = "failed" ] && break

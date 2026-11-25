@@ -114,14 +114,14 @@ class Runtime:
             log.info("재시작 복구: job %d개를 다시 큐에 넣음", len(rows))
 
     # ------------------------------------------------------------ 생성
-    async def create_job(self, *, job_id: str, session_id: str | None, raw: bytes, filename: str | None, pasted: bool,
+    async def create_job(self, *, job_id: str, user_id: int, raw: bytes, filename: str | None, pasted: bool,
                          instructions: str | None, goal: str, scope: str) -> str:
         t = now()
         async with self.db.transaction() as c:
             await c.execute(
-                "INSERT INTO jobs (id, session_id, title, status, stage, goal, scope, instructions, settings,"
+                "INSERT INTO jobs (id, user_id, title, status, stage, goal, scope, instructions, settings,"
                 " stage_times, created_at, updated_at) VALUES ($1,$2,$3,'queued','queued',$4,$5,$6,$7,$8,$9,$9)",
-                job_id, session_id, filename or "붙여넣은 코드", goal, scope, instructions,
+                job_id, user_id, filename or "붙여넣은 코드", goal, scope, instructions,
                 ai_settings.snapshot(), {"queued": t}, t)
             await c.execute("INSERT INTO sources (job_id, filename, pasted, raw) VALUES ($1,$2,$3,$4)",
                             job_id, filename, pasted, raw)

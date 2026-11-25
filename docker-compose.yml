@@ -28,6 +28,7 @@ services:
       OTP_DATABASE_URL: postgresql://otp:otp@db:5432/otp
       OTP_LLM_PROVIDER: fake        # 실제 LLM: openai + OTP_LLM_BASE_URL, OTP_LLM_MODEL, OTP_LLM_API_KEY (키는 커밋 금지)
       OTP_DEBUG_API: "1"
+      OTP_COOKIE_SECURE: "0"        # 로컬은 http라 Secure 쿠키를 끔 (배포는 HTTPS라 기본값 1)
     ports:
       - "8080:8080"
 

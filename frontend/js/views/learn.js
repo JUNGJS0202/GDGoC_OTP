@@ -111,7 +111,7 @@
     }
   }
 
-  // ── 펫(또는 펫 없는 세션의 아이콘)이 말하는 카드 ──
+  // ── 펫(또는 학습메이트 없이 쓸 때의 아이콘)이 말하는 카드 ──
   function talk(ctx, label, text, { mood = "idle" } = {}) {
     let face;
     if (ctx.pet) {

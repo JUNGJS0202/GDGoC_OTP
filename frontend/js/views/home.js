@@ -3,8 +3,9 @@
  * 화면에 보이는 이름은 "학습메이트"다 (코드 이름은 pet 그대로).
  *
  * 모바일
- *   PetCard        학습메이트 + 말풍선(남은 추가 질문 → 다음 개념 인사) + 친밀도   ※ 펫 끈 세션(A/B)에서는 숨김
- *   StreakCard     불꽃 + 이번 주 출석 + "N일 연속 학습!" + 응원 한마디 (js/streak.js)
+ *   PetCard        학습메이트 + 말풍선(남은 추가 질문 → 다음 개념 인사) + 친밀도   ※ 학습메이트 없이(pet_id = none) 쓰면 숨김
+ *   StreakCard     윗줄: 불꽃 · "N일 연속 학습!" · 작은 응원 한마디 / 아랫줄: 이번 주 월~일 출석 (js/streak.js)
+ *   새 과제 올리기   데스크탑과 같은 카드 (폴더 탭: 파일 고르기 | 코드 붙여넣기), 크기만 작게
  *   StatCard ×2    평균 이해도 = results.overall (이미 0~100) / 통과한 개념 = n_passed / n_total
  *   AssignmentCard 과제 제목, 개념 이름, 개념별 막대(통과/시도함/안 함)
  *   ExplainCTA     order순으로 아직 통과 못 한 첫 개념(레슨 준비된 것)의 설명 과제 rubric.task
@@ -20,7 +21,7 @@
   const { h, icon, store, LABEL, PROCESSING } = UI;
   const BOND_KEY = "otp.bond";
 
-  // ── 친밀도: 쓰다듬기 +1, 개념 통과 +3. 10마다 레벨업 (브라우저에만 저장) ──
+  // ── 친밀도: 쓰다듬기 +1, 개념 통과 +3. 10마다 레벨업 (브라우저에 사용자별로 저장, js/ui.js store) ──
   const Bond = {
     get: () => Number(store.get(BOND_KEY, 24)) || 0,
     add(n) { const v = Bond.get() + n; store.set(BOND_KEY, v); return v; },
@@ -65,27 +66,23 @@
     return { card, say, setLines: (l) => (lines = l) };
   }
 
-  /** 연속 학습 카드 (모바일 홈). 데스크탑은 오른쪽 패널의 프로필 카드 + 학습 캘린더가 대신한다 */
+  /** 연속 학습 (모바일 홈) — 윗줄: 불꽃 · "N일 연속 학습!" · 작은 응원 한마디 / 아랫줄: 이번 주 월~일 출석.
+   *  데스크탑은 오른쪽 패널의 프로필 카드 + 학습 캘린더가 대신한다 */
   function streakCard() {
     const n = Streak.count();
     const best = Math.max(Streak.best(), n);
-    return h("section.card.streak" + (n ? ".is-lit" : ""), { "aria-label": "연속 학습" },
-      h("span.streak__badge", { "aria-hidden": "true" }, icon("flame", 16), n),
-      h("div.streak__flame", Streak.flame(n > 0)),
-      weekRow(),
-      h("h2.streak__title", n ? `${n}일 연속 학습!` : "불꽃을 켜 볼까요?"),
-      h("p.streak__msg", Streak.cheer(n)),
-      h("p.streak__best", n >= best && n > 1 ? "최고 기록 갱신 중 🔥" : `최고 기록 ${best}일`));
-  }
-
-  /** 이번 주 월~일: 위에 요일, 아래에 출석 동그라미(출석한 날은 불꽃색 체크) */
-  function weekRow() {
-    return h("ol.streak__week",
-      Streak.week(0).map((d) => h("li.streak__day" + (d.on ? ".is-on" : "") + (d.today ? ".is-today" : "") + (d.future ? ".is-future" : ""), {
-        "aria-label": `${Streak.WEEKDAY[d.date.getDay()]}요일 ${d.on ? "출석" : "미출석"}`,
-      },
-        h("span.streak__wd", Streak.WEEKDAY[d.date.getDay()]),
-        h("span.streak__dot", d.on ? icon("check", 18) : null))));
+    return h("section.card.streak" + (n ? ".is-lit" : ""), { "aria-label": `연속 학습 ${n}일 · 최고 기록 ${best}일` },
+      h("div.streak__head",
+        h("div.streak__flame", Streak.flame(n > 0)),
+        h("h2.streak__title", n ? `${n}일 연속 학습!` : "불꽃을 켜 볼까요?"),
+        h("p.streak__msg", { title: Streak.cheer(n) }, Streak.cheer(n, true))),
+      h("ol.streak__week",
+        Streak.week(0).map((d) => {
+          const wd = Streak.WEEKDAY[d.date.getDay()];
+          return h("li.streak__day" + (d.on ? ".is-on" : "") + (d.today ? ".is-today" : "") + (d.future ? ".is-future" : ""), {
+            "aria-label": `${wd}요일 ${d.on ? "출석" : "미출석"}`,
+          }, h("span.streak__dot", d.on ? icon("check", 14) : wd));
+        })));
   }
 
   function stats(res) {
@@ -203,18 +200,20 @@
       h("span.pill.pill--solid", "학습 중"));
     const pc = pet ? petCard() : null;
     if (pc) pc.say("어떤 과제 가져왔어?", true);
-    UI.put(root, hero, pc ? pc.card : null, streakCard(), stats(null), h("div.skeleton.skeleton--card"));
+    // 과제 올리기 카드는 데스크탑과 같은 것을 스트릭 아래에. 데이터를 받은 뒤에도 같은 요소를 다시 써서 입력 중인 코드가 유지된다
+    const up = uploadCard();
+    UI.put(root, hero, pc ? pc.card : null, streakCard(), up, stats(null), h("div.skeleton.skeleton--card"));
 
     const d = await load();
     hero.lastChild.textContent = heroPill(d);
     if (!d.job) {
-      UI.replace(root, hero, pc ? pc.card : null, streakCard(), stats(null), emptyAssignment(), cta(null));
+      UI.replace(root, hero, pc ? pc.card : null, streakCard(), up, stats(null), emptyAssignment());
       pc && pc.say("과제를 올려주면 같이 공부하자!", true);
       pc && pc.setLines(["과제 기다리는 중~", "파이썬이면 다 좋아!", "헤헤, 간지러워!"]);
       return;
     }
     const { job, res, next, detail, busy, greet } = d;
-    UI.replace(root, hero, pc ? pc.card : null, streakCard(), stats(res), assignment(job, res), cta(job, next, detail && detail.task, pet));
+    UI.replace(root, hero, pc ? pc.card : null, streakCard(), up, stats(res), assignment(job, res), cta(job, next, detail && detail.task, pet));
 
     if (pc) {
       pc.say(greet, true);
@@ -251,7 +250,7 @@
   }
 
   /**
-   * 데스크탑: 캐릭터와 개념 탭 사이의 "새 과제 올리기" 카드.
+   * "새 과제 올리기" 카드 — 데스크탑: 캐릭터와 개념 탭 사이 / 모바일: 스트릭 아래 (같은 카드, 크기만 CSS로).
    * 왼쪽 위 폴더 탭으로 [파일 고르기 | 코드 붙여넣기] 를 바꾼다.
    *   파일    → 큰 끌어다 놓기 칸. 고른 파일은 App.handoff 로 올리기 화면에 넘긴다
    *            (화면 어디에 놓아도 받는 것은 app.js 의 전역 드롭)
@@ -262,7 +261,7 @@
   const draft = { mode: "file", pad: null }; // pad: 코드 편집기 상태 {name, code}
   const MAX_PASTE = 300000;
 
-  function deskUpload() {
+  function uploadCard() {
     const input = h("input", { type: "file", accept: ".py,.ipynb", class: "sr-only", id: "homeFile" });
     input.addEventListener("change", () => {
       const file = input.files[0];
@@ -272,7 +271,7 @@
     const drop = h("label.dh-drop", { for: "homeFile" },
       h("span.dh-drop__icon", icon("upload", 34)),
       h("strong.dh-drop__title", "새 과제 올리기"),
-      h("span.dh-drop__desc", "파일을 끌어다 놓거나 눌러서 고르세요. 화면 어디에 놓아도 받아요."),
+      h("span.dh-drop__desc", UI.desk.matches ? "파일을 끌어다 놓거나 눌러서 고르세요. 화면 어디에 놓아도 받아요." : "눌러서 .py · .ipynb 파일을 고르세요."),
       h("span.dh-drop__chips", h("span.chip", ".py"), h("span.chip", ".ipynb"), h("span.chip", "최대 20MB")));
     // 놓기 자체는 app.js 전역 드롭이 받는다. 여기서는 위에 올라왔을 때 강조만 (preventDefault 하지 않음)
     drop.addEventListener("dragenter", () => drop.classList.add("is-over"));
@@ -344,12 +343,12 @@
   }
 
   async function desktop(root, pet) {
-    UI.put(root, deskHero(pet, null), deskUpload(), h("div.dh-grid", h("div.skeleton.dh-skel--big"), h("div.skeleton"), h("div.skeleton")));
+    UI.put(root, deskHero(pet, null), uploadCard(), h("div.dh-grid", h("div.skeleton.dh-skel--big"), h("div.skeleton"), h("div.skeleton")));
     const d = await load();
     const hero = deskHero(pet, d);
 
     if (!d.job) {
-      UI.replace(root, hero, deskUpload(),
+      UI.replace(root, hero, uploadCard(),
         h("section.dh-list",
           h("div.dh-list__head", h("h2.dh-list__title", "내 과제")),
           h("div.dh-grid", emptyAssignment(), cta(null))));
@@ -375,7 +374,7 @@
         shown.length ? null : h("p.card.dh-none", busy ? "개념을 찾고 있어요…" : filter === "pass" ? "아직 통과한 개념이 없어요." : "남은 개념이 없어요. 모두 통과!"));
     };
     draw();
-    UI.replace(root, hero, deskUpload(),
+    UI.replace(root, hero, uploadCard(),
       h("section.dh-list",
         h("div.dh-list__head",
           tabs,

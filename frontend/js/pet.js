@@ -1,12 +1,23 @@
 /*
- * 펫 "오티" — 오리지널 캐릭터.
+ * 학습메이트(펫) — 오리지널 캐릭터.
  * 둥근 찹쌀떡 몸 + 머리 위 새싹(이해가 자라는 느낌) + 파란 과제 노트.
  * 표정: idle(기본) / happy(쓰다듬을 때·통과) / blink(눈 깜빡임) / think(채점 기다릴 때) / sad(아쉬울 때)
  *
- * 사용:  Pet.mount(el, { onPet: () => {} })   el이 <button>이면 쓰다듬기 가능
- *        Pet.mood(el, "think")                  표정 고정 (다시 "idle"로 풀기)
+ * 세 친구(pet1~pet3) 중 하나를 고른다 (백엔드 users.pet_id, PATCH /api/auth/me). 백엔드는 ID만 저장하고
+ * 이름 · 색 · 성격은 여기 KINDS가 정한다. 그림이 정해지기 전까지는 같은 몸에 색만 다르다 (css/home.css .pet[data-pet]).
+ * 새 친구는 KINDS 뒤에 추가만 하고, 쓰던 ID를 다른 친구에게 다시 쓰지 않는다 (backend auth.PET_IDS 와 같은 규칙).
+ *
+ * 사용:  Pet.use("pet2")                         지금 사용자의 학습메이트 (app.js가 로그인 때 부름). Pet.NAME = 그 이름
+ *        Pet.mount(el, { onPet, kind })           el이 <button>이면 쓰다듬기 가능. kind 없으면 지금 학습메이트
+ *        Pet.mood(el, "think")                    표정 고정 (다시 "idle"로 풀기)
  */
 (function () {
+  const KINDS = [
+    { id: "pet1", name: "오티", desc: "차분하게 끝까지 들어 주는 친구" },
+    { id: "pet2", name: "모모", desc: "궁금한 게 많은 질문 대장" },
+    { id: "pet3", name: "소다", desc: "하나하나 꼼꼼히 짚어 보는 친구" },
+  ];
+  let current = KINDS[0];
   const SVG = `
 <svg viewBox="0 0 200 210" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
   <ellipse class="pet__shadow" cx="100" cy="198" rx="54" ry="7" fill="rgba(47,91,227,.14)"/>
@@ -14,8 +25,8 @@
     <!-- 새싹 -->
     <g class="pet__sprout">
       <path d="M100 42 C100 34 100 28 101 20" fill="none"/>
-      <path d="M101 24 C90 12 78 16 76 22 C86 28 96 28 101 24 Z" fill="#9fdcb0"/>
-      <path d="M101 22 C110 8 124 10 126 16 C118 24 108 26 101 22 Z" fill="#9fdcb0"/>
+      <path d="M101 24 C90 12 78 16 76 22 C86 28 96 28 101 24 Z" style="fill:var(--pet-leaf)"/>
+      <path d="M101 22 C110 8 124 10 126 16 C118 24 108 26 101 22 Z" style="fill:var(--pet-leaf)"/>
     </g>
     <!-- 발 -->
     <ellipse cx="76" cy="190" rx="15" ry="9" style="fill:var(--pet-body)"/>
@@ -80,9 +91,10 @@
   </g>
 </svg>`;
 
-  function mount(el, { onPet } = {}) {
+  function mount(el, { onPet, kind } = {}) {
     el.innerHTML = SVG; // 코드에 고정된 SVG 문자열만 넣는다
     el.dataset.mood = "idle";
+    el.dataset.pet = kind || current.id;
     let busy = false;
     const interactive = el.tagName === "BUTTON";
 
@@ -146,5 +158,12 @@
     }
   }
 
-  window.Pet = { mount, mood, NAME: "오티" };
+  window.Pet = {
+    mount, mood, KINDS,
+    /** 사용자의 학습메이트 ID ("none"·null이면 기본 모양만 유지 — 화면은 ctx.pet 으로 펫을 숨긴다) */
+    use(id) { current = KINDS.find((k) => k.id === id) || KINDS[0]; },
+    kind: (id) => KINDS.find((k) => k.id === id) || null,
+    get ID() { return current.id; },
+    get NAME() { return current.name; },
+  };
 })();

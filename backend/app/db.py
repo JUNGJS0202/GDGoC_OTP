@@ -20,16 +20,29 @@ SCHEMA_LOCK = 7_210_001
 WORKER_LOCK = 7_210_002
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS sessions (
-  id          TEXT PRIMARY KEY,
-  pet_enabled BOOLEAN NOT NULL,
-  created_at  DOUBLE PRECISION NOT NULL
+-- 사용자 (아이디·비밀번호 로그인, auth.py). 비밀번호는 scrypt 해시만 저장
+CREATE TABLE IF NOT EXISTS users (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  username      TEXT NOT NULL UNIQUE,            -- 소문자로 저장
+  password_hash TEXT NOT NULL,                   -- scrypt$n$r$p$salt$hash
+  pet_id        TEXT,                            -- 고른 학습 메이트 pet1|pet2|pet3|none, NULL = 아직 안 고름 (auth.PET_IDS)
+  created_at    DOUBLE PRECISION NOT NULL,
+  last_login_at DOUBLE PRECISION
 );
+
+-- 로그인 세션. 쿠키에는 랜덤 토큰을, DB에는 그 SHA-256만 둔다 (DB가 새도 세션을 훔칠 수 없게)
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at DOUBLE PRECISION NOT NULL,
+  expires_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_user ON auth_sessions (user_id);
 
 -- 업로드 1건 = job 1개. AI 규약 JobResult의 상태·제목·오류 + 백엔드 전용 값(goal, scope, 단계 시각)
 CREATE TABLE IF NOT EXISTS jobs (
   id              TEXT PRIMARY KEY,
-  session_id      TEXT,
+  user_id         BIGINT REFERENCES users (id) ON DELETE CASCADE,   -- 주인. 로그인 전에 만든 옛 job은 NULL(아무도 못 봄)
   title           TEXT,
   status          TEXT NOT NULL,                 -- JobStatus
   stage           TEXT,                          -- 마지막으로 들어간 단계 (failed일 때 어디서 멈췄는지)
@@ -49,7 +62,6 @@ CREATE TABLE IF NOT EXISTS jobs (
   updated_at      DOUBLE PRECISION NOT NULL,
   finished_at     DOUBLE PRECISION
 );
-CREATE INDEX IF NOT EXISTS idx_jobs_session ON jobs (session_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 
 -- 업로드 원본과 정규화된 원문. source는 ai_backend.Source 모양 (ingest 전에는 NULL)
@@ -106,7 +118,7 @@ CREATE TABLE IF NOT EXISTS explain_attempts (
   id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   job_id         TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
   concept_id     TEXT NOT NULL,
-  session_id     TEXT,
+  user_id        BIGINT REFERENCES users (id) ON DELETE CASCADE,
   try_no         INTEGER NOT NULL,
   round1_text    TEXT NOT NULL,
   round1         JSONB NOT NULL,
@@ -122,30 +134,30 @@ CREATE TABLE IF NOT EXISTS explain_attempts (
   created_at     DOUBLE PRECISION NOT NULL,
   updated_at     DOUBLE PRECISION NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_explain ON explain_attempts (job_id, concept_id, session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_explain_jc ON explain_attempts (job_id, concept_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS hints (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   job_id     TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
   concept_id TEXT NOT NULL,
-  session_id TEXT,
+  user_id    BIGINT REFERENCES users (id) ON DELETE CASCADE,
   hint       TEXT NOT NULL,
   created_at DOUBLE PRECISION NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_hints ON hints (job_id, concept_id, session_id);
+CREATE INDEX IF NOT EXISTS idx_hints_jc ON hints (job_id, concept_id);
 
 -- 구현 점검 (ai_backend.ImplCheck)
 CREATE TABLE IF NOT EXISTS impl_checks (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   job_id     TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
   concept_id TEXT NOT NULL,
-  session_id TEXT,
+  user_id    BIGINT REFERENCES users (id) ON DELETE CASCADE,
   code       TEXT NOT NULL,
   result     JSONB NOT NULL,
   verdict    TEXT NOT NULL,
   created_at DOUBLE PRECISION NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_checks ON impl_checks (job_id, concept_id, session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_checks_jc ON impl_checks (job_id, concept_id, id DESC);
 
 -- LLM 호출 기록 (ai_backend.LLMCallRecord). job 삭제 시 main.py가 같이 지운다 (원문이 들어 있음)
 CREATE TABLE IF NOT EXISTS llm_calls (
@@ -170,7 +182,7 @@ CREATE INDEX IF NOT EXISTS idx_llm_job ON llm_calls (job_id);
 -- 화면 이벤트 (펫 A/B 비교 등 분석용)
 CREATE TABLE IF NOT EXISTS events (
   id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  session_id TEXT,
+  user_id    BIGINT REFERENCES users (id) ON DELETE CASCADE,
   job_id     TEXT,
   concept_id TEXT,
   type       TEXT NOT NULL,
@@ -180,11 +192,17 @@ CREATE TABLE IF NOT EXISTS events (
 """
 
 # 이미 만들어진 DB에 적용할 변경. 순서대로, 여러 번 실행해도 안전하게 (IF NOT EXISTS 등)
-MIGRATIONS: list[str] = []
+MIGRATIONS: list[str] = [
+    # 2026-11-24 로그인: 세션(session_id TEXT) → 사용자(user_id). 옛 session_id 열과 sessions 테이블은 남겨 두고 쓰지 않는다
+    # (지우지 않는 이유: 마이그레이션이 데이터를 지우지 않게. 정리는 backend/README.md "로그인" 절의 SQL로 직접)
+    *[f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS user_id BIGINT REFERENCES users (id) ON DELETE CASCADE"
+      for t in ("jobs", "explain_attempts", "hints", "impl_checks", "events")],
+    "CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs (user_id, created_at DESC)",
+]
 
 # 모든 테이블 (테스트가 지울 때 씀)
 TABLES = ["events", "llm_calls", "impl_checks", "hints", "explain_attempts", "attempt_log",
-          "bundles", "concepts", "sources", "jobs", "sessions"]
+          "bundles", "concepts", "sources", "jobs", "auth_sessions", "users", "sessions"]
 
 
 def now() -> float:

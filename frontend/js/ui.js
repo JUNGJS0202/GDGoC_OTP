@@ -282,11 +282,17 @@
   const PROCESSING = ["queued", "validating", "parsing", "chunking", "extracting", "generating"];
   const BUNDLE_BUSY = ["pending", "generating", "regenerating"];
 
-  // ── 브라우저 저장: 마지막으로 본 과제, 친밀도 ──
+  // ── 브라우저 저장: 마지막으로 본 과제, 친밀도, 출석, 힌트 … ──
+  // 로그인한 사용자마다 따로 저장한다: "otp.job" → "otp.u7.job" (app.js가 로그인·로그아웃 때 store.user(id)를 부른다).
+  // 같은 브라우저에서 계정을 바꿔도 친밀도 · 스트릭 · 마지막 과제가 섞이지 않는다.
+  let scope = "";
+  const keyOf = (k) => (scope ? k.replace(/^otp\./, `otp.u${scope}.`) : k);
   const store = {
-    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 */ } },
-    del(k) { try { localStorage.removeItem(k); } catch { /* 저장 불가 */ } },
+    get(k, d) { try { const v = localStorage.getItem(keyOf(k)); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(keyOf(k), JSON.stringify(v)); } catch { /* 저장 불가 */ } },
+    del(k) { try { localStorage.removeItem(keyOf(k)); } catch { /* 저장 불가 */ } },
+    /** 사용자 ID (로그아웃이면 null) */
+    user(id) { scope = id == null ? "" : String(id); },
   };
 
   /** el.append / replaceChildren 대신 — null·false를 건너뛴다 (DOM append는 null을 "null" 글자로 넣음) */

@@ -1,7 +1,9 @@
 /*
  * 가짜 서버 — 백엔드 없이 화면을 볼 때만 쓴다 (file:// 로 열거나 ?mock=1).
  * 응답 모양은 backend/app/main.py 와 같다. 실제 서버를 쓸 때는 이 파일이 아무 일도 하지 않는다.
- * 데이터는 메모리에만 있어서 새로고침하면 처음 상태(예시 과제 하나)로 돌아간다.
+ * 과제 데이터는 메모리에만 있어서 새로고침하면 처음 상태(demo 계정의 예시 과제 하나)로 돌아간다.
+ * 계정 · 로그인 상태만 localStorage(otp.mock.auth)에 남는다. 미리보기 계정: demo / demo1234
+ * (미리보기 전용 가짜 값이다. 실제 서버의 계정과는 상관없다)
  */
 (function () {
   const now = () => Date.now() / 1000;
@@ -73,9 +75,9 @@
     };
   }
 
-  const db = { sessions: {}, jobs: {}, hints: {}, attempts: {}, checks: {} };
+  const db = { jobs: {}, hints: {}, attempts: {}, checks: {} };
 
-  function makeJob({ id, filename, lines, goal, scope, session_id, instant }) {
+  function makeJob({ id, filename, lines, goal, scope, user_id, instant }) {
     const t = now();
     const cs = [
       concept("c1", 1, "종료 조건", "n이 0이면 1을 돌려주고 멈춘다", "done", [[3, 4]]),
@@ -88,7 +90,7 @@
       cs[0].role = "prereq"; cs[0].used_by = ["c3"];
     }
     const job = {
-      id, session_id, filename, title: filename, goal, scope, created_at: t, finished_at: null,
+      id, user_id, filename, title: filename, goal, scope, created_at: t, finished_at: null,
       lines, concepts: cs, bundles: {}, stageIdx: instant ? 6 : 0, stage_times: {}, notes: [],
     };
     if (instant) {
@@ -117,7 +119,7 @@
     db.jobs[id] = job;
     return job;
   }
-  makeJob({ id: "demo00000001", filename: "hw1_fact.py", lines: SAMPLE, goal: "explain", scope: "full", session_id: "mock", instant: true });
+  makeJob({ id: "demo00000001", filename: "hw1_fact.py", lines: SAMPLE, goal: "explain", scope: "full", user_id: 1, instant: true }); // 미리보기 계정 demo 의 과제
 
   const err = (status, code, message) => Object.assign(new Error(message), { status, code });
   const key = (j, c) => j + "/" + c;
@@ -165,27 +167,68 @@
     return ok ? `${met}개를 잘 짚었어! 통과야.` : `${met}개는 잘 짚었어. 빠진 부분을 조금만 더 채워 볼까?`;
   }
 
+  // ── 로그인 (backend/app/auth.py 흉내) ──
+  // 계정 · 로그인 상태는 새로고침해도 남도록 localStorage에 둔다 (과제는 메모리라 새로 만든 계정의 과제는 사라짐).
+  // 처음부터 있는 미리보기 계정: demo / demo1234 (학습메이트 pet1, 예시 과제 하나)
+  const AUTH_KEY = "otp.mock.auth";
+  const PET_CHOICES = ["pet1", "pet2", "pet3", "none"];
+  const auth = (() => {
+    try { const v = JSON.parse(localStorage.getItem(AUTH_KEY)); if (v && v.users) return v; } catch { /* 처음 */ }
+    return { users: [{ user_id: 1, username: "demo", password: "demo1234", pet_id: "pet1" }], me: null };
+  })();
+  const saveAuth = () => { try { localStorage.setItem(AUTH_KEY, JSON.stringify(auth)); } catch { /* 저장 불가 */ } };
+  const userView = (u) => ({ user_id: u.user_id, username: u.username, pet_id: u.pet_id, pet_enabled: ["pet1", "pet2", "pet3"].includes(u.pet_id) });
+  const currentUser = () => auth.users.find((u) => u.user_id === auth.me) || null;
+
+  function authRoute(method, what, body) {
+    const me = currentUser();
+    if (what === "me" && method === "GET") {
+      if (!me) throw err(401, "E_AUTH_REQUIRED", "로그인이 필요해요.");
+      return userView(me);
+    }
+    if (what === "me" && method === "PATCH") {
+      if (!me) throw err(401, "E_AUTH_REQUIRED", "로그인이 필요해요.");
+      if (!PET_CHOICES.includes(body.pet_id)) throw err(400, "E_BAD_PET", "학습 메이트는 pet1, pet2, pet3, none 중 하나예요.");
+      me.pet_id = body.pet_id;
+      saveAuth();
+      return userView(me);
+    }
+    if (what === "logout") { auth.me = null; saveAuth(); return { ok: true }; }
+    const username = String(body.username || "").trim().toLowerCase();
+    const password = String(body.password || "");
+    if (what === "login") {
+      const u = auth.users.find((x) => x.username === username && x.password === password);
+      if (!u) throw err(401, "E_LOGIN_FAILED", "아이디 또는 비밀번호가 맞지 않아요.");
+      auth.me = u.user_id;
+      saveAuth();
+      return userView(u);
+    }
+    if (what === "signup") {
+      if (!/^[a-z0-9_.-]{3,32}$/.test(username)) throw err(400, "E_BAD_USERNAME", "아이디는 영문 소문자·숫자·_ . - 로 3~32자예요.");
+      if (password.length < 8 || password.length > 128) throw err(400, "E_BAD_PASSWORD", "비밀번호는 8~128자예요.");
+      if (auth.users.some((x) => x.username === username)) throw err(409, "E_USERNAME_TAKEN", "이미 쓰고 있는 아이디예요.");
+      const u = { user_id: Math.max(...auth.users.map((x) => x.user_id)) + 1, username, password, pet_id: null };
+      auth.users.push(u);
+      auth.me = u.user_id;
+      saveAuth();
+      return userView(u);
+    }
+    throw err(404, "E_NOT_FOUND", "not found");
+  }
+
   async function handle(method, path, body) {
     await wait(method === "GET" ? 120 : 500);
-    const [p, q] = path.split("?");
-    const params = new URLSearchParams(q || "");
-    const sid = params.get("session_id") || (body && body.session_id) || null;
+    const [p] = path.split("?");
     const seg = p.split("/").filter(Boolean).slice(1).map(decodeURIComponent); // api 뒤
     const m = (...pat) => pat.length === seg.length && pat.every((x, i) => x === "*" || x === seg[i]);
 
-    if (m("sessions") && method === "POST") {
-      const s = { session_id: "mock" + Math.random().toString(16).slice(2, 10), pet_enabled: body.pet ? body.pet === "on" : true };
-      db.sessions[s.session_id] = s;
-      Object.values(db.jobs).forEach((j) => { if (j.session_id === "mock") j.session_id = s.session_id; });
-      return s;
-    }
-    if (m("sessions", "*")) {
-      const s = db.sessions[seg[1]];
-      if (!s) throw err(404, "E_NOT_FOUND", "세션이 없습니다.");
-      return s;
-    }
+    if (m("health")) return { app: "ok", db: true, llm: { ok: true, provider: "mock" }, worker: "running", queue: 0, llm_waiters: 0 };
+    if (seg[0] === "auth") return authRoute(method, seg[1], body);
+
+    // 여기부터는 로그인 필수 (backend: Depends(current_user))
+    const me = currentUser();
+    if (!me) throw err(401, "E_AUTH_REQUIRED", "로그인이 필요해요.");
     if (m("events")) return { ok: true };
-    if (m("health")) return { app: "ok", db: true, llm: { ok: true, provider: "mock" }, worker: "running", queue: 0, current_job: null, llm_waiters: 0 };
 
     if (m("jobs") && method === "POST") {
       const code = body.get("code");
@@ -194,17 +237,18 @@
       if (!text.trim()) throw err(400, "E_EMPTY", "파일을 올리거나 코드를 붙여 넣어 주세요.");
       const id = Math.random().toString(16).slice(2, 14);
       makeJob({ id, filename: file ? file.name : body.get("filename") || "pasted.py", lines: text.split("\n").length > 3 ? text.split("\n") : SAMPLE,
-        goal: body.get("goal"), scope: body.get("scope"), session_id: body.get("session_id") });
+        goal: body.get("goal"), scope: body.get("scope"), user_id: me.user_id });
       return { job_id: id };
     }
     if (m("jobs")) {
-      return Object.values(db.jobs).filter((j) => j.session_id === sid).sort((a, b) => b.created_at - a.created_at).map((j) => ({
+      return Object.values(db.jobs).filter((j) => j.user_id === me.user_id).sort((a, b) => b.created_at - a.created_at).map((j) => ({
         job_id: j.id, title: j.title, status: status(j), goal: j.goal, created_at: j.created_at,
         n_concepts: j.stageIdx >= 5 ? j.concepts.length : 0, n_ok: Object.values(j.bundles).filter((b) => b.status === "ok").length,
       }));
     }
     const j = db.jobs[seg[1]];
-    if (seg[0] === "jobs" && !j) throw err(404, "E_NOT_FOUND", "과제를 찾을 수 없습니다.");
+    // 남의 과제도 404 (있는지조차 모르게, backend _job_or_404 와 같음)
+    if (seg[0] === "jobs" && (!j || j.user_id !== me.user_id)) throw err(404, "E_NOT_FOUND", "과제를 찾을 수 없습니다.");
     if (m("jobs", "*") && method === "DELETE") { delete db.jobs[j.id]; return { ok: true }; }
     if (m("jobs", "*")) return jobView(j);
     if (m("jobs", "*", "source")) return { filename: j.filename, kind: "py", lines: j.lines, cells: null, syntax_error: false };

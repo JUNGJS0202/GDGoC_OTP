@@ -632,6 +632,55 @@ body.is-mock .header__logo::after {
 [data-mood] > svg .pet__sprout { transform-origin: 100px 34px; animation: sway 2.6s ease-in-out infinite; }
 .is-jumping > svg .pet__body-wrap { animation: jump .6s cubic-bezier(.3, 1.6, .5, 1); }
 
+/* ── 로그인 전 · 학습메이트 고르기 전 (body.is-guest, js/app.js): 탭바 · 헤더 오른쪽 · 오른쪽 패널 없이 ── */
+body.is-guest .tabbar, body.is-guest .header__right, body.is-guest .side { display: none; }
+body.is-guest .app { padding-bottom: 48px; }
+
+/* ── 로그인 · 회원가입 (js/views/login.js) ── */
+.auth { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 420px; margin: 0 auto; }
+.auth__hero { display: flex; align-items: center; gap: 14px; padding-top: 8px; }
+.auth__pet { flex: none; width: 92px; height: 92px; }
+.auth__head { padding: 0; }
+.auth__head h1 { font-size: 25px; }
+.auth__head p { font-size: 14.5px; }
+.auth__card { display: flex; flex-direction: column; gap: 16px; padding: 20px; }
+.auth__form { display: flex; flex-direction: column; gap: 10px; }
+.auth__row { display: block; }
+.auth__row[hidden] { display: none; }
+.auth__rule { font-size: 12.5px; line-height: 1.5; color: var(--c-ink-mute); padding: 0 4px; }
+.auth__msg { min-height: 1.4em; padding: 0 4px; font-size: 13.5px; font-weight: 600; color: var(--c-bad); }
+.auth__msg:empty { min-height: 0; }
+.auth__form .btn { margin-top: 4px; }
+.auth__demo { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; color: var(--c-ink-mute); }
+.auth__demo svg { color: var(--c-primary); }
+.auth__demo code { padding: 1px 6px; border-radius: 6px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); font-family: var(--font-mono); font-size: 12.5px; color: var(--c-ink); }
+
+/* ── 학습메이트 고르기 (js/views/mate.js) ── */
+.mate-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mate { cursor: pointer; }
+.mate__body {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%;
+  padding: 14px 12px 16px; border-radius: var(--r-card); text-align: center;
+  background: var(--c-surface); box-shadow: var(--nm-raised-sm);
+  transition: box-shadow .2s, background .2s, transform .15s;
+}
+.mate:hover .mate__body { transform: translateY(-2px); }
+.mate__pet { width: 104px; height: 104px; margin-bottom: 2px; }
+.mate__none { display: grid; place-items: center; width: 104px; height: 104px; margin-bottom: 2px; color: var(--c-ink-mute); }
+.mate__none svg { width: 64px; height: 64px; padding: 14px; border-radius: 50%; background: var(--c-bg); box-shadow: var(--nm-inset-sm); box-sizing: content-box; }
+.mate__name { font-size: 17px; font-weight: 800; }
+.mate__desc { font-size: 12.5px; line-height: 1.4; color: var(--c-ink-sub); word-break: keep-all; }
+.mate__check {
+  position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 50%; background: var(--c-primary); color: #fff; opacity: 0; transform: scale(.6); transition: opacity .15s, transform .15s;
+}
+.mate input:checked + .mate__body { background: var(--c-primary-tint); box-shadow: var(--nm-raised-sm), 0 0 0 2.5px var(--c-primary); }
+.mate input:checked + .mate__body .mate__check { opacity: 1; transform: none; }
+.mate input:focus-visible + .mate__body { outline: 2.5px solid var(--c-primary); outline-offset: 3px; }
+.mate-foot { display: flex; flex-direction: column; gap: 10px; }
+.me-pet__change { align-self: flex-start; height: 38px; margin-top: 4px; padding: 0 14px; font-size: 13.5px; }
+.me-left { text-align: left; }
+
 @media (max-width: 380px) {
   .app { padding-left: 16px; padding-right: 16px; }
   .choices--3 { grid-template-columns: 1fr; }

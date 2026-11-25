@@ -1,6 +1,8 @@
 /*
- * 앱 틀 — 해시 라우터, 탭바(모바일 하단 · 데스크탑 헤더 내비), 세션 시작.
+ * 앱 틀 — 해시 라우터, 로그인 확인, 탭바(모바일 하단 · 데스크탑 헤더 내비).
  *
+ *   #/login                    login     로그인 · 회원가입 (로그인 전에는 어느 주소든 여기로)
+ *   #/mate                     mate      학습메이트 고르기 (pet_id가 아직 없으면 로그인 직후 여기로)
  *   #/                         home      홈 (현재 과제, 펫, 다음 설명)
  *   #/upload                   upload    과제 올리기
  *   #/jobs                     history   학습 기록 (내 과제 목록)
@@ -8,7 +10,11 @@
  *   #/job/:id/c/:cid           learn     레슨 · 펫에게 설명하기 · 구현 점검
  *   #/job/:id/results          results   결과 · 복습
  *   #/shop                     shop      상점 (준비 중)
- *   #/me                       me        프로필 (펫, 세션, 서버 상태)
+ *   #/me                       me        프로필 (계정, 학습메이트, 로그아웃, 서버 상태)
+ *
+ * ctx = { user: {user_id, username, pet_id, pet_enabled} | null, pet: 학습메이트를 보여 줄지 }.
+ * 로그인 상태는 httpOnly 쿠키라 JS가 못 읽고, 시작할 때 GET /api/auth/me 로 확인한다.
+ * 로그인 전 · 학습메이트 고르기 전(온보딩)에는 body.is-guest: 탭바 · 헤더 오른쪽 · 오른쪽 패널을 숨긴다.
  *
  * 각 화면은 window.Views[name] = (root, params, ctx) => cleanup? 으로 등록한다 (js/views/*.js).
  * cleanup은 화면을 떠날 때 불린다 (폴링 멈추기 등).
@@ -19,6 +25,8 @@
   window.Views = window.Views || {};
 
   const ROUTES = [
+    [/^\/login$/, "login", null],
+    [/^\/mate$/, "mate", "me"],
     [/^\/?$/, "home", "home"],
     [/^\/upload$/, "upload", "upload"],
     [/^\/jobs$/, "history", "history"],
@@ -33,6 +41,8 @@
   let cleanup = null;
   let ctx = null;
   let routeSeq = 0; // 화면을 그릴 때마다 +1. 늦게 끝난 이전 그리기를 알아보는 데 쓴다
+  let afterLogin = null; // 로그인 화면으로 보내기 전에 가려던 주소 (로그인하면 거기로)
+  const avatar = document.getElementById("avatar");
 
   function parse() {
     const path = location.hash.replace(/^#/, "").split("?")[0] || "/";
@@ -47,9 +57,20 @@
   async function route(soft) {
     soft = soft === true;
     const r = parse();
+    // ── 로그인 확인: 로그인 전 → 로그인 화면, 학습메이트를 아직 안 골랐으면 → 고르기 화면 ──
+    const user = ctx && ctx.user;
+    if (!user && r.name !== "login") {
+      afterLogin = location.hash && location.hash !== "#/login" ? location.hash : null;
+      return location.replace("#/login");
+    }
+    if (user && r.name === "login") return location.replace(afterLogin || "#/");
+    if (user && user.pet_id == null && r.name !== "mate") return location.replace("#/mate");
+    const guest = !user || user.pet_id == null;
+    document.body.classList.toggle("is-guest", guest);
+
     if (cleanup) { try { cleanup(); } catch { /* 무시 */ } cleanup = null; }
-    Streak.touch(); // 자정을 넘겨 열어 둔 경우에도 오늘 출석이 찍히도록 화면을 옮길 때마다
-    if (!soft) Side.render(ctx);
+    if (!guest) Streak.touch(); // 자정을 넘겨 열어 둔 경우에도 오늘 출석이 찍히도록 화면을 옮길 때마다
+    if (!soft) Side.render(guest ? null : ctx);
 
     // 탭바 · 헤더
     document.querySelectorAll(".tab").forEach((t) => {
@@ -84,6 +105,7 @@
       }
     } catch (e) {
       if (soft || my !== routeSeq) return; // 조용한 갱신 실패 · 지나간 화면의 실패는 무시
+      if (e && e.code === "E_AUTH_REQUIRED") return; // 로그인이 풀림 → onAuthRequired 가 로그인 화면으로 보낸다
       UI.showError(e);
       view.replaceChildren(errorState(e));
     }
@@ -114,6 +136,7 @@
     store.set("otp.seen", [...seen].slice(-100));
   }
   async function refreshBell() {
+    if (!ctx || !ctx.user) return setBell(false);
     try {
       const jobs = await API.jobs.list();
       const seen = new Set(store.get("otp.seen", []));
@@ -122,17 +145,33 @@
     } catch { /* 알림 점은 실패해도 무시 */ }
   }
 
+  // ── 사용자: 로그인 · 학습메이트 변경 · 로그아웃 때마다 ctx와 사용자별 저장 공간을 맞춘다 ──
+  function setUser(u) {
+    ctx = { user: u || null, pet: !!(u && u.pet_enabled) };
+    store.user(u ? u.user_id : null); // 친밀도 · 스트릭 · 마지막 과제 … 를 사용자마다 따로 (js/ui.js)
+    Pet.use(u && u.pet_id);
+    document.body.classList.toggle("no-pet", !ctx.pet);
+    avatar.textContent = u ? u.username.slice(0, 1).toUpperCase() : "나";
+    if (!u) setBell(false);
+  }
+  // 쓰는 도중 세션이 만료돼 401을 받으면 (js/api.js)
+  API.onAuthRequired = () => {
+    afterLogin = location.hash;
+    setUser(null);
+    UI.toast("로그인이 끝났어요. 다시 로그인해 주세요.", "error");
+    location.replace("#/login");
+  };
+
   // ── 시작 ──
   async function boot() {
     if (API.MOCK) document.body.classList.add("is-mock");
+    let u = null;
     try {
-      const s = await API.session();
-      ctx = { session: s, pet: s.pet_enabled };
+      u = await API.auth.me();
     } catch (e) {
-      ctx = { session: null, pet: true };
-      UI.showError(e);
+      UI.showError(e); // 서버에 닿지 못함 등. 로그인 화면에서 다시 시도할 수 있다
     }
-    document.body.classList.toggle("no-pet", !ctx.pet);
+    setUser(u);
     await route();
     refreshBell();
     setInterval(refreshBell, 15000);
@@ -183,9 +222,11 @@
   };
   window.addEventListener("scroll", placeHole, { passive: true });
   window.addEventListener("resize", placeHole);
+  const canUpload = () => !!(ctx && ctx.user && !document.body.classList.contains("is-guest"));
   window.addEventListener("dragenter", (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
+    if (!canUpload()) return; // 로그인 · 온보딩 화면에서는 안내를 띄우지 않는다 (놓아도 무시)
     dragDepth++;
     showDrop(true);
   });
@@ -204,6 +245,7 @@
     showDrop(false);
     if (!hasFiles(e) || e.defaultPrevented) return;
     e.preventDefault();
+    if (!canUpload()) return;
     const file = e.dataTransfer.files[0];
     if (!file) return;
     if (dropTarget) return dropTarget(file);
@@ -220,10 +262,21 @@
     rerender: (soft) => route(soft === true),
     setBell, markSeen, refreshBell,
     ctx: () => ctx,
-    /** 프로필에서 세션을 바꾼 뒤 */
-    setSession(s) {
-      ctx = { session: s, pet: s.pet_enabled };
-      document.body.classList.toggle("no-pet", !ctx.pet);
+    /** 로그인 · 가입 성공 뒤 (js/views/login.js). 가려던 화면으로, 학습메이트를 안 골랐으면 고르기 화면으로 */
+    signedIn(u) {
+      setUser(u);
+      refreshBell();
+      const to = afterLogin || "#/";
+      afterLogin = null;
+      location.replace(to);
+    },
+    /** 학습메이트를 고르거나 바꾼 뒤 (js/views/mate.js) */
+    setUser,
+    async signOut() {
+      await API.auth.logout();
+      afterLogin = null;
+      setUser(null);
+      location.replace("#/login");
     },
   };
 

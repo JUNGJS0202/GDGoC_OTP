@@ -23,7 +23,8 @@
   ];
 
   function profile(ctx, jobs) {
-    const pet = !ctx || ctx.pet;
+    const pet = ctx.pet;
+    const name = ctx.user.username;
     const streak = Streak.count();
     const bond = window.Bond ? Bond.get() : 0;
     const stat = (label, value, unit) => h("div.side-stat", h("span", label), h("strong", value, unit ? h("small", unit) : null));
@@ -31,8 +32,8 @@
       h("div.side-profile__top",
         h("div.char-slot.char-slot--sm", { "aria-label": "캐릭터 자리" }, "캐릭터"),
         h("div.side-profile__who",
-          h("p.side-profile__name", pet ? Pet.NAME : "나"),
-          h("p.side-profile__sub", pet ? "내 학습메이트" : "이 브라우저")),
+          h("p.side-profile__name", pet ? Pet.NAME : name),
+          h("p.side-profile__sub", pet ? `${name}의 학습메이트` : "학습메이트 없이 공부 중")),
         h("a.side-profile__more", { href: "#/me", "aria-label": "프로필 열기" }, icon("more", 22))),
       h("div.side-stats",
         stat("연속 학습", streak, "일"),
@@ -113,7 +114,7 @@
   }
 
   async function render(ctx) {
-    if (!UI.desk.matches) { el.replaceChildren(); return; }
+    if (!UI.desk.matches || !ctx || !ctx.user) { token++; el.replaceChildren(); return; } // 모바일 · 로그인 전에는 비움
     const my = ++token;
     weekOffset = 0;
     // 먼저 틀을 그리고(스트릭은 바로 보임), 과제 목록은 받아 온 뒤 채운다

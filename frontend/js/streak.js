@@ -1,5 +1,5 @@
 /*
- * 스트릭(연속 출석) — 앱을 연 날을 브라우저에 기록한다 (localStorage otp.days, 서버에는 아직 없음).
+ * 스트릭(연속 출석) — 앱을 연 날을 브라우저에 기록한다 (localStorage otp.days, 사용자별 · 서버에는 아직 없음).
  *
  *   Streak.touch()        오늘 출석 표시 (화면을 열 때마다 불러도 하루 한 번만 기록)
  *   Streak.count()        오늘(또는 어제)까지 이어진 연속 출석 일수. 하루라도 비면 다시 1부터
@@ -83,8 +83,16 @@
     return el;
   }
 
-  /** 연속 일수에 맞춘 응원 한마디 */
-  function cheer(n) {
+  /** 연속 일수에 맞춘 응원 한마디. short = 모바일 홈 스트릭 카드 제목 옆 한 줄용 (10자 안팎) */
+  function cheer(n, short) {
+    if (short) {
+      if (!n) return "오늘 열면 켜져요";
+      if (n === 1) return "내일도 이어 가요!";
+      if (n < 3) return "불씨를 지켜 주세요";
+      if (n < 7) return "불붙었어요! 계속!";
+      if (n < 14) return "일주일 넘게 활활!";
+      return "꺼지지 않는 불꽃!";
+    }
     if (!n) return "오늘 한 번 열면 불꽃이 켜져요!";
     if (n === 1) return "첫 불꽃이 켜졌어요! 내일도 와서 이어 가요.";
     if (n < 3) return "불씨가 살아나고 있어요. 내일도 꼭 지켜 주세요!";

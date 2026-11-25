@@ -161,86 +161,15 @@
     box-shadow: 4px 6px 14px rgba(67, 99, 200, .32);
   }
 
-  /* ── 홈: 새 과제 올리기 (캐릭터와 개념 탭 사이) — 왼쪽 위 폴더 탭 + 큰 카드 ── */
+  /* ── 홈: 새 과제 올리기 — 기본 모양은 css/home.css (모바일과 같이 씀), 여기서는 크게만 ── */
   .dh-upload { margin-top: 30px; }
-  .dh-ftabs { display: flex; gap: 4px; }
-  .dh-ftab {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 38px;
-    padding: 0 16px;
-    border-radius: 14px 14px 0 0;
-    background: #dde3f1;
-    font-size: 13.5px;
-    font-weight: 700;
-    color: var(--c-ink-sub);
-    transition: background .15s ease, color .15s ease;
-  }
-  .dh-ftab:hover { color: var(--c-ink); }
-  /* 고른 탭은 카드와 같은 색으로 이어져 폴더처럼 보인다 */
-  .dh-ftab.is-on { z-index: 1; background: var(--c-surface); color: var(--c-primary); }
-  .dh-ftab.is-on::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -8px;
-    height: 10px;
-    background: var(--c-surface);
-  }
-  .dh-upload__body {
-    position: relative;
-    padding: 18px;
-    border-radius: 0 var(--r-card) var(--r-card) var(--r-card);
-    background: var(--c-surface);
-    box-shadow: var(--nm-raised);
-  }
-
-  .dh-drop {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    min-height: 0;
-    padding: 32px 24px;
-    border-radius: 22px;
-    background: var(--c-bg);
-    box-shadow: var(--nm-inset);
-    outline: 2px dashed var(--c-primary-soft);
-    outline-offset: -12px;
-    text-align: center;
-    cursor: pointer;
-    transition: background .15s ease, outline-color .15s ease;
-  }
-  .dh-drop:hover, .dh-drop.is-over, .dh-drop.is-target { background: var(--c-primary-tint); outline-color: var(--c-primary); }
-  .dh-drop:hover .dh-drop__icon, .dh-drop.is-over .dh-drop__icon, .dh-drop.is-target .dh-drop__icon { transform: translateY(-4px); }
-  .dh-drop__icon {
-    display: grid;
-    place-items: center;
-    width: 84px;
-    height: 84px;
-    margin-bottom: 4px;
-    border-radius: 50%;
-    background: var(--c-primary);
-    color: #fff;
-    box-shadow: 4px 8px 18px rgba(67, 99, 200, .32);
-    transition: transform .2s ease;
-  }
-  .dh-drop__title { font-size: 32px; font-weight: 800; letter-spacing: -0.02em; }
-  .dh-drop__desc { font-size: 15px; color: var(--c-ink-sub); }
-  .dh-drop__chips { display: flex; gap: 6px; margin-top: 4px; }
-
-  /* 파일 탭 · 붙여넣기 탭 모두 같은 높이 (탭을 바꿔도 카드 크기가 그대로) */
-  .dh-upload__body { height: 420px; }
-  .dh-upload__body > * { height: 100%; }
-  .dh-paste { display: flex; flex-direction: column; gap: 12px; }
-  .dh-paste .cp { flex: 1; min-height: 0; }
-  .dh-paste__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .dh-paste__hint { font-size: 12.5px; color: var(--c-ink-mute); }
-  .dh-paste__foot .btn { flex: none; }
+  .dh-upload__body { height: 420px; padding: 18px; }
+  .dh-drop { gap: 12px; padding: 32px 24px; }
+  .dh-drop__icon { width: 84px; height: 84px; }
+  .dh-drop__title { font-size: 32px; }
+  .dh-drop__desc { font-size: 15px; }
+  .dh-paste { gap: 12px; }
+  .dh-paste__hint { display: inline; }
   :root { --upload-h: 400px; }
 
   /* ── 홈: 개념 탭 + 카드 그리드 ── */
@@ -434,6 +363,20 @@
   .side-cal__foot { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--c-ink-sub); }
   .side-cal.is-lit .side-cal__foot { color: var(--c-fire-dark); }
   .side-cal__foot svg { color: var(--c-fire); }
+
+  /* ── 로그인 전 · 학습메이트 고르기 전: 오른쪽 패널 없이 한 칸, 가운데 정렬 ── */
+  body.is-guest .app { grid-template-columns: minmax(0, 1fr); }
+  body.is-guest .main { padding-bottom: 72px; }
+  body[data-view="login"] .view { max-width: 460px; padding-top: 6vh; }
+  .auth__pet { width: 112px; height: 112px; }
+  .auth__head h1 { font-size: 30px; }
+  .auth__card { padding: 26px; }
+  body[data-view="mate"] .view { max-width: 980px; }
+  .mate-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+  .mate__body { padding: 22px 16px 22px; }
+  .mate__pet, .mate__none { width: 132px; height: 132px; }
+  .mate-foot { flex-direction: row-reverse; justify-content: flex-start; }
+  .mate-foot .btn--block { width: auto; min-width: 240px; }
 
   /* ── 다른 화면 보강 ── */
   .shop-grid { grid-template-columns: repeat(3, 1fr); }

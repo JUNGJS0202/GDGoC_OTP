@@ -1,11 +1,11 @@
 /*
- * 학습 기록 — GET /api/jobs?session_id=  (이 브라우저 세션의 과제 목록)
+ * 학습 기록 — GET /api/jobs  (로그인한 사용자의 과제 목록)
  */
 (function () {
   const { h, icon, LABEL, PROCESSING } = UI;
 
   window.Views.history = async function (root, _p, ctx) {
-    UI.put(root, h("section.page-head", h("h1", "학습 기록"), h("p", "이 브라우저에서 올린 과제예요.")));
+    UI.put(root, h("section.page-head", h("h1", "학습 기록"), h("p", "내가 올린 과제예요.")));
     const jobs = await API.jobs.list();
     if (!jobs.length) {
       let face = null;

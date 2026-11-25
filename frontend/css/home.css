@@ -157,6 +157,9 @@ h1, h2, p { margin: 0; }
   -webkit-tap-highlight-color: transparent;
 }
 .pet svg { width: 100%; height: 100%; overflow: visible; }
+/* 학습메이트 세 친구 (js/pet.js KINDS). 그림이 정해지기 전까지 같은 몸에 색만 다르다. pet1 = 기본 색(tokens.css) */
+[data-pet="pet2"] { --pet-body: #ffe7d9; --pet-blush: #f39aab; --pet-leaf: #f5b0c4; }
+[data-pet="pet3"] { --pet-body: #e4f2ff; --pet-blush: #f2b8c2; --pet-leaf: #8ec8ef; }
 .pet .pet__body-wrap { transform-origin: 100px 190px; animation: breathe 3.2s ease-in-out infinite; }
 .pet.is-jumping .pet__body-wrap { animation: jump .6s cubic-bezier(.3,1.6,.5,1); }
 .pet .pet__sprout { transform-origin: 100px 34px; animation: sway 2.6s ease-in-out infinite; }
@@ -221,73 +224,123 @@ h1, h2, p { margin: 0; }
 @keyframes flame-core { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08, .94); } }
 @keyframes spark-up { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-6px); opacity: .55; } }
 
-/* ── StreakCard: 불꽃 + 이번 주 출석 + "N일 연속 학습!" (레퍼런스: 뜨끈한 불꽃 카드) ── */
-.streak {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 22px 20px 20px;
-  text-align: center;
-}
-.streak.is-lit { background: radial-gradient(80% 55% at 50% 22%, var(--c-fire-soft) 0%, var(--c-surface) 70%); }
-.streak__badge {
-  position: absolute;
-  top: 16px;
-  right: 18px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--c-ink-mute);
-}
-.streak.is-lit .streak__badge { color: var(--c-fire-dark); }
-.streak__flame { width: 92px; height: 100px; }
+/* ── StreakCard (모바일 홈): 윗줄 불꽃 · "N일 연속 학습!" · 작은 응원 한마디 / 아랫줄 이번 주 월~일 출석 ──
+ * 데스크탑은 오른쪽 패널의 학습 캘린더(css/desktop.css .side-cal)가 대신한다 */
+.streak { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 14px 12px; }
+.streak.is-lit { background: radial-gradient(70% 90% at 6% 20%, var(--c-fire-soft) 0%, var(--c-surface) 70%); }
+.streak__head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.streak__flame { flex: none; width: 34px; height: 38px; }
 .streak__flame .flame { width: 100%; height: 100%; }
-.streak.is-lit .streak__flame { filter: drop-shadow(0 8px 14px var(--c-fire-glow)); }
-.streak__week {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 4px;
-  width: 100%;
-  max-width: 320px;
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
+.streak.is-lit .streak__flame { filter: drop-shadow(0 3px 6px var(--c-fire-glow)); }
+.streak__title { flex: none; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; }
+.streak.is-lit .streak__title { color: #3a2a12; }
+.streak__msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap; /* 한 줄만. 문구는 짧은 판(Streak.cheer(n, true)), 그래도 넘치면 … */
+  font-size: 12.5px;
+  color: var(--c-ink-sub);
 }
-.streak__day { display: flex; flex-direction: column; align-items: center; gap: 7px; }
-.streak__wd { font-size: 13px; font-weight: 700; color: var(--c-ink-mute); }
+.streak__week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 0; padding: 0 2px 0 4px; list-style: none; }
+.streak__day { display: grid; place-items: center; }
 .streak__dot {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: #e8ebf2;
-  color: #fff;
-}
-.streak__day.is-on .streak__dot {
-  background: var(--c-fire);
-  box-shadow: inset 0 -3px 0 var(--c-fire-dark), 0 4px 10px var(--c-fire-glow);
-}
-.streak__day.is-on .streak__dot svg { stroke-width: 3; }
-.streak__day.is-today .streak__wd { color: var(--c-fire-dark); }
-.streak__day.is-today:not(.is-on) .streak__dot { box-shadow: inset 0 0 0 2px var(--c-fire); background: var(--c-fire-soft); }
-.streak__day.is-future .streak__dot { opacity: .6; }
-.streak__title { margin-top: 18px; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
-.streak.is-lit .streak__title { color: #3a2a12; }
-.streak__msg { margin-top: 6px; font-size: 14.5px; line-height: 1.5; color: var(--c-ink-sub); word-break: keep-all; }
-.streak__best {
-  margin-top: 12px;
-  padding: 5px 12px;
-  border-radius: var(--r-btn);
-  background: var(--c-bg);
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--c-ink-sub);
+  color: var(--c-ink-mute);
 }
-.streak.is-lit .streak__best { background: var(--c-fire-soft); color: var(--c-fire-dark); }
+.streak__day.is-on .streak__dot { background: var(--c-fire); color: #fff; box-shadow: inset 0 -3px 0 var(--c-fire-dark), 0 3px 8px var(--c-fire-glow); }
+.streak__day.is-on .streak__dot svg { stroke-width: 3; }
+.streak__day.is-today:not(.is-on) .streak__dot { background: var(--c-fire-soft); box-shadow: inset 0 0 0 2px var(--c-fire); color: var(--c-fire-dark); }
+.streak__day.is-future .streak__dot { opacity: .55; }
+@media (max-width: 360px) { .streak__dot { width: 28px; height: 28px; } }
+
+/* ── 새 과제 올리기 카드 (js/views/home.js uploadCard) — 모바일: 스트릭 아래 / 데스크탑: 히어로 아래 (크기는 css/desktop.css) ──
+ * 왼쪽 위 폴더 탭(파일 고르기 | 코드 붙여넣기) + 카드. 고른 탭은 카드와 같은 색으로 이어져 폴더처럼 보인다 */
+.dh-ftabs { display: flex; gap: 4px; }
+.dh-ftab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 14px 14px 0 0;
+  background: #dde3f1;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--c-ink-sub);
+  transition: background .15s ease, color .15s ease;
+}
+.dh-ftab:hover { color: var(--c-ink); }
+.dh-ftab.is-on { z-index: 1; background: var(--c-surface); color: var(--c-primary); }
+.dh-ftab.is-on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 10px;
+  background: var(--c-surface);
+}
+/* 파일 탭 · 붙여넣기 탭 모두 같은 높이 (탭을 바꿔도 카드 크기가 그대로) */
+.dh-upload__body {
+  position: relative;
+  height: 300px;
+  padding: 12px;
+  border-radius: 0 var(--r-card) var(--r-card) var(--r-card);
+  background: var(--c-surface);
+  box-shadow: var(--nm-raised);
+}
+.dh-upload__body > * { height: 100%; }
+
+.dh-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 20px 16px;
+  border-radius: 22px;
+  background: var(--c-bg);
+  box-shadow: var(--nm-inset);
+  outline: 2px dashed var(--c-primary-soft);
+  outline-offset: -12px;
+  text-align: center;
+  cursor: pointer;
+  transition: background .15s ease, outline-color .15s ease;
+}
+.dh-drop:hover, .dh-drop.is-over, .dh-drop.is-target { background: var(--c-primary-tint); outline-color: var(--c-primary); }
+.dh-drop:hover .dh-drop__icon, .dh-drop.is-over .dh-drop__icon, .dh-drop.is-target .dh-drop__icon { transform: translateY(-4px); }
+.dh-drop__icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--c-primary);
+  color: #fff;
+  box-shadow: 4px 8px 18px rgba(67, 99, 200, .32);
+  transition: transform .2s ease;
+}
+.dh-drop__title { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.dh-drop__desc { font-size: 13.5px; color: var(--c-ink-sub); word-break: keep-all; }
+.dh-drop__chips { display: flex; gap: 6px; margin-top: 4px; }
+
+.dh-paste { display: flex; flex-direction: column; gap: 10px; }
+.dh-paste .cp { flex: 1; min-height: 0; }
+.dh-paste__foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.dh-paste__hint { display: none; font-size: 12.5px; color: var(--c-ink-mute); margin-right: auto; }
+.dh-paste__foot .btn { flex: none; }
 
 /* ── StatCard ── */
 .stats {

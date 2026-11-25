@@ -1,9 +1,10 @@
 /*
- * API 클라이언트 — backend/app/main.py 의 /api/* 를 부른다. 응답 모양은 backend/README.md "API" 참고.
+ * API 클라이언트 — backend/app/main.py · auth.py 의 /api/* 를 부른다. 응답 모양은 backend/README.md "API" 참고.
  *
- *   API.session()            세션 (localStorage otp.session) 확인·생성, {session_id, pet_enabled}
- *   API.jobs.*, API.concept.* 각 엔드포인트
- *   API.event(type, …)        화면 이벤트 기록 (실패해도 무시)
+ *   API.auth.me/login/signup/logout/setPet   로그인 (httpOnly 쿠키 otp_session, JS는 못 읽고 fetch가 알아서 붙인다)
+ *   API.jobs.*, API.concept.*                 각 엔드포인트 (로그인 필수, 내 과제만 보인다)
+ *   API.event(type, …)                        화면 이벤트 기록 (로그인했을 때만, 실패해도 무시)
+ *   API.onAuthRequired = fn                   로그인한 채로 쓰다가 401 E_AUTH_REQUIRED(세션 만료 등)를 받으면 불린다 (app.js)
  *
  * 서버 없이 보기: file:// 로 열거나 주소에 ?mock=1 을 붙이면 mock.js 의 가짜 서버(window.MockServer)를 쓴다.
  * 오류는 ApiError {status, code, message} 로 던진다. message는 서버가 준 한국어 안내.
@@ -11,7 +12,6 @@
 (function () {
   const params = new URLSearchParams(location.search);
   const MOCK = location.protocol === "file:" || params.get("mock") === "1";
-  const SESSION_KEY = "otp.session";
 
   class ApiError extends Error {
     constructor(status, code, message) {
@@ -21,9 +21,11 @@
     }
   }
 
-  async function request(method, path, body) {
+  let authed = false; // 로그인 확인이 끝났는지. 로그인 전 401은 정상이라 onAuthRequired를 부르지 않는다
+
+  async function send(method, path, body) {
     if (MOCK) return window.MockServer.handle(method, path, body);
-    const init = { method, headers: {} };
+    const init = { method, headers: {}, credentials: "same-origin" };
     if (body instanceof FormData) init.body = body;
     else if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
@@ -43,79 +45,64 @@
     return data;
   }
 
+  async function request(method, path, body) {
+    try {
+      return await send(method, path, body);
+    } catch (e) {
+      if (e.code === "E_AUTH_REQUIRED" && authed) {
+        authed = false;
+        if (API.onAuthRequired) API.onAuthRequired();
+      }
+      throw e;
+    }
+  }
+
   const get = (p) => request("GET", p);
   const post = (p, b) => request("POST", p, b === undefined ? {} : b);
-  const qs = (o) => {
-    const s = new URLSearchParams(Object.entries(o).filter(([, v]) => v != null)).toString();
-    return s ? "?" + s : "";
-  };
   const enc = encodeURIComponent;
-
-  // ── 세션: 한 브라우저 = 한 세션. ?pet=on|off 면 새 세션을 그 값으로 강제 (펫 A/B 확인용) ──
-  let session = null;
-  function readSession() {
-    try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return null; }
-  }
-  function writeSession(s) {
-    try { localStorage.setItem(SESSION_KEY, JSON.stringify(s)); } catch { /* 저장 불가 환경 */ }
-  }
-  async function newSession(pet) {
-    const s = await post("/api/sessions", pet ? { pet } : {});
-    writeSession(s);
-    return s;
-  }
-  async function ensureSession() {
-    if (session) return session;
-    const forced = params.get("pet");
-    const saved = readSession();
-    if (forced === "on" || forced === "off") {
-      if (!saved || saved.pet_enabled !== (forced === "on")) {
-        session = await newSession(forced);
-        return session;
-      }
-    }
-    if (saved && saved.session_id) {
-      try {
-        session = await get(`/api/sessions/${enc(saved.session_id)}`);
-        writeSession(session);
-        return session;
-      } catch (e) {
-        if (e.status !== 404) throw e; // DB 초기화 등으로 세션이 사라졌을 때만 새로 만든다
-      }
-    }
-    session = await newSession();
-    return session;
-  }
-  const sid = () => (session ? session.session_id : null);
+  const signedIn = (u) => { authed = true; return u; };
 
   const API = {
     MOCK,
     ApiError,
-    session: ensureSession,
-    sid,
-    async resetSession(pet) {
-      session = await newSession(pet);
-      return session;
+    onAuthRequired: null,
+
+    // ── 로그인 · 사용자 {user_id, username, pet_id, pet_enabled} ──
+    // pet_id: null = 아직 안 고름(선택 화면), "pet1"~"pet3" = 고른 학습메이트, "none" = 학습메이트 없이
+    auth: {
+      /** 지금 로그인한 사용자. 로그인 전이면 null (401을 오류로 보지 않는다) */
+      async me() {
+        try { return signedIn(await send("GET", "/api/auth/me")); } catch (e) {
+          if (e.code === "E_AUTH_REQUIRED") { authed = false; return null; }
+          throw e;
+        }
+      },
+      login: async (username, password) => signedIn(await send("POST", "/api/auth/login", { username, password })),
+      signup: async (username, password) => signedIn(await send("POST", "/api/auth/signup", { username, password })),
+      async logout() {
+        authed = false;
+        await send("POST", "/api/auth/logout", {}).catch(() => {});
+      },
+      setPet: (petId) => request("PATCH", "/api/auth/me", { pet_id: petId }),
     },
 
     health: () => get("/api/health"),
 
     event(type, extra = {}) {
-      const body = { type, session_id: sid(), ...extra };
-      request("POST", "/api/events", body).catch(() => {});
+      if (!authed) return;
+      request("POST", "/api/events", { type, ...extra }).catch(() => {});
     },
 
     jobs: {
-      list: () => get(`/api/jobs${qs({ session_id: sid() })}`),
+      list: () => get("/api/jobs"),
       get: (id) => get(`/api/jobs/${enc(id)}`),
       source: (id) => get(`/api/jobs/${enc(id)}/source`),
-      results: (id) => get(`/api/jobs/${enc(id)}/results${qs({ session_id: sid() })}`),
+      results: (id) => get(`/api/jobs/${enc(id)}/results`),
       retry: (id) => post(`/api/jobs/${enc(id)}/retry`),
       remove: (id) => request("DELETE", `/api/jobs/${enc(id)}`),
-      /** {file?: File, code?: string, filename?, goal, scope, instructions?} → {job_id} */
+      /** {file?: File, code?: string, filename?, goal, scope, instructions?} → {job_id}. 하루 한도를 넘으면 429 E_QUOTA */
       create({ file, code, filename, goal, scope, instructions }) {
         const fd = new FormData();
-        if (sid()) fd.append("session_id", sid());
         if (file) fd.append("file", file, file.name);
         else {
           fd.append("code", code || "");
@@ -129,12 +116,12 @@
     },
 
     concept: {
-      get: (id, cid) => get(`/api/jobs/${enc(id)}/concepts/${enc(cid)}${qs({ session_id: sid() })}`),
-      hint: (id, cid) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/hint`, { session_id: sid() }),
-      ask: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/ask`, { text, session_id: sid() }),
-      explain: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/explain`, { text, session_id: sid() }),
-      followup: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/followup`, { text, session_id: sid() }),
-      check: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/check`, { text, session_id: sid() }),
+      get: (id, cid) => get(`/api/jobs/${enc(id)}/concepts/${enc(cid)}`),
+      hint: (id, cid) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/hint`),
+      ask: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/ask`, { text }),
+      explain: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/explain`, { text }),
+      followup: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/followup`, { text }),
+      check: (id, cid, text) => post(`/api/jobs/${enc(id)}/concepts/${enc(cid)}/check`, { text }),
     },
   };
 

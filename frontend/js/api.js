@@ -68,7 +68,7 @@
     onAuthRequired: null,
 
     // ── 로그인 · 사용자 {user_id, username, pet_id, pet_enabled} ──
-    // pet_id: null = 아직 안 고름(선택 화면), "pet1"~"pet3" = 고른 학습메이트, "none" = 학습메이트 없이
+    // pet_id: null = 아직 안 고름(선택 화면), "pet1"~"pet4" = 고른 학습메이트 (오티 · 실피 · 포포 · 복치), "none" = 학습메이트 없이
     auth: {
       /** 지금 로그인한 사용자. 로그인 전이면 null (401을 오류로 보지 않는다) */
       async me() {

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs><clipPath id="clip-oti"><circle cx="256" cy="256" r="246"/></clipPath><radialGradient id="bg-oti" cx="50%" cy="38%" r="70%"><stop offset="0" stop-color="#f3fbf4"/><stop offset="1" stop-color="#cfeedd"/></radialGradient></defs>
+<circle cx="256" cy="256" r="246" fill="url(#bg-oti)"/><g fill="#fff" opacity=".7"><circle cx="92" cy="118" r="7"/><circle cx="420" cy="150" r="5"/><circle cx="440" cy="330" r="8"/><circle cx="70" cy="340" r="5"/></g>
+<g clip-path="url(#clip-oti)"><g transform="translate(256 256) scale(1.07 .95) translate(-256 -256)"><g transform="translate(26.0 14.0) scale(2.3000)">
+  
+  <g class="pet__body-wrap" style="stroke: #5a3e36; animation: auto ease 0s 1 normal none running none;" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 새싹 (레벨에 따라 커짐: .pet__grow의 transform) -->
+    <g class="pet__grow" data-origin="100 42" transform="translate(100 42) scale(1) translate(-100 -42)">
+      <g class="pet__sprout" style="animation: auto ease 0s 1 normal none running none;">
+        <path d="M100 42 C100 34 100 28 101 20" fill="none"/>
+        <path d="M101 24 C90 12 78 16 76 22 C86 28 96 28 101 24 Z" fill="#9fdcb0"/>
+        <path d="M101 22 C110 8 124 10 126 16 C118 24 108 26 101 22 Z" fill="#9fdcb0"/>
+        
+      </g>
+    </g>
+    <!-- 발 -->
+    <ellipse cx="76" cy="190" rx="15" ry="9" style="fill:#fffdf8"/>
+    <ellipse cx="124" cy="190" rx="15" ry="9" style="fill:#fffdf8"/>
+    <!-- 몸 -->
+    <path d="M100 40 C150 40 174 82 174 130 C174 170 146 192 100 192 C54 192 26 170 26 130 C26 82 50 40 100 40 Z" style="fill:#fffdf8"/>
+    <!-- 볼 -->
+    <ellipse cx="60" cy="124" rx="12" ry="7" style="fill:#f2b8c2" stroke="none" opacity=".85"/>
+    <ellipse cx="140" cy="124" rx="12" ry="7" style="fill:#f2b8c2" stroke="none" opacity=".85"/>
+
+    <!-- 표정: 기본 -->
+    <g class="face face--idle">
+      <ellipse cx="78" cy="106" rx="6.5" ry="8.5" style="fill:#5a3e36" stroke="none"/>
+      <ellipse cx="122" cy="106" rx="6.5" ry="8.5" style="fill:#5a3e36" stroke="none"/>
+      <circle cx="80.5" cy="102.5" r="2.4" fill="#fff" stroke="none"/>
+      <circle cx="124.5" cy="102.5" r="2.4" fill="#fff" stroke="none"/>
+      <path d="M93 121 Q100 128 107 121" fill="none" stroke-width="3.5"/>
+    </g>
+    <!-- 표정: 기쁨 -->
+    
+    <!-- 표정: 깜빡임 -->
+    
+    <!-- 표정: 생각 중 (눈이 위로, 입은 작게) -->
+    
+    <!-- 표정: 아쉬움 -->
+    
+    <!-- 생각 거품 (think일 때만) -->
+    
+    <!-- 액세서리: 얼굴 (안경류, 두 눈 사이 기준) -->
+    
+    <!-- 액세서리: 목 (몸 위, 노트 아래) -->
+    
+    <!-- 과제 노트 -->
+    <g transform="rotate(-6 100 156)">
+      <rect x="76" y="138" width="48" height="36" rx="6" style="fill:#4363c8"/>
+      <path d="M100 140 V172" stroke="#fff" stroke-width="2" opacity=".6"/>
+      <text x="89.5" y="161" style="font-family:'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Malgun Gothic', 'Segoe UI', sans-serif" font-size="13" font-weight="800" fill="#fff" stroke="none" text-anchor="middle">A+</text>
+      <path d="M106 150 H117 M106 157 H117 M106 164 H114" stroke="#fff" stroke-width="2" opacity=".8"/>
+    </g>
+    <!-- 팔 -->
+    <ellipse cx="70" cy="158" rx="9" ry="8" style="fill:#fffdf8"/>
+    <ellipse cx="130" cy="158" rx="9" ry="8" style="fill:#fffdf8"/>
+    <!-- 액세서리: 손 (오른손), 머리 (새싹 옆, 살짝 기울여) -->
+    
+    
+  </g>
+</g></g></g>
+<circle cx="256" cy="256" r="246" fill="none" stroke="#9fd6b4" stroke-width="10"/>
+</svg>

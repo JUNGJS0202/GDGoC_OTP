@@ -1,0 +1,105 @@
+/* 보상 · 출석 잔디 · 상점 · 프로필 이미지 (pet_update). 그림자·색은 tokens.css 변수만 쓴다. */
+
+/* ── 홈: 출석 잔디 ── */
+.grass-card { display: flex; flex-direction: column; gap: 14px; padding: 18px 18px 16px; }
+.grass-card__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.grass-streak { display: flex; align-items: center; gap: 8px; }
+.grass-streak__flame { font-size: 22px; }
+.grass-streak p { display: flex; align-items: baseline; gap: 3px; }
+.grass-streak strong { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.grass-streak span { font-size: 14px; color: var(--c-ink-sub); }
+.chip--freeze { color: #2f7fb8; background: #e3f1fb; box-shadow: none; }
+.points {
+  display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px 8px 14px; border-radius: var(--r-btn);
+  color: var(--c-primary); background: var(--c-surface); box-shadow: var(--nm-raised-sm); text-decoration: none;
+}
+.points strong { font-size: 17px; font-weight: 800; }
+.points span { font-size: 13px; font-weight: 700; }
+.points:active { box-shadow: var(--nm-inset-sm); }
+
+.grass { display: flex; gap: 6px; --cell: 16px; --gap: 4px; }
+.grass__dow { display: grid; grid-template-rows: 14px repeat(7, var(--cell)); row-gap: var(--gap); font-size: 10px; color: var(--c-ink-mute); }
+.grass__dow span:first-child { margin-top: 18px; }
+.grass__dow span { line-height: var(--cell); }
+.grass__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.grass__months { display: grid; grid-template-columns: repeat(15, 1fr); font-size: 10px; color: var(--c-ink-mute); height: 14px; }
+.grass__months span { white-space: nowrap; }
+.grass__cols { display: grid; grid-template-columns: repeat(15, 1fr); gap: var(--gap); }
+.grass__col { display: grid; grid-template-rows: repeat(7, var(--cell)); gap: var(--gap); }
+.grass__c { display: inline-block; width: 100%; height: var(--cell); min-width: 10px; border-radius: 4px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); }
+.grass__c.l1 { background: #cfd9f6; box-shadow: none; }
+.grass__c.l2 { background: #9db1ec; box-shadow: none; }
+.grass__c.l3 { background: #6a86dc; box-shadow: none; }
+.grass__c.l4 { background: var(--c-primary); box-shadow: none; }
+.grass__c.is-frozen { background: repeating-linear-gradient(45deg, #d6ebf8 0 3px, #eef7fd 3px 6px); box-shadow: inset 0 0 0 1px #b9dcf2; }
+.grass__c.is-future { background: transparent; box-shadow: none; }
+.grass-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.grass__legend { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--c-ink-mute); }
+.grass__legend .grass__c { width: 12px; min-width: 12px; height: 12px; border-radius: 3px; }
+
+/* ── 학습: 보상 카드 ── */
+.reward { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; background: linear-gradient(135deg, #fff8e6, var(--c-surface) 60%); }
+.reward__head { display: flex; align-items: center; gap: 10px; }
+.reward__head p { font-size: 15px; color: var(--c-ink-sub); }
+.reward__head strong { font-size: 22px; font-weight: 800; color: #b7791f; margin-right: 2px; }
+.reward__coin {
+  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-weight: 900; font-size: 15px;
+  color: #fff; background: radial-gradient(circle at 35% 30%, #ffd978, #e0a42b); box-shadow: 0 2px 6px rgba(224, 164, 43, .45);
+}
+.reward__head .chip { margin-left: auto; }
+.reward__why { font-size: 13px; color: var(--c-ink-sub); }
+.reward__total { display: flex; justify-content: space-between; font-size: 13px; color: var(--c-ink-mute); }
+.reward__total a { color: var(--c-primary); font-weight: 700; text-decoration: none; }
+
+/* ── 상점 ── */
+.shop-wallet { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 18px 20px; }
+.shop-wallet__pts { font-size: 15px; color: var(--c-ink-sub); }
+.shop-wallet__pts strong { font-size: 28px; font-weight: 800; color: var(--c-ink); margin-right: 2px; }
+.shop-sec { font-size: 18px; font-weight: 800; margin: 6px 2px -4px; }
+.shop-sec small { font-size: 12px; font-weight: 600; color: var(--c-ink-mute); }
+.shop-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.shop-item { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.shop-item__art {
+  height: 96px; display: grid; place-items: center; border-radius: 18px; background: var(--c-bg); box-shadow: var(--nm-inset-sm);
+  color: var(--c-ink-mute); font-size: 26px; font-weight: 800;
+}
+.shop-item__art svg { width: 84px; height: 88px; overflow: visible; }
+.shop-item__art--freeze { font-size: 40px; color: #2f7fb8; background: #e9f5fc; }
+.shop-item__body b { font-size: 15px; display: block; }
+.chip--mate { height: 22px; padding: 0 8px; font-size: 11.5px; margin-bottom: 4px; color: var(--c-primary); background: var(--c-primary-tint); box-shadow: none; }
+.shop-item__body p { font-size: 12.5px; color: var(--c-ink-sub); line-height: 1.45; margin-top: 2px; }
+.shop-item__own { font-size: 12px; color: var(--c-ink-mute); }
+.shop-item .btn { margin-top: auto; }
+.shop-item .btn.is-poor { opacity: .7; }
+.shop-item.is-soon { opacity: .6; }
+.shop-note { text-align: center; margin: 4px 0 8px; }
+
+
+@media (prefers-reduced-motion: reduce) {
+  .reward, .grass-card { animation: none !important; }
+}
+
+/* ── 프로필 이미지 (상점 · 헤더 아바타 · 프로필 고르기) ── */
+.shop-item__art--avatar img { width: 88px; height: 88px; border-radius: 50%; }
+.avatar.avatar--img { padding: 0; overflow: hidden; background: transparent; }
+.avatar.avatar--img img { width: 100%; height: 100%; display: block; border-radius: 50%; }
+.av-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.av-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border: 0; border-radius: 16px; font: inherit;
+  background: var(--c-surface); box-shadow: var(--nm-raised-sm); cursor: pointer; color: var(--c-ink-sub); }
+.av-tile img, .av-tile__me { width: 48px; height: 48px; border-radius: 50%; }
+.av-tile__me { display: grid; place-items: center; font-weight: 800; color: var(--c-primary); background: var(--c-primary-tint); }
+.av-tile small { font-size: 11.5px; }
+.av-tile.is-on { box-shadow: var(--nm-inset-sm), inset 0 0 0 2px var(--c-primary); color: var(--c-ink); }
+
+/* 스트릭 주간 칸: 정지권으로 메운 날 */
+.streak__day.is-frozen .streak__dot { background: repeating-linear-gradient(45deg, #d6ebf8 0 3px, #eef7fd 3px 6px); color: #2f7fb8; }
+/* 캐릭터 자리(.char-slot)에 학습메이트 · 프로필 이미지 */
+.char-slot.has-mate { background: none; border: 0; box-shadow: none; }
+.char-slot.has-mate > .pet, .char-slot.has-mate > div { width: 100%; height: 100%; }
+.char-slot.has-mate svg { width: 100%; height: 100%; overflow: visible; }
+.char-slot.has-avatar { background: none; border: 0; box-shadow: none; padding: 0; overflow: hidden; border-radius: 50%; }
+.char-slot.has-avatar img { width: 100%; height: 100%; display: block; }
+@media (min-width: 1024px) {
+  .shop-grid { grid-template-columns: repeat(4, 1fr); }
+  .grass-card { max-width: none; }
+}

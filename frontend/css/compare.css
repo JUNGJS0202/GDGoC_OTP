@@ -1,0 +1,39 @@
+/* 학습 메이트 후보 비교 페이지 (mates.html) — 앱과 같은 토큰을 쓰되 폭은 넓게 */
+.cmp-body { background: var(--c-bg); font-family: var(--font); color: var(--c-ink); margin: 0; }
+.cmp { max-width: 1180px; margin: 0 auto; padding: 28px 18px 60px; display: flex; flex-direction: column; gap: 18px; }
+.cmp-head h1 { font-size: 28px; font-weight: 800; margin: 0 0 6px; }
+.cmp-head p { color: var(--c-ink-sub); font-size: 14.5px; line-height: 1.6; margin: 0; }
+.cmp-head code { font-size: 13px; background: var(--c-primary-tint); padding: 1px 6px; border-radius: 6px; }
+
+.cmp-ctrl { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 18px; padding: 18px 20px; }
+.cmp-ctl { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--c-ink-sub); }
+.cmp-ctl .field { height: 42px; line-height: 1.3; padding-top: 0; padding-bottom: 0; }
+.cmp-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cmp-row input[type="range"] { flex: 1; accent-color: var(--c-primary); }
+.btn.is-on { background: var(--c-primary); color: #fff; box-shadow: none; }
+.cmp-fav { margin: 0; font-size: 14px; color: var(--c-ink-sub); }
+
+.cmp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+.cmp-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 18px; position: relative; }
+.cmp-card__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cmp-card__top h2 { font-size: 21px; font-weight: 800; margin: 0; }
+.cmp-card__top { padding-right: 44px; }
+.cmp-heart { position: absolute; top: 14px; right: 14px; width: 36px; height: 36px; border: 0; border-radius: 50%; font-size: 18px; cursor: pointer;
+  color: var(--c-ink-mute); background: var(--c-surface); box-shadow: var(--nm-raised-sm); }
+.cmp-heart.is-on { color: #e2557a; box-shadow: var(--nm-inset-sm); }
+.cmp-stage { position: relative; height: 190px; display: grid; place-items: center; border-radius: 22px; background: radial-gradient(circle at 50% 60%, #fff 0, var(--c-bg) 70%); box-shadow: var(--nm-inset-sm); }
+.cmp-pet { width: 170px; height: 170px; }
+.cmp-bubble { margin: 0; min-height: 44px; padding: 10px 14px; border-radius: 16px; background: var(--c-primary); color: #fff; font-size: 14.5px; line-height: 1.45; font-weight: 600; }
+.cmp-bubble.is-pop { animation: cmp-pop .28s ease; }
+@keyframes cmp-pop { from { transform: scale(.96); opacity: .4; } to { transform: none; opacity: 1; } }
+.cmp-info { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; font-size: 13px; }
+.cmp-info dt { color: var(--c-ink-mute); font-weight: 700; }
+.cmp-info dd { margin: 0; color: var(--c-ink-sub); line-height: 1.45; }
+.cmp-sw { display: flex; gap: 6px; }
+.cmp-sw__b { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; font: inherit; font-size: 12.5px;
+  background: var(--c-surface); box-shadow: var(--nm-raised-sm); cursor: pointer; color: var(--c-ink-sub); }
+.cmp-sw__b::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, .15); }
+.cmp-sw__b.is-on { box-shadow: var(--nm-inset-sm), inset 0 0 0 2px var(--c-primary); color: var(--c-ink); }
+.cmp-scene { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmp-scene .btn--sm { height: 34px; font-size: 13px; padding: 0 12px; }
+.cmp-stage .heart { position: absolute; }

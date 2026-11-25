@@ -183,7 +183,7 @@
     UI.put(root, 
       h("section.page-head",
         h("h1", "과제 올리기"),
-        h("p", ctx && ctx.pet ? `${Pet.NAME}가 코드를 읽고 개념별 레슨을 만들어 줄게요.` : "코드를 읽고 개념별 레슨을 만들어 줘요.")),
+        h("p", ctx && ctx.pet ? `코드를 읽고 개념별 레슨을 만들어 줘요. ${Pet.line("upload.intro")}` : "코드를 읽고 개념별 레슨을 만들어 줘요.")),
       form);
     if (ho && ho.mode === "paste") setMode("paste");
     if (ho && ho.file) setFile(ho.file);

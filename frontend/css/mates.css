@@ -1,0 +1,40 @@
+/* 학습 메이트별 쓰다듬기 반응·대기 움직임 (data-anim, data-mate는 Pet.mount가 붙임). 기본(오티) = home.css의 jump */
+
+/* 쓰다듬기 반응: .pet.is-jumping 또는 [data-mood].is-jumping (작은 펫) */
+.pet[data-anim="squish"].is-jumping .pet__body-wrap, [data-anim="squish"].is-jumping > svg .pet__body-wrap { animation: m-squish .75s ease; }
+.pet[data-anim="huff"].is-jumping .pet__body-wrap, [data-anim="huff"].is-jumping > svg .pet__body-wrap { animation: m-huff .9s ease; }
+.pet[data-anim="shy"].is-jumping .pet__body-wrap, [data-anim="shy"].is-jumping > svg .pet__body-wrap { animation: m-shy .9s ease; }
+
+@keyframes m-squish { 0% { transform: scale(1, 1); } 30% { transform: scale(1.16, .8); } 55% { transform: scale(.92, 1.1); } 78% { transform: scale(1.04, .96); } 100% { transform: scale(1, 1); } }
+@keyframes m-huff { 0% { transform: rotate(0); } 25% { transform: rotate(-12deg) translateX(-6px); } 65% { transform: rotate(-12deg) translateX(-6px); } 100% { transform: rotate(0); } }
+/* 쑥스러움: 움찔 움츠리며 옆으로 살짝 비켜서고, 몸을 배배 꼬다가 돌아옴 */
+@keyframes m-shy { 0% { transform: none; } 15% { transform: translateX(-3px) rotate(-5deg) scale(.96, .93); }
+  32% { transform: translateX(-6px) rotate(-7deg) scale(.95, .92); } 46% { transform: translateX(-5px) rotate(-4deg) scale(.95, .92); }
+  60% { transform: translateX(-6px) rotate(-7deg) scale(.95, .92); } 80% { transform: translateX(-3px) rotate(-3deg) scale(.98, .97); } 100% { transform: none; } }
+
+/* 대기 움직임: 실피는 말랑하게 (나머지는 오티와 같은 숨쉬기) */
+.pet[data-mate="silpi"] .pet__body-wrap, [data-mate="silpi"][data-mood] > svg .pet__body-wrap { animation: m-jelly 2.6s ease-in-out infinite; }
+@keyframes m-jelly { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.03, .96); } }
+
+/* 쑥스러운 표정(face--shy): 그 표정을 가진 메이트만. 볼도 진해짐 */
+.face--shy { display: none; }
+.pet[data-mood="shy"] .face--shy, [data-mood="shy"] > svg .face--shy { display: inline; }
+[data-mood="shy"] .pet__blush { opacity: 1; transform: scale(1.25); transform-box: fill-box; transform-origin: center; }
+
+/* 머리 장식 성장의 꽃·별 (Lv.8+, pet.js grow) */
+.pet__bloom { display: none; }
+[data-bloom="1"] .pet__bloom { display: inline; }
+
+/* 복치 프로펠러 모자: 날개가 빙글빙글 (옆에서 본 회전처럼 가로로 줄었다 펴짐), 생각 중이면 더 빨리 */
+.acc-prop { transform-box: fill-box; transform-origin: center; animation: m-prop 1.2s linear infinite; }
+[data-mood="think"] .acc-prop { animation-duration: .35s; }
+@keyframes m-prop { 0% { transform: scaleX(1); } 25% { transform: scaleX(.15); } 50% { transform: scaleX(-1); } 75% { transform: scaleX(-.15); } 100% { transform: scaleX(1); } }
+
+/* 날리는 글자 색 */
+.heart--silpi { color: #f29bb7; }
+.heart--popo { color: #8a6040; font-weight: 900; }
+.heart--bokchi { color: #e57b8c; font-weight: 900; font-style: italic; letter-spacing: -1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-mate] .pet__body-wrap, [data-mate] > svg .pet__body-wrap, .acc-prop { animation: none !important; }
+}

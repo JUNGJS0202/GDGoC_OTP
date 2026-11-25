@@ -11,7 +11,8 @@ FastAPI 앱 하나가 API, 백그라운드 job 워커, 프론트 정적 파일�
 ```
 backend/
 ├── app/
-│   ├── main.py       API (엔드포인트 목록은 아래), Basic Auth, 프론트 정적 파일
+│   ├── main.py       API (엔드포인트 목록은 아래), 프론트 정적 파일
+│   ├── auth.py       아이디·비밀번호 로그인, 세션 쿠키, 로그인 필수 의존성(current_user), 한도
 │   ├── pipeline.py   job 워커: otp_ai.run_job을 돌리고 콜백마다 DB에 저장, 재시작 복구
 │   ├── db.py         PostgreSQL 스키마(테이블 11개)와 접근 함수 (asyncpg)
 │   └── config.py     백엔드 설정 (AI 설정은 otp_ai.settings)
@@ -33,7 +34,7 @@ docker compose up -d db
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ai -r backend/requirements-dev.txt     # 레포 루트에서
 cd backend
-OTP_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp OTP_LLM_PROVIDER=fake OTP_DEBUG_API=1 \
+OTP_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp OTP_LLM_PROVIDER=fake OTP_DEBUG_API=1 OTP_COOKIE_SECURE=0 \
   uvicorn app.main:app --reload --port 8080
 ```
 
@@ -57,35 +58,42 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 |---|---|---|
 | `OTP_DATABASE_URL` | (필수) | PostgreSQL 주소. 배포에서는 Secret Manager `database-url` |
 | `OTP_DB_POOL_MAX` | `5` | 연결 풀 크기 |
-| `OTP_BASIC_AUTH` | 없음 | `user:pass`면 모든 요청에 HTTP Basic 인증. 배포에서는 Secret Manager `basic-auth` |
-| `OTP_DEBUG_API` | `0` | `1`이면 `/api/debug/*`, 세션 없는 전체 job 목록, 내부 오류 상세를 연다. 공개 배포에서는 `0` |
+| `OTP_SESSION_DAYS` | `7` | 로그인 유지 기간(일) |
+| `OTP_COOKIE_SECURE` | `1` | 세션 쿠키를 HTTPS에서만 보냄. 로컬 http 개발은 `0` |
+| `OTP_MAX_JOBS_PER_DAY` | `20` | 사용자당 24시간 업로드 수 (넘으면 429 `E_QUOTA`) |
+| `OTP_MAX_SIGNUPS_PER_HOUR` | `30` | 서버 전체 시간당 가입 수 (넘으면 429) |
+| `OTP_BASIC_AUTH` | 없음 | `user:pass`면 앱 전체에 HTTP Basic. 로그인이 생겨서 배포에서는 쓰지 않음 |
+| `OTP_DEBUG_API` | `0` | `1`이면 `/api/debug/*`, 내부 오류 상세, 상태 확인의 설정값을 연다. 공개 배포에서는 `0` |
 | `OTP_FRONTEND_DIR` | `<레포>/frontend` | 정적 파일 폴더 |
 | `OTP_LLM_*` 등 | | AI 설정. [ai/README.md "설정"](../ai/README.md#설정) |
 
 ## API
 
-모든 응답은 JSON, 오류는 `{"error": {"code", "message"}}`입니다. `session_id`는 `POST /api/sessions`로 받고, 같은 사람의 힌트·설명 시도를 묶는 데 씁니다(없으면 "세션 없음"끼리 묶임).
+모든 응답은 JSON, 오류는 `{"error": {"code", "message"}}`입니다. **`/api/health`와 `/api/auth/signup·login·logout`을 뺀 모든 API는 로그인이 필요**합니다(세션 쿠키가 없거나 만료면 401 `E_AUTH_REQUIRED`). 과제는 올린 사람만 볼 수 있고, 남의 과제는 404입니다. 자세한 내용은 아래 "로그인".
 
 | 메서드 · 경로 | 용도 | 응답 (AI 규약 모델) |
 |---|---|---|
-| `POST /api/sessions` `{pet?: "on"\|"off"}` | 세션 시작. pet 없으면 무작위 (펫 A/B 비교) | `{session_id, pet_enabled}` |
-| `GET /api/sessions/{sid}` | 세션 조회 | |
-| `POST /api/events` `{type, session_id?, job_id?, concept_id?, payload?}` | 화면 이벤트 기록 | `{ok}` |
-| `GET /api/health` | 상태 (DB, LLM, 워커, 큐, 설정) | |
-| `POST /api/jobs` (multipart) `file` 또는 `code`(+`filename`), `goal`, `scope`, `instructions`, `session_id` | 업로드 → 백그라운드 생성 시작 (202) | `{job_id}` |
-| `GET /api/jobs?session_id=` | 내 과제 목록 | |
+| `POST /api/auth/signup` `{username, password, pet_id?}` | 가입 + 바로 로그인(쿠키) | 201 `{user_id, username, pet_id, pet_enabled}` |
+| `POST /api/auth/login` `{username, password}` | 로그인(쿠키) | `{user_id, username, pet_id, pet_enabled}` |
+| `POST /api/auth/logout` | 로그아웃 (세션 삭제, 쿠키 지움) | `{ok}` |
+| `GET /api/auth/me` | 지금 로그인한 사용자 | `{user_id, username, pet_id, pet_enabled}` |
+| `PATCH /api/auth/me` `{pet_id}` | 학습 메이트(펫) 고르기·바꾸기 | 같음 |
+| `POST /api/events` `{type, job_id?, concept_id?, payload?}` | 화면 이벤트 기록 | `{ok}` |
+| `GET /api/health` | 상태 (DB, LLM, 워커, 큐). 로그인 불필요, 설정값은 디버그일 때만 | |
+| `POST /api/jobs` (multipart) `file` 또는 `code`(+`filename`), `goal`, `scope`, `instructions` | 업로드 → 백그라운드 생성 시작 (202). 하루 한도를 넘으면 429 `E_QUOTA` | `{job_id}` |
+| `GET /api/jobs` | 내 과제 목록 | |
 | `GET /api/jobs/{id}` | 대기·개념 목록 화면. 개념은 준비되는 대로 `status: ok` | `concepts[]` = `Concept` + `status`·`attempts`·`ready_at`, `error` = `{code: ErrorCode, message}`, `progress.stages[]` |
 | `GET /api/jobs/{id}/source` | 원문 뷰어 | `Source`의 `filename`, `kind`, `lines`, `cells` |
 | `POST /api/jobs/{id}/retry` | 실패한 job·번들 다시 생성 (보여 준 번들은 그대로) | |
 | `DELETE /api/jobs/{id}` | 과제와 관련 기록(LLM 호출 기록 포함) 삭제 | |
-| `GET /api/jobs/{id}/concepts/{cid}?session_id=` | 학습 화면. **루브릭 포인트는 채점 전 숨김** | `concept`: `Concept`, `lesson`: `Lesson`, `task`: `Rubric.task`, `n_points`, `n_hints`, `hint_levels`, `hints_used`, `needs`/`used_by`, `last_attempt`, `last_check` |
-| `POST …/{cid}/hint` `{session_id}` | 다음 힌트 (1회당 −10점) | `{hint, hints_used}` |
+| `GET /api/jobs/{id}/concepts/{cid}` | 학습 화면. **루브릭 포인트는 채점 전 숨김** | `concept`: `Concept`, `lesson`: `Lesson`, `task`: `Rubric.task`, `n_points`, `n_hints`, `hint_levels`, `hints_used`, `needs`/`used_by`, `last_attempt`, `last_check` |
+| `POST …/{cid}/hint` | 다음 힌트 (1회당 −10점) | `{hint, hints_used}` |
 | `POST …/{cid}/ask` `{text}` | 레슨 근거 질문 (채점 안 함) | `{answer}` (마크다운) |
-| `POST …/{cid}/explain` `{text, session_id}` | 1차 설명 채점 → 추가 질문 | 아래 "설명 시도" |
-| `POST …/{cid}/followup` `{text, session_id}` | 추가 질문 답 → 2차 채점 | 아래 "설명 시도" |
-| `POST …/{cid}/check` `{text, session_id}` | 구현 점검 (solve) | `ImplCheck` |
+| `POST …/{cid}/explain` `{text}` | 1차 설명 채점 → 추가 질문 | 아래 "설명 시도" |
+| `POST …/{cid}/followup` `{text}` | 추가 질문 답 → 2차 채점 | 아래 "설명 시도" |
+| `POST …/{cid}/check` `{text}` | 구현 점검 (solve) | `ImplCheck` |
 | `POST …/{cid}/submit` `{text}` | 자유 제출 피드백 | `{feedback}` |
-| `GET /api/jobs/{id}/results?session_id=` | 결과 화면: 개념별 최근 시도 점수, 빠진 포인트, 복습 목록, 약점 | |
+| `GET /api/jobs/{id}/results` | 결과 화면: 개념별 최근 시도 점수, 빠진 포인트, 복습 목록, 약점 | |
 | `GET /api/debug/jobs/{id}/calls`, `…/attempts`, `…/error` | 개발용 (`OTP_DEBUG_API=1`) | |
 | `GET /`, `/css/…`, `/js/…` | `frontend/` 정적 파일 | |
 
@@ -110,6 +118,40 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 - LLM이 만든 글(개념 이름, 레슨, 피드백, 추가 질문, 답변)은 화면에 `textContent`로 넣습니다([ai/README.md](../ai/README.md#프론트-화면--ai-출력-대응)).
 
 프론트 `mock.js`(옛 `models.py` 이름)와의 대응은 [ai/README.md "프론트 화면 ↔ AI 출력 대응"](../ai/README.md#프론트-화면--ai-출력-대응)에 있습니다. 예: `concept_id`→`id`, `title`→`name`, `explain_task.prompt`→`GET …/concepts/{cid}`의 `task`, `score` 0~1→0~100.
+
+## 로그인
+
+아이디·비밀번호 + 세션 쿠키입니다 (`app/auth.py`). 시연용 서비스라 비밀번호 재설정·이메일 인증·탈퇴는 없습니다.
+
+| 항목 | 방식 | 이유 |
+|---|---|---|
+| 비밀번호 | `hashlib.scrypt`(N=2^14, r=8)로 해시만 저장, 비교는 `hmac.compare_digest` | 평문·단순 해시는 DB가 새면 그대로 풀림. scrypt는 메모리를 많이 써서 GPU 대입이 비쌈. 표준 라이브러리라 의존성 없음 |
+| 해시 계산 | `asyncio.to_thread` | 수십 ms의 CPU 작업이 이벤트 루프(다른 요청·워커)를 막지 않게 |
+| 세션 | 랜덤 토큰(32바이트)을 쿠키로, DB(`auth_sessions`)에는 SHA-256만 | DB가 새도 세션을 훔칠 수 없음 |
+| 쿠키 | `HttpOnly; Secure; SameSite=Lax; Max-Age=7일` | JS가 못 읽음(XSS로 탈취 어려움), HTTPS만, 다른 사이트에서 온 POST·DELETE에는 안 붙음(CSRF) |
+| 로그인 필수 | 경로 함수의 `user: dict = Depends(current_user)` | 빠뜨리면 `test_every_api_requires_login`이 잡음 |
+| 주인 확인 | `_job_or_404(job_id, user)` = `WHERE id=$1 AND user_id=$2` | 남의 과제는 403이 아니라 404 (있는지조차 모르게) |
+| 아이디 | 소문자로 저장, 영문 소문자·숫자·`_ . -` 3~32자. 없는 아이디도 해시를 한 번 계산 | 대소문자 중복 방지. 응답 시간으로 아이디 존재를 알 수 없게 |
+
+**누구나 가입할 수 있어서 둔 한도** (LLM 비용 방어, 인스턴스가 1개라 메모리 카운터):
+
+| 한도 | 기본값 | 넘으면 |
+|---|---|---|
+| 사용자당 24시간 업로드 | 20개 (`OTP_MAX_JOBS_PER_DAY`) | 429 `E_QUOTA` |
+| 서버 전체 시간당 가입 | 30명 (`OTP_MAX_SIGNUPS_PER_HOUR`) | 429 `E_RATE_LIMIT` |
+| 같은 아이디 로그인 실패 | 15분에 10번 | 429 `E_RATE_LIMIT` (15분 뒤 풀림) |
+
+OpenAI·Anthropic 콘솔의 월 사용 한도도 같이 걸어 두세요. 업로드 한도는 과제 수만 막고, 과제 하나 안의 설명·질문 횟수는 막지 않습니다.
+
+**DB 변경** (앱이 뜰 때 자동, `db.MIGRATIONS`): `users`, `auth_sessions` 테이블 추가, `jobs`·`explain_attempts`·`hints`·`impl_checks`·`events`에 `user_id`. 예전 `sessions` 테이블과 `session_id` 열은 남겨 두고 쓰지 않습니다(마이그레이션이 데이터를 지우지 않게). 로그인 전에 만든 과제는 `user_id`가 비어 있어 아무에게도 보이지 않습니다. 정리하려면 직접:
+
+```sql
+DELETE FROM jobs WHERE user_id IS NULL;   -- 원문·개념·번들·시도는 CASCADE로 같이 지워짐
+DELETE FROM llm_calls WHERE job_id NOT IN (SELECT id FROM jobs);
+DROP TABLE IF EXISTS sessions;
+```
+
+**프론트가 바꿀 것:** `/api/sessions`가 없어졌습니다. 로그인·가입 화면을 만들고, 앱을 열 때 `GET /api/auth/me`가 401이면 로그인 화면으로 보냅니다. 요청에는 쿠키가 자동으로 붙으므로 `api.js`의 요청 코드는 그대로 두고 `session_id`만 빼면 됩니다(남겨 보내도 무시). 학습 메이트(펫)는 `me.pet_id`로 판단합니다: `null` = 아직 안 고름(선택 화면), `pet1`·`pet2`·`pet3` = 고른 캐릭터, `none` = 펫 없이. 고르기·바꾸기는 `PATCH /api/auth/me {pet_id}`(없는 값은 400 `E_BAD_PET`). 이름·그림·성격은 프론트에 두고 백엔드는 ID만 저장합니다. `pet_enabled`는 `pet_id`가 `pet1~3`이면 `true`인 편의 값입니다(예전 서버 무작위 A/B는 없앰). 새 캐릭터는 `auth.PET_IDS`에 `pet4`처럼 뒤에 추가하고, 쓰던 ID를 다른 캐릭터에 다시 쓰지 않습니다. **이 백엔드를 배포하기 전에 프론트 변경이 같이 들어가야 화면이 동작합니다.**
 
 ## 동작 방식
 

@@ -75,14 +75,31 @@ def db_url(monkeypatch):
     monkeypatch.setattr(settings, "database_url", TEST_DB)
     monkeypatch.setattr(settings, "basic_auth", "")
     monkeypatch.setattr(settings, "debug_api", True)
+    monkeypatch.setattr(settings, "cookie_secure", False)   # TestClient는 http라 Secure 쿠키를 보내지 않음
+    from app.auth import reset_limits
+    reset_limits()
     return TEST_DB
+
+
+PASSWORD = "password123"
+
+
+def login(c, username: str = "tester", password: str = PASSWORD, **extra) -> dict:
+    """가입(이미 있으면 로그인). 쿠키는 TestClient가 기억한다."""
+    r = c.post("/api/auth/signup", json={"username": username, "password": password, **extra})
+    if r.status_code == 409:
+        r = c.post("/api/auth/login", json={"username": username, "password": password})
+    assert r.status_code in (200, 201), r.text
+    return r.json()
 
 
 @pytest.fixture()
 def client(db_url):
+    """로그인한 사용자 "tester"의 TestClient."""
     from fastapi.testclient import TestClient
     from app.main import app
     with TestClient(app) as c:
+        login(c)
         yield c
 
 

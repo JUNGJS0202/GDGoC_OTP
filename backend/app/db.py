@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
   id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   username      TEXT NOT NULL UNIQUE,            -- 소문자로 저장
   password_hash TEXT NOT NULL,                   -- scrypt$n$r$p$salt$hash
-  pet_id        TEXT,                            -- 고른 학습 메이트 pet1|pet2|pet3|none, NULL = 아직 안 고름 (auth.PET_IDS)
+  pet_id        TEXT,                            -- 고른 학습 메이트 pet1|pet2|pet3|pet4|none, NULL = 아직 안 고름 (auth.PET_IDS)
   created_at    DOUBLE PRECISION NOT NULL,
   last_login_at DOUBLE PRECISION
 );

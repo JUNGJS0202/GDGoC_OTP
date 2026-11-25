@@ -91,7 +91,7 @@ def test_pet_selection(anon):
     assert _query("SELECT payload FROM events WHERE type='pet_select' ORDER BY id")[-1]["payload"]   # 바꾼 기록
 
 
-@pytest.mark.parametrize("bad", ["pet4", "PET1", "", None])
+@pytest.mark.parametrize("bad", ["pet5", "PET1", "", None])
 def test_bad_pet(anon, bad):
     r = anon.post("/api/auth/signup", json={"username": "hank", "password": PASSWORD, "pet_id": bad or "x"})
     assert r.status_code == 400 and r.json()["error"]["code"] == "E_BAD_PET"

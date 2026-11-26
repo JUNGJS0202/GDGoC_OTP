@@ -22,9 +22,9 @@
 .grass__dow span:first-child { margin-top: 18px; }
 .grass__dow span { line-height: var(--cell); }
 .grass__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-.grass__months { display: grid; grid-template-columns: repeat(15, 1fr); font-size: 10px; color: var(--c-ink-mute); height: 14px; }
+.grass__months { display: grid; grid-template-columns: repeat(var(--weeks, 15), 1fr); font-size: 10px; color: var(--c-ink-mute); height: 14px; }
 .grass__months span { white-space: nowrap; }
-.grass__cols { display: grid; grid-template-columns: repeat(15, 1fr); gap: var(--gap); }
+.grass__cols { display: grid; grid-template-columns: repeat(var(--weeks, 15), 1fr); gap: var(--gap); }
 .grass__col { display: grid; grid-template-rows: repeat(7, var(--cell)); gap: var(--gap); }
 .grass__c { display: inline-block; width: 100%; height: var(--cell); min-width: 10px; border-radius: 4px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); }
 .grass__c.l1 { background: #cfd9f6; box-shadow: none; }
@@ -33,6 +33,8 @@
 .grass__c.l4 { background: var(--c-primary); box-shadow: none; }
 .grass__c.is-frozen { background: repeating-linear-gradient(45deg, #d6ebf8 0 3px, #eef7fd 3px 6px); box-shadow: inset 0 0 0 1px #b9dcf2; }
 .grass__c.is-future { background: transparent; box-shadow: none; }
+.grass-sum { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--c-ink-sub); }
+.grass-sum b { font-size: 17px; font-weight: 800; color: var(--c-ink); margin: 0 1px; }
 .grass-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .grass__legend { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--c-ink-mute); }
 .grass__legend .grass__c { width: 12px; min-width: 12px; height: 12px; border-radius: 3px; }
@@ -186,4 +188,6 @@
 .char-slot.has-avatar img { width: 100%; height: 100%; display: block; }
 @media (min-width: 1024px) {
   .grass-card { max-width: none; }
+  .grass { --cell: 15px; --gap: 4px; }
+  .grass__c { min-width: 8px; }
 }

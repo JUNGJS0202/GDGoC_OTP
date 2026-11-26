@@ -252,7 +252,8 @@
     if (m("jobs") && method === "POST") {
       const code = body.get("code");
       const file = body.get("file");
-      const text = file ? await file.text() : code || "";
+      const binary = file && window.Formats && Formats.isBinary(file);   // PDF · 문서 · 사진 · 압축은 글자로 읽지 않고 예시 코드로
+      const text = binary ? (file.size ? SAMPLE.join("\n") : "") : file ? await file.text() : code || "";
       if (!text.trim()) throw err(400, "E_EMPTY", "내용이 비어 있습니다.", file ? "file" : "code");
       const id = Math.random().toString(16).slice(2, 14);
       makeJob({ id, filename: file ? file.name : body.get("filename") || "pasted.py", lines: text.split("\n").length > 3 ? text.split("\n") : SAMPLE,

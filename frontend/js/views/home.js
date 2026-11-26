@@ -104,7 +104,7 @@
   function emptyAssignment() {
     return h("section.card.assignment.assignment--empty", { "aria-label": "과제 없음" },
       h("h2", "아직 과제가 없어요"),
-      h("p.assignment__meta", ".py · .ipynb 파일을 올리면 개념을 나눠서 레슨을 만들어 줘요."),
+      h("p.assignment__meta", `${Formats.SUMMARY} 파일을 올리면 개념을 나눠서 레슨을 만들어 줘요.`),
       h("div.assignment__bottom",
         h("span.pill.pill--soft", "시작 전"),
         h("a.round-btn", { href: "#/upload", "aria-label": "과제 올리기" }, icon("upload", 22))));
@@ -281,7 +281,7 @@
   const MAX_PASTE = 300000;
 
   function uploadCard() {
-    const input = h("input", { type: "file", accept: ".py,.ipynb", class: "sr-only", id: "homeFile" });
+    const input = h("input", { type: "file", accept: Formats.ACCEPT, class: "sr-only", id: "homeFile" });
     input.addEventListener("change", () => {
       const file = input.files[0];
       if (file) { App.handoff({ file }); App.go("#/upload"); }
@@ -290,8 +290,8 @@
     const drop = h("label.dh-drop", { for: "homeFile" },
       h("span.dh-drop__icon", icon("upload", 34)),
       h("strong.dh-drop__title", "새 과제 올리기"),
-      h("span.dh-drop__desc", UI.desk.matches ? "파일을 끌어다 놓거나 눌러서 고르세요. 화면 어디에 놓아도 받아요." : "눌러서 .py · .ipynb 파일을 고르세요."),
-      h("span.dh-drop__chips", h("span.chip", ".py"), h("span.chip", ".ipynb"), h("span.chip", "최대 20MB")));
+      h("span.dh-drop__desc", UI.desk.matches ? "파일을 끌어다 놓거나 눌러서 고르세요. 화면 어디에 놓아도 받아요." : "눌러서 과제 파일을 고르세요."),
+      h("span.dh-drop__chips", Formats.CHIPS.map((c) => h("span.chip", c))));
     // 놓기 자체는 app.js 전역 드롭이 받는다. 여기서는 위에 올라왔을 때 강조만 (preventDefault 하지 않음)
     drop.addEventListener("dragenter", () => drop.classList.add("is-over"));
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("is-over")));

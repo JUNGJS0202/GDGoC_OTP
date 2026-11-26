@@ -1,14 +1,12 @@
 /*
  * 과제 올리기 — POST /api/jobs (multipart)
- *   파일(.py / .ipynb) 또는 코드 붙여넣기(Color Scripter 같은 코드 편집기, js/codepad.js, 언제나 .py), 학습 목표(goal), 학습 범위(scope), 과제 안내문(instructions)
+ *   파일(코드 · 노트북 · PDF · 문서 · 사진 · 압축, 형식과 한도는 js/formats.js) 또는 코드 붙여넣기(Color Scripter 같은 코드 편집기, js/codepad.js, 언제나 .py), 학습 목표(goal), 학습 범위(scope), 과제 안내문(instructions)
  *   성공하면 #/job/:id 로 가서 생성 진행을 보여 준다.
  *   고른 파일은 카드 오른쪽 위 X 로, 붙여 넣은 코드는 편집기 머리의 휴지통으로 지운다.
  *   서버가 거절하면 오류의 field(file · code · instructions)에 해당하는 칸에 빨간 테두리 + 문구.
  */
 (function () {
   const { h, icon } = UI;
-  const MAX_PY = 2 * 1024 * 1024;
-  const MAX_IPYNB = 20 * 1024 * 1024;
   const MAX_PASTE = 300000;
   const MAX_INSTR = 20000;
 
@@ -63,9 +61,10 @@
     segPaste.onclick = () => setMode("paste");
 
     // ── 파일 드롭존 ──
-    const input = h("input", { type: "file", accept: ".py,.ipynb", class: "sr-only", id: "fileInput" });
+    const input = h("input", { type: "file", accept: Formats.ACCEPT, class: "sr-only", id: "fileInput" });
     const dropTitle = h("strong", "파일을 끌어다 놓거나 눌러서 고르기");
-    const dropSub = h("span", ".py · .ipynb (최대 2MB / 20MB)");
+    const DROP_SUB = Formats.SUMMARY + " (최대 20MB)";
+    const dropSub = h("span", DROP_SUB);
     const dropIcon = h("span.drop__icon", icon("upload", 26));
     const drop = h("label.drop", { for: "fileInput" }, input, dropIcon, dropTitle, dropSub);
     // 고른 파일 지우기 (카드 오른쪽 위). label 밖에 둬서 누를 때 파일 고르기 창이 뜨지 않는다
@@ -79,17 +78,13 @@
       clear.hidden = !f;
       if (!f) {
         dropTitle.textContent = "파일을 끌어다 놓거나 눌러서 고르기";
-        dropSub.textContent = ".py · .ipynb (최대 2MB / 20MB)";
+        dropSub.textContent = DROP_SUB;
         dropIcon.replaceChildren(icon("upload", 26));
         return validate();
       }
-      const ext = (f.name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
-      let bad = "";
-      if (ext !== ".py" && ext !== ".ipynb") bad = "지금은 .py, .ipynb 파일만 받아요.";
-      else if (f.size > (ext === ".py" ? MAX_PY : MAX_IPYNB)) bad = `파일이 너무 커요 (${fmtSize(f.size)}).`;
-      else if (!f.size) bad = "빈 파일이에요.";
+      const { ext, group, reason: bad } = Formats.check(f);
       dropTitle.textContent = f.name;
-      dropSub.textContent = bad || fmtSize(f.size);
+      dropSub.textContent = bad || `${fmtSize(f.size)} · ${group.label}` + (group.id === "archive" ? " (서버에서 풀어 읽어요)" : "");
       drop.classList.add(bad ? "is-bad" : "has-file");
       dropIcon.replaceChildren(icon(bad ? "warn" : "file", 26));
       if (!bad) file = f;

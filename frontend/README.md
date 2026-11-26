@@ -71,7 +71,7 @@ ES 모듈 없이 `<script>` 순서대로 읽고 `window.UI`, `API`, `Reward`, `P
 | 주소 | 화면 | 쓰는 API |
 |---|---|---|
 | `#/` | 홈: 학습메이트 말풍선, 연속 학습(스트릭), 평균 이해도, 통과한 개념, 현재 과제, 다음 설명 과제 | `GET /api/jobs`, `GET /api/jobs/{id}`, `/results`, `/concepts/{cid}` |
-| `#/upload` | 파일(.py/.ipynb) 또는 코드 붙여넣기, 학습 목표(50/70/85점), 범위(전체/과제 해결). 과제 안내문은 과제 카드 바로 아래 | `POST /api/jobs` |
+| `#/upload` | 파일(코드 · 노트북 · PDF · 문서 · 사진 · 압축, 형식·한도는 `js/formats.js`) 또는 코드 붙여넣기, 학습 목표(50/70/85점), 범위(전체/과제 해결). 과제 안내문은 과제 카드 바로 아래 | `POST /api/jobs` |
 | `#/job/{id}` | 생성 단계 진행, 대기 순번, 개념 목록(준비되는 대로 열림), 실패·재시도·삭제 | `GET /api/jobs/{id}`, `/results`, `POST /retry`, `DELETE` |
 | `#/job/{id}/c/{cid}` | 레슨 블록 10종, 설명 → 채점 → 추가 질문 → 2차 채점, 힌트, 질문하기, 구현 점검(TODO) | `GET …/concepts/{cid}`, `/source`, `POST hint·explain·followup·ask·check` |
 | `#/job/{id}/results` | 평균 점수 링, 통과/설명/복습 추천 수, 개념별 점수·빠진 포인트·복습 노트 | `GET /results`, `/source` |

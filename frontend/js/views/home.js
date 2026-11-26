@@ -86,32 +86,8 @@
       Badges.nextRow());   // 다음 연속 학습 뱃지까지 (js/badges.js)
   }
 
-  /** 출석 잔디 (최근 15주) + 포인트 · 스트릭 정지권 (js/progress.js). 진하기 = 그날 통과한 개념 수 */
-  const DOW = ["일", "월", "화", "수", "목", "금", "토"];
-  function grassCard() {
-    const cols = Progress.grass(15);
-    const months = cols.map((col, i) => {
-      const first = col.find((c) => c.day.endsWith("-01") || (i === 0 && c === col[0]));
-      return h("span.grass__m", first ? Number(first.day.slice(5, 7)) + "월" : "");
-    });
-    const cell = (c) => h("span.grass__c" + (c.future ? ".is-future" : c.frozen ? ".is-frozen" : ".l" + c.level), {
-      title: c.future ? "" : `${c.day} · ${c.frozen ? "정지권으로 쉼" : c.active ? `출석 · 통과 ${c.passed}개` : "쉼"}`,
-    });
-    return h("section.card.grass-card", { "aria-label": "출석 잔디" },
-      h("div.grass-card__head",
-        h("div.grass-streak", h("p", h("strong", "출석 잔디")),
-          Progress.freezes ? h("span.chip.chip--freeze", { title: "스트릭 정지권" }, "❄ " + Progress.freezes) : null),
-        h("a.points", { href: "#/shop", "aria-label": "상점 가기" }, h("strong", Progress.points.toLocaleString()), h("span", "P"), icon("arrow", 16))),
-      h("div.grass", { role: "img", "aria-label": "최근 15주 출석" },
-        h("div.grass__dow", DOW.map((d, i) => h("span", i % 2 ? d : ""))),
-        h("div.grass__body",
-          h("div.grass__months", months),
-          h("div.grass__cols", cols.map((col) => h("div.grass__col", col.map(cell)))))),
-      h("div.grass-card__foot",
-        h("span.grass__legend", "적음", [1, 2, 3, 4].map((l) => h("span.grass__c.l" + l)), "많음",
-          h("span.grass__c.is-frozen", { style: { marginLeft: "10px" } }), "정지권"),
-        h("span.form-hint", Progress.ATTENDANCE === "explain" ? "설명을 제출한 날이 출석이에요" : "앱을 연 날이 출석이에요")));
-  }
+  /** 출석 잔디 + 포인트 · 정지권 (js/streak.js Streak.grassCard, 프로필과 같은 카드) */
+  const grassCard = () => Streak.grassCard();
 
   function stats(res) {
     return h("section.stats",
@@ -391,7 +367,7 @@
     const hero = deskHero(pet, d);
 
     if (!d.job) {
-      UI.replace(root, hero, uploadCard(),
+      UI.replace(root, hero, uploadCard(), grassCard(),
         h("section.dh-list",
           h("div.dh-list__head", h("h2.dh-list__title", "내 과제")),
           h("div.dh-grid", emptyAssignment(), cta(null))));
@@ -417,7 +393,7 @@
         shown.length ? null : h("p.card.dh-none", busy ? "개념을 찾고 있어요…" : filter === "pass" ? "아직 통과한 개념이 없어요." : "남은 개념이 없어요. 모두 통과!"));
     };
     draw();
-    UI.replace(root, hero, uploadCard(),
+    UI.replace(root, hero, uploadCard(), grassCard(),
       h("section.dh-list",
         h("div.dh-list__head",
           tabs,

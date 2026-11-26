@@ -193,6 +193,7 @@
     UI.put(root, Badges.shelf());   // 연속 학습 뱃지 (js/badges.js)
 
     const rerender = () => App.rerender(true);
+    UI.put(root, Streak.grassCard({ title: "내 출석 잔디", summary: true }));
     if (ctx.pet) UI.put(root, wardrobe(rerender), avatars(rerender));
     else UI.put(root, locked("액세서리"), locked("프로필 이미지"));
 

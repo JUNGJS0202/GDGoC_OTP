@@ -33,6 +33,18 @@
         : h("p.form-hint", "아직 없어요. ", h("a", { href: "#/shop" }, "상점"), "에서 학습메이트 프로필 이미지를 골라 보세요."));
   }
 
+  /** 미리보기 전용: 진행도 초기화 (가짜 서버의 과제 · 채점 기록은 새로고침하면 처음으로 돌아감) */
+  function resetMock() {
+    const b = h("button.btn.btn--ghost", { type: "button" }, icon("refresh", 18), "미리보기 기록 초기화");
+    b.onclick = () => {
+      if (!confirm("포인트 · 출석 · 상점 구매 · 친밀도 · 통과 기록을 처음 상태로 돌릴까요? (미리보기에서만)")) return;
+      Progress.resetMock();
+      UI.toast("처음 상태로 돌렸어요. 새로고침합니다.");
+      setTimeout(() => location.reload(), 700);
+    };
+    return b;
+  }
+
   window.Views.me = async function (root, _p, ctx) {
     const u = ctx.user;
     const bond = window.Bond ? Bond.get() : 0;
@@ -77,6 +89,7 @@
           h("li", h("span", "학습메이트"), h("b", ctx.pet ? Pet.NAME : "없음")),
           h("li", h("span", "포인트"), h("a", { href: "#/shop" }, h("b", Progress.points.toLocaleString() + "P"))),
           API.MOCK ? h("li", h("span", "모드"), h("b", "미리보기 (가짜 서버)")) : null),
+        API.MOCK ? resetMock() : null,
         out),
       h("section.card.form-card", h("h3.form-label", "서버 상태"), health));
 

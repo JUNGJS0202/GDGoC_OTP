@@ -263,6 +263,13 @@
     const p = createProgress(store, { key: KEY });
     const reload = p.reload;
     p.reload = function () { reload.call(p); if (mock && !store.get(KEY, null)) seedDemo(p); return p; };
+    /** 미리보기(가짜 서버) 전용: 이 사용자의 보상 · 출석 · 상점 기록과 친밀도 · 통과 기록을 지우고 처음 예시 기록으로 */
+    p.resetMock = function () {
+      if (!mock) return false;
+      ["otp.mock.progress", "otp.passed", "otp.bond"].forEach((k) => store.del(k));
+      p.reload();
+      return true;
+    };
     root.Progress = p;
   }
 })(typeof window !== "undefined" ? window : globalThis);

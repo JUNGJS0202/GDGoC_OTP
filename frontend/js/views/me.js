@@ -33,6 +33,19 @@
         : h("p.form-hint", "아직 없어요. ", h("a", { href: "#/shop" }, "상점"), "에서 학습메이트 프로필 이미지를 골라 보세요."));
   }
 
+  /** 미리보기 전용: 완주 축하 카드를 예시 값으로 바로 띄움 (보상 · 기록은 바꾸지 않음) */
+  function previewCelebrate(ctx) {
+    const b = h("button.btn.btn--ghost", { type: "button" }, icon("sparkle", 18), "완주 카드 미리보기");
+    b.onclick = () => {
+      const bond = window.Bond ? Bond.get() : 24;
+      const to = Math.floor(bond / 10) * 10 + 11;   // 레벨 업이 보이도록
+      Celebrate.show({ jobId: "demo00000001", title: "팩토리얼과 피보나치", earned: 1544, bonus: 618,
+                       wallet: { from: Progress.points, to: Progress.points + 1320 },
+                       bond: ctx.pet ? { from: to - 3, to } : null, mate: ctx.pet ? Pet.ID : null });
+    };
+    return b;
+  }
+
   /** 미리보기 전용: 진행도 초기화 (가짜 서버의 과제 · 채점 기록은 새로고침하면 처음으로 돌아감) */
   function resetMock() {
     const b = h("button.btn.btn--ghost", { type: "button" }, icon("refresh", 18), "미리보기 기록 초기화");
@@ -89,7 +102,7 @@
           h("li", h("span", "학습메이트"), h("b", ctx.pet ? Pet.NAME : "없음")),
           h("li", h("span", "포인트"), h("a", { href: "#/shop" }, h("b", Progress.points.toLocaleString() + "P"))),
           API.MOCK ? h("li", h("span", "모드"), h("b", "미리보기 (가짜 서버)")) : null),
-        API.MOCK ? resetMock() : null,
+        API.MOCK ? h("div.row-btns", previewCelebrate(ctx), resetMock()) : null,
         out),
       h("section.card.form-card", h("h3.form-label", "서버 상태"), health));
 

@@ -12,11 +12,7 @@
   function progress(job, ctx) {
     const stages = job.progress.stages.filter((s) => SHOWN.includes(s.id));
     const failed = job.status === "failed";
-    const doneN = stages.filter((s) => s.state === "done").length;
     const nOk = job.concepts.filter((c) => c.status === "ok").length;
-    const pct = failed ? 100 : job.status === "generating" && job.concepts.length
-      ? Math.round(((5 + nOk / job.concepts.length) / 6) * 100)
-      : Math.round((doneN / stages.length) * 100);
     const petEl = ctx.pet ? h("div.progress__pet") : null;
     if (petEl) { Pet.mount(petEl); Pet.mood(petEl, failed ? "sad" : "think"); }
     const msg = failed ? "만들다가 멈췄어요"
@@ -29,11 +25,12 @@
         h("div",
           h("p.progress__msg", msg),
           h("p.progress__sub", failed ? "" : "다 만들어진 개념부터 바로 공부할 수 있어요."))),
-      h("div.bar", { role: "progressbar", "aria-valuenow": pct, "aria-valuemin": 0, "aria-valuemax": 100 },
-        h("div.bar__fill", { style: { width: pct + "%" } })),
-      h("ol.steps", stages.map((s) => h("li.step.is-" + s.state,
-        h("span.step__dot", s.state === "done" ? icon("check", 12) : s.state === "failed" ? icon("x", 12) : null),
-        h("span.step__name", LABEL.stage[s.id])))));
+      // 단계 표시: 원을 선으로 이은 스텝퍼. 완료 = 채운 원 + 체크, 진행 중 = 테두리 원 + 가운데 점, 남은 단계 = 빈 원.
+      // 지나온 구간의 선은 진하게 (각 단계 앞쪽 선 = li::before)
+      h("ol.steps", { "aria-label": "생성 단계" }, stages.map((s) => h("li.step.is-" + s.state,
+        { "aria-current": s.state === "active" ? "step" : null },
+        h("span.step__dot", s.state === "done" ? icon("check", 14) : s.state === "failed" ? icon("x", 14) : null),
+        h("span.step__name", LABEL.stage[s.id], h("span.sr-only", { done: " (완료)", active: " (진행 중)", failed: " (실패)", todo: "" }[s.state] || ""))))));
   }
 
   function errorCard(job, onRetry) {

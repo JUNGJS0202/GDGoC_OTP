@@ -58,7 +58,7 @@
     }
     Pet.mount(pet, {
       onPet() {
-        renderBond(Bond.add(1));
+        // 쓰다듬기는 대사 · 하트만 (친밀도는 개념을 통과해야 오른다)
         say(lines[Math.floor(Math.random() * lines.length)]);
         API.event("pet_tap");
       },
@@ -73,7 +73,7 @@
     const best = Math.max(Streak.best(), n);
     return h("section.card.streak" + (n ? ".is-lit" : ""), { "aria-label": `연속 학습 ${n}일 · 최고 기록 ${best}일` },
       h("div.streak__head",
-        h("div.streak__flame", Streak.flame(n > 0)),
+        h("div.streak__flame", Streak.flameButton(n > 0)),
         h("h2.streak__title", n ? `${n}일 연속 학습!` : "불꽃을 켜 볼까요?"),
         h("p.streak__msg", { title: Streak.cheer(n) }, Streak.cheer(n, true))),
       h("ol.streak__week",
@@ -82,7 +82,8 @@
           return h("li.streak__day" + (d.on ? ".is-on" : "") + (d.frozen ? ".is-frozen" : "") + (d.today ? ".is-today" : "") + (d.future ? ".is-future" : ""), {
             "aria-label": `${wd}요일 ${d.on ? "출석" : d.frozen ? "정지권" : "미출석"}`,
           }, h("span.streak__dot", d.on ? icon("check", 14) : wd));
-        })));
+        })),
+      Badges.nextRow());   // 다음 연속 학습 뱃지까지 (js/badges.js)
   }
 
   /** 출석 잔디 (최근 15주) + 포인트 · 스트릭 정지권 (js/progress.js). 진하기 = 그날 통과한 개념 수 */
@@ -268,16 +269,23 @@
     const hi = !d ? Pet.line("home.noJob") : !d.job ? Pet.line("home.empty") : d.greet;
     // 캐릭터 자리: 지금 학습메이트 (쓰다듬기 가능)
     let slot = null;
+    const hiEl = h("p.dh-hero__hi", { "aria-live": "polite" }, pet ? UI.inline(hi) : "안녕하세요,");
     if (pet) {
       const mate = h("button.pet", { type: "button", "aria-label": `${Pet.NAME} 쓰다듬기` });
-      Pet.mount(mate, { onPet: () => { if (window.Bond) Bond.add(1); API.event("pet_tap", { payload: { where: "desk_hero" } }); } });
+      // 쓰다듬으면 제목 위 한 줄이 학습메이트의 대답으로 바뀐다 (말풍선 대신 · 큰 글씨라 잘 보임)
+      const taps = Pet.lines(d && d.job ? "home.taps" : "home.emptyTaps");
+      Pet.mount(mate, { onPet: () => {
+        API.event("pet_tap", { payload: { where: "desk_hero" } });
+        hiEl.replaceChildren(...UI.inline(taps[Math.floor(Math.random() * taps.length)]));
+        hiEl.classList.remove("is-say"); void hiEl.offsetWidth; hiEl.classList.add("is-say");
+      } });
       if (d && d.busy) Pet.mood(mate, "think");
       slot = h("div.char-slot.has-mate", mate);
     }
     return h("section.dh-hero",
       slot,
       h("div.dh-hero__text",
-        h("p.dh-hero__hi", pet ? UI.inline(hi) : "안녕하세요,"),
+        hiEl,
         h("h1", pet ? `${Pet.josa(Pet.NAME, "에게")} 과제 설명해볼까?` : "과제, 직접 설명해볼까?"),
         h("a.dh-bar", { href, "aria-label": label },
           h("span.dh-bar__text", prompt),

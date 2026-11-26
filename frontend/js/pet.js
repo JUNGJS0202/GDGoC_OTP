@@ -6,14 +6,14 @@
  * 메이트 하나 = { key(그림·대사 이름표), pid(백엔드 ID), name, motif(부제목), personality, tone, colors, svg, lines, tap }
  *   오티는 이 파일, 실피 · 포포 · 복치는 js/mates.js (Pet.register). 대사는 js/mate-lines.js (← lines/*.md, tools/mate_lines.py).
  *   SVG 틀 (viewBox 0 0 200 210): .pet__shadow · .pet__body-wrap(선 = --pet-line) · .pet__grow > .pet__sprout(머리 장식, 흔들림,
- *   친밀도 레벨에 따라 커짐, Lv.8+ .pet__bloom) · .face--idle/happy/blink/think/sad(+ 메이트 전용 표정) · .pet__dots(생각 거품) ·
+ *   친밀도 레벨에 따라 커짐, Lv.8+ .pet__bloom) · .face--idle/happy/blink/think/sad(+ 메이트 전용 표정) · .pet__dots(예전 생각 점, 지금은 숨김) ·
  *   .acc[data-slot=head|face|neck|hand](액세서리 자리). 쓰다듬기 반응 tap = { anim(css/mates.css), particle, mood }.
  * 대사 표기: {name} {concept}, 받침에 맞는 조사 {name|가} (이/가 · 을/를 · 은/는 · 와/과 · 으로/로).
  *
  * 사용:  Pet.use("pet2")                          지금 사용자의 학습메이트 (app.js가 로그인 때 부름). Pet.NAME = 그 이름
  *        Pet.mount(el, { onPet, kind })            el이 <button>이면 쓰다듬기 가능. kind(pet ID) 없으면 지금 학습메이트
  *          (비교 · 미리보기용: mate(key), level(친밀도 레벨 고정), accessories({id: id} 고정))
- *        Pet.mood(el, "think")                     표정 고정 (다시 "idle"로 풀기)
+ *        Pet.mood(el, "think")                     표정 고정 (다시 "idle"로 풀기). think면 머리 위에 생각 구름(.pet__cloud)이 뜬다
  *        Pet.line("learn.passed", { concept })     지금 메이트의 대사 · Pet.lines(key) 목록 · Pet.josa(word, "가")
  *        Pet.KINDS / Pet.kind(pid) / Pet.avatar(pid) (프로필 이미지 경로)
  */
@@ -124,6 +124,9 @@
     "learn.bond": "친밀도 +3 · {name|가} 기뻐해요",
     "upload.intro": "레슨이 준비되면 {name|에게} 설명하면서 배워요.",
     "me.grow": "설명을 들을수록 새싹이 자라요.",
+    "badge.new": "우와, {badge} 뱃지! 우리 진짜 잘하고 있어!",
+    "shop.hello": "어서 와! 오늘은 나를 더 꾸며 줘~",
+    "shop.taps": ["학사모 쓰면 나 완전 졸업생 같지 않아?", "이 포인트, 우리가 같이 설명하면서 모은 거야!", "정지권 하나 있으면 나도 든든해!"],
   };
 
   const MATES = {
@@ -237,10 +240,21 @@
     for (const [k, v] of Object.entries(c)) if (typeof v === "string") el.style.setProperty("--pet-" + k, v);
   }
 
+  // 생각 구름 — think 표정일 때 머리 오른쪽 위에 뜬다 (css/app.css .pet__cloud). 메이트 SVG 밖에 겹쳐서 4종 모두 같은 구름.
+  // 작은 원 → 중간 원 → 구름 순서로 피어오르고, 구름 안에서 점 세 개가 차례로 깜빡인다. 선 색은 메이트 선(--pet-line)
+  const CLOUD = `<span class="pet__cloud" aria-hidden="true"><svg viewBox="0 0 112 100" xmlns="http://www.w3.org/2000/svg">
+  <circle class="pet__cloud-tail pet__cloud-tail--1" cx="9" cy="91" r="3.6"/>
+  <circle class="pet__cloud-tail pet__cloud-tail--2" cx="22" cy="79" r="5.6"/>
+  <g class="pet__cloud-body">
+    <path d="M30 60 a14 14 0 0 1 -4 -27 a20 20 0 0 1 30 -20 a18 18 0 0 1 30 4 a16 16 0 0 1 10 30 a13 13 0 0 1 -14 13 a16 16 0 0 1 -26 2 a14 14 0 0 1 -26 -2 Z"/>
+    <g class="pet__cloud-dots"><circle cx="47" cy="39" r="4"/><circle cx="61" cy="39" r="4"/><circle cx="75" cy="39" r="4"/></g>
+  </g>
+</svg></span>`;
+
   /** opts: onPet, kind(pet ID), mate(key, 비교 페이지), variant(색 변형), level(친밀도 레벨 고정), accessories({id: id} 고정) */
   function mount(el, { onPet, kind, mate, variant, level, accessories } = {}) {
     const m = (mate && MATES[mate]) || (kind && byPid(kind)) || current();
-    el.innerHTML = m.svg; // 코드에 고정된 SVG 문자열만 넣는다
+    el.innerHTML = m.svg + CLOUD; // 코드에 고정된 SVG 문자열만 넣는다
     el.dataset.mood = "idle";
     el.dataset.petMounted = m.id;
     el.dataset.mate = m.id;
@@ -273,7 +287,7 @@
       el.classList.remove("is-jumping");
       void el.offsetWidth; // 애니메이션 재시작
       el.classList.add("is-jumping");
-      spawnHearts(el);
+      spawnHearts(el);   // 쓰다듬기는 반응만 (친밀도는 개념을 통과해야 오른다)
       onPet && onPet(m);
       setTimeout(() => {
         el.dataset.mood = "idle";
@@ -283,28 +297,42 @@
     });
   }
 
+  /**
+   * 쓰다듬기 반응: 하트(메이트마다 다른 글자)가 머리 위에서 퍼지며 떠오른다.
+   * 크기 · 퍼짐 · 높이는 펫 크기에 맞춘다 (홈 큰 캐릭터에서도 잘 보이게). 기준이 되는 부모에 position이 없으면 relative를 준다
+   * (없으면 하트가 엉뚱한 조상 기준으로 그려져 화면 위쪽에 작게 뜬다).
+   */
   function spawnHearts(el) {
     const host = el.parentElement;
+    if (getComputedStyle(host).position === "static") host.style.position = "relative";
     const m = MATES[el.dataset.mate] || MATES[DEFAULT];
     const ch = (m.tap && m.tap.particle) || "♥";
     const petBox = el.getBoundingClientRect();
     const hostBox = host.getBoundingClientRect();
-    for (let i = 0; i < 3; i++) {
+    const size = Math.max(18, Math.min(38, petBox.width * 0.16));
+    const cx = petBox.left - hostBox.left + petBox.width / 2;
+    const top = petBox.top - hostBox.top + petBox.height * 0.3;
+    for (let i = 0; i < 5; i++) {
       const h = document.createElement("span");
       h.className = "heart heart--" + m.id;
       h.textContent = ch;
-      h.style.left = petBox.left - hostBox.left + petBox.width / 2 + "px";
-      h.style.top = petBox.top - hostBox.top + 40 + "px";
-      h.style.setProperty("--dx", (i - 1) * 34 + "px");
-      h.style.animationDelay = i * 0.08 + "s";
+      h.style.left = cx + "px";
+      h.style.top = top + "px";
+      h.style.fontSize = size * (i === 2 ? 1.25 : 0.85 + Math.random() * 0.25) + "px";
+      h.style.setProperty("--dx", ((i - 2) * petBox.width * 0.2).toFixed(0) + "px");
+      h.style.setProperty("--rise", -(petBox.height * 0.2 + 16).toFixed(0) + "px");
+      h.style.animationDelay = Math.abs(i - 2) * 0.06 + "s";
       host.appendChild(h);
-      setTimeout(() => h.remove(), 1300);
+      setTimeout(() => h.remove(), 1400);
     }
   }
 
   /** 표정 고정. "idle"이면 고정을 풀고 기본 표정으로 */
   function mood(el, m) {
     if (!el) return;
+    // 생각 구름은 화면에 있던 펫이 생각을 '시작'할 때만 피어오른다. 다시 그린 화면(생성 진행 2.5초 폴링 등)에서는 그냥 떠 있게
+    const cloud = el.querySelector(".pet__cloud");
+    if (cloud) cloud.classList.toggle("is-pop", m === "think" && el.isConnected && el.dataset.mood !== "think");
     if (m === "idle") delete el.dataset.lock;
     else el.dataset.lock = "1";
     el.dataset.mood = m;

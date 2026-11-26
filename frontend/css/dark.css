@@ -1,0 +1,172 @@
+/* 다크 모드 — <html data-theme="dark"> (js/app.js 테마 버튼 · index.html 머리의 첫 설정).
+ * 색 대부분은 tokens.css 의 변수를 바꿔서 따라오고, 여기는 변수를 쓰지 않고 밝은 색을 직접 적은 곳만 덮는다.
+ * 파란 바탕 위 흰 글자(버튼 · 말풍선)와 학습메이트 · 뱃지 그림의 색은 그대로 둔다 (어두운 바탕에서도 잘 보임). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --c-bg: #10131b;
+  --c-bg-glow: #22305f;
+  --c-surface: #1a1e29;
+  --c-ink: #e9ecf4;
+  --c-ink-sub: #aab1c4;
+  --c-ink-mute: #7c8399;
+
+  /* 포인트 블루: 채운 바탕(버튼 · 말풍선) 위 흰 글자가 4.5:1 이상 되는 파랑. 파란 '글자'는 아래에서 더 밝은 #93a8ff 로 */
+  --c-primary: #4f69e8;
+  --c-primary-text: #93a8ff;
+  --c-primary-dark: #a9bbff;      /* 연한 바탕 위 파란 글자 → 다크에서는 밝은 파랑 */
+  --c-primary-soft: #3b4a86;
+  --c-primary-tint: #252f57;
+  --c-stripe: #222a48;
+  --c-stripe-bg: #1c2340;
+  --c-black: #2c3347;             /* 고른 탭 · 토스트: 바탕보다 한 단계 밝은 칸 */
+
+  --c-ok: #4cc48f;
+  --c-ok-soft: #16392a;
+  --c-warn: #e3a944;
+  --c-warn-soft: #3a2f16;
+  --c-bad: #f0778c;
+  --c-bad-soft: #3e1e27;
+  --c-invalid: #ff6b70;
+  --c-invalid-soft: rgba(255, 107, 112, .22);
+  --c-focus: #7d97ff;
+  --c-focus-soft: rgba(125, 151, 255, .28);
+
+  --c-code-bg: #141824;
+  --c-code-ink: #dfe3ee;
+  --c-code-line: #2a3043;
+  --c-code-gutter: #5f6882;
+  --c-code-hl: rgba(111, 140, 255, .16);
+
+  --c-fire-soft: #3a2712;
+  --c-fire-glow: rgba(255, 154, 31, .3);
+
+  /* 뉴모피즘: 밝은 그림자는 거의 없애고 어두운 그림자로 띄움 */
+  --nm-light: rgba(255, 255, 255, .035);
+  --nm-dark: rgba(0, 0, 0, .5);
+  --nm-inset: inset 3px 3px 8px rgba(0, 0, 0, .5), inset -2px -2px 6px rgba(255, 255, 255, .03);
+  --nm-inset-sm: inset 1px 1px 3px rgba(0, 0, 0, .55), inset -1px -1px 2px rgba(255, 255, 255, .03);
+  --nm-blue: 6px 10px 22px rgba(0, 0, 0, .5), inset 1px 1px 2px rgba(255, 255, 255, .14);
+}
+
+/* ── 바탕 ── */
+[data-theme="dark"], [data-theme="dark"] body { background: #0b0d13; }
+@media (min-width: 1024px) { html[data-theme="dark"] { background: #0b0d13; } }
+
+/* ── 파란 글자: 어두운 바탕 위에서는 밝은 파랑으로 (채운 파랑 바탕은 위 --c-primary 그대로) ── */
+[data-theme="dark"] :is(.callout--requirement, .callout--link, .lb--io, .lb--tools, .lb--approach) .callout__head,
+[data-theme="dark"] :is(.seg-btn.is-on, .dh-ftab.is-on, .starter, .src-toggle summary, .choice__th,
+  .clist__head h2, .score-chip, .go, .cp__logo, .drop__icon, .lines-btn, .chip--link, .bond__lv, .cele__kicker, .modal__title svg,
+  .side-tab.is-on, .auth__demo svg, .md a, .form-hint a, .kv a) { color: var(--c-primary-text); }
+[data-theme="dark"] .starter { border-color: rgba(147, 168, 255, .45); }
+[data-theme="dark"] .form-more summary::after { color: var(--c-primary-text); }
+
+/* ── 공통 부품 ── */
+[data-theme="dark"] .x-btn:hover { background: rgba(255, 255, 255, .1); }
+[data-theme="dark"] .x-btn:active { background: rgba(255, 255, 255, .16); }
+[data-theme="dark"] .skeleton { background: linear-gradient(90deg, var(--c-surface) 0%, #262b39 50%, var(--c-surface) 100%) 0 0 / 200% 100%; }
+[data-theme="dark"] .assignment__top .chip { background: rgba(255, 255, 255, .08); }
+[data-theme="dark"] .talk__text .md-code { background: rgba(0, 0, 0, .22); }
+
+/* 생성 단계 스텝퍼 */
+[data-theme="dark"] .step + .step::before { background: #2c3244; }
+[data-theme="dark"] .step__dot { border-color: #2f3548; }
+[data-theme="dark"] .step.is-active .step__dot { background: var(--c-surface); border-color: var(--c-primary); }
+[data-theme="dark"] .step.is-done .step__dot { border-color: var(--c-primary); }
+
+/* 원문 코드 · 코드 편집기 */
+[data-theme="dark"] .code figcaption, [data-theme="dark"] .cp__head { background: #181c28; color: var(--c-ink-mute); border-bottom-color: #262b3a; }
+[data-theme="dark"] .code__note { border-top-color: #262b3a; }
+[data-theme="dark"] .code__cells { background: #11141d; }
+[data-theme="dark"] .code__cell pre { border-color: #262b3a; }
+[data-theme="dark"] .code__cell.is-text pre { background: #1b1a16; }
+[data-theme="dark"] .cp__gutter { background: #161a25; border-right-color: #262b3a; }
+[data-theme="dark"] .cp__name:hover { border-color: #3a4155; }
+/* 파이썬 색칠: 어두운 바탕용 (VS Code Dark+ 계열) */
+[data-theme="dark"] .tk-kw, [data-theme="dark"] .tk-const { color: #7aa2ff; }
+[data-theme="dark"] .tk-self { color: #6cc4ff; }
+[data-theme="dark"] .tk-builtin, [data-theme="dark"] .tk-cls { color: #4ec9b0; }
+[data-theme="dark"] .tk-def, [data-theme="dark"] .tk-call, [data-theme="dark"] .tk-dec { color: #dcdcaa; }
+[data-theme="dark"] .tk-str { color: #e8a07e; }
+[data-theme="dark"] .tk-com { color: #6a9955; }
+[data-theme="dark"] .tk-num { color: #b5cea8; }
+[data-theme="dark"] .tk-op { color: #a3aabb; }
+
+/* 학습 화면 카드 */
+[data-theme="dark"] .task-card { background: linear-gradient(160deg, #20253a 0%, var(--c-surface) 60%, #1a2035 100%); }
+[data-theme="dark"] .task-card--follow { background: linear-gradient(160deg, #241f3a 0%, #1d1b2e 100%); }
+[data-theme="dark"] .reward { background: linear-gradient(135deg, #2e2614, var(--c-surface) 60%); }
+
+/* 불꽃이 켜진 스트릭 제목 (밝은 모드의 짙은 갈색 → 따뜻한 밝은 주황) · 금색 숫자 */
+[data-theme="dark"] .streak.is-lit .streak__title, [data-theme="dark"] .side-cal.is-lit .side-cal__text h3 { color: #ffd6a0; }
+[data-theme="dark"] .cele__earned b, [data-theme="dark"] .reward__head strong, [data-theme="dark"] .cele__wallet { color: #f3c260; }
+[data-theme="dark"] .tag--new { background: #4a3c12; color: #ffd76a; }
+
+/* 홈 */
+[data-theme="dark"] .dh-ftab { background: #1f2433; }
+[data-theme="dark"] .pet-stage { background: radial-gradient(70% 60% at 50% 55%, #2a3150 0%, #161a28 100%); }
+[data-theme="dark"] .streak__dot, [data-theme="dark"] .cal-day__dot { background: #262b3a; }
+[data-theme="dark"] .flame__outer { fill: #3a4052; }
+[data-theme="dark"] .flame__core { fill: #4a5166; }
+[data-theme="dark"] .flame__spark { fill: #3a4052; }
+[data-theme="dark"] .tabbar { background: linear-gradient(180deg, rgba(40, 48, 78, .78), rgba(28, 34, 58, .82)); }
+
+/* 상점 · 출석 잔디 (어두운 바탕에서는 진할수록 밝게) */
+[data-theme="dark"] .shop-item__art--freeze, [data-theme="dark"] .chip--freeze { background: #16283a; color: #7cc4f0; }
+[data-theme="dark"] .grass__c.l1 { background: #26325c; }
+[data-theme="dark"] .grass__c.l2 { background: #34478a; }
+[data-theme="dark"] .grass__c.l3 { background: #4a63c4; }
+[data-theme="dark"] .grass__c.l4 { background: #7d97ff; }
+[data-theme="dark"] .grass__c.is-frozen { background: repeating-linear-gradient(45deg, #1f3a52 0 3px, #16283a 3px 6px); box-shadow: inset 0 0 0 1px #2c5274; }
+
+/* 새 상점: 가게 앞 · 가격표 · 지갑 숫자 */
+[data-theme="dark"] .shop-front { background: linear-gradient(180deg, #2a2219 0%, var(--c-surface) 70%); }
+[data-theme="dark"] .shop-front__awning { background: repeating-linear-gradient(90deg, #c8583c 0 34px, #3a2c24 34px 68px); }
+[data-theme="dark"] .price { background: #3a2f16; color: #f3c260; }
+[data-theme="dark"] .price--soon { background: var(--c-bg); color: var(--c-ink-mute); }
+[data-theme="dark"] .shop-front__purse strong, [data-theme="dark"] .shop-front__purse small { color: #f3c260; }
+[data-theme="dark"] .shop-item__shelf::after { background: rgba(0, 0, 0, .45); }
+
+/* 뱃지 */
+[data-theme="dark"] .bdg-next { background: rgba(255, 255, 255, .04); }
+[data-theme="dark"] .bdg-next:hover { background: rgba(255, 255, 255, .08); }
+[data-theme="dark"] .bdg-art.is-locked svg { opacity: .3; }
+
+/* 데스크탑 오른쪽 패널 */
+@media (min-width: 1024px) {
+  [data-theme="dark"] .side { background: #141822; box-shadow: -1px 0 0 rgba(255, 255, 255, .05); }
+  [data-theme="dark"] .side-job.is-current { background: #222838; }
+  [data-theme="dark"] .side-job .ring__in, [data-theme="dark"] .side-job.is-current .ring__in { background: var(--c-surface); }
+  [data-theme="dark"] .side-cal.is-lit { background: radial-gradient(90% 70% at 18% 10%, var(--c-fire-soft) 0%, var(--c-surface) 75%); }
+  /* 프로필 카드는 밝은 모드에서도 어두운 카드라, 다크에서는 바탕보다 한 단계 떠 보이게 */
+  [data-theme="dark"] .side-profile { background: linear-gradient(155deg, #34405f 0%, #1d2232 75%); box-shadow: 0 18px 34px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .06); }
+}
+
+/* 다크 모드 스위치 (index.html #themeBtn, role=switch): 밝음 = 손잡이 왼쪽 · 해 · 불씨색 그라데이션 / 다크 = 오른쪽 · 달 · 파란 검푸른 그라데이션 */
+.theme-switch { display: grid; place-items: center; flex: none; align-self: center; padding: 4px; border: 0; background: none; cursor: pointer; border-radius: 999px; }
+.theme-switch__track {
+  position: relative; display: block; width: 62px; height: 34px; border-radius: 999px; overflow: hidden;
+  background: linear-gradient(135deg, var(--c-fire-core) 0%, var(--c-fire) 100%);   /* 스트릭 불씨색 */
+  box-shadow: inset 1px 2px 4px rgba(150, 80, 0, .28);
+  transition: background .35s ease, box-shadow .35s ease;
+}
+.theme-switch__knob {
+  position: absolute; top: 4px; left: 4px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  color: var(--c-fire-dark); background: #fff;
+  box-shadow: 0 2px 6px rgba(40, 60, 110, .3);
+  transition: transform .38s cubic-bezier(.3, 1.35, .5, 1), background .35s ease, color .35s ease;
+}
+.theme-switch__knob svg { position: absolute; transition: opacity .25s ease, transform .38s ease; }
+.theme-switch__moon { opacity: 0; transform: rotate(-60deg) scale(.6); }
+.theme-switch[aria-checked="true"] .theme-switch__track { background: linear-gradient(135deg, #162a6b 0%, #3456c4 100%); box-shadow: inset 1px 2px 4px rgba(0, 0, 0, .45); }
+.theme-switch[aria-checked="true"] .theme-switch__knob { transform: translateX(28px); color: #2a46a8; background: #e9eefc; }
+.theme-switch[aria-checked="true"] .theme-switch__sun { opacity: 0; transform: rotate(60deg) scale(.6); }
+.theme-switch[aria-checked="true"] .theme-switch__moon { opacity: 1; transform: none; }
+.theme-switch:hover .theme-switch__knob { box-shadow: 0 2px 8px rgba(40, 60, 110, .4), 0 0 0 4px rgba(255, 255, 255, .35); }
+.theme-switch:focus-visible { outline: 2.5px solid var(--c-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .theme-switch * { transition: none !important; } }
+body.is-guest .header__right { display: flex; }
+body.is-guest .header__right > :not(.theme-switch) { display: none; }
+
+/* 테마를 바꾸는 순간만 색이 부드럽게 넘어간다 (평소 애니메이션에는 영향 없음) */
+.theme-fade, .theme-fade *, .theme-fade *::before, .theme-fade *::after { transition: background-color .3s ease, color .3s ease, border-color .3s ease, fill .3s ease !important; }

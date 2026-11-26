@@ -2,7 +2,8 @@
  * 코드 붙여넣기 편집기 — Color Scripter처럼 밝은 배경 + 줄 번호 + 파이썬 색칠 (홈 데스크탑 · 과제 올리기 화면 공통).
  * 붙여넣기는 언제나 .py 한 파일이다.
  *
- *   맨 위   파일 이름 (기본 "Untitled", 마우스를 올리면 네모 테두리 → 눌러서 바로 고침) + ".py" · 줄 수 · 글자 수
+ *   맨 위   파일 이름 (기본 "Untitled", 마우스를 올리면 네모 테두리 → 눌러서 바로 고침) + ".py" · 줄 수 · 글자 수 · 휴지통
+ *           휴지통 = 코드 전부 지우기 (이름은 그대로). 브라우저 실행 취소에 남겨서 Ctrl+Z 로 되돌릴 수 있다
  *   본문    왼쪽 줄 번호 + 코드. 입력하는 동안에도 색칠 (js/code.js)
  *           Tab = 공백 4칸, Enter = 윗줄 들여쓰기 유지(":"로 끝나면 4칸 더)
  *   노트북  .ipynb 내용(노트북 JSON)을 붙여 넣으면 코드로 넣지 않고 .ipynb 파일로 만들어 onFile 로 넘긴다
@@ -42,6 +43,7 @@
     const sizer = h("span.cp__sizer", { "aria-hidden": "true" }); // 입력칸 너비 = 글자 너비 (같은 칸에 겹친 안 보이는 글자)
     const ext = h("span.cp__ext");
     const meta = h("span.cp__meta");
+    const clear = h("button.x-btn.x-btn--danger", { type: "button", "aria-label": "코드 지우기", title: "코드 지우기" }, icon("trash", 18));
 
     // ── 본문: 줄 번호 | 색칠층(pre) + 투명 입력칸(textarea) ──
     const gutter = h("div.cp__gutter", { "aria-hidden": "true" });
@@ -56,7 +58,7 @@
       h("div.cp__head",
         h("span.cp__logo", icon("code", 18)),
         h("label.cp__file", h("span.cp__namebox", sizer, nameInput), ext),
-        meta),
+        meta, clear),
       body);
 
     function paint() {
@@ -69,6 +71,8 @@
       ext.textContent = /\.py$/i.test(state.name.trim()) ? "" : ".py";
       meta.textContent = `${n.toLocaleString()}줄 · ${v.length.toLocaleString()} / ${max.toLocaleString()}자`;
       meta.classList.toggle("is-over", v.length > max);
+      clear.disabled = !v;
+      clear.classList.toggle("is-idle", !v);   // 지울 코드가 없으면 숨김 (눌러도 반응 없는 버튼을 보이지 않게)
     }
     const changed = () => { paint(); onChange && onChange({ ...state }); };
 
@@ -100,6 +104,18 @@
         ta.dispatchEvent(new Event("input"));
       }
     });
+    clear.addEventListener("click", () => {
+      if (!ta.value) return;
+      ta.focus();
+      ta.select();
+      // execCommand 는 실행 취소 기록에 남는다 (value = "" 는 남지 않음). 안 되는 브라우저면 그냥 비운다
+      let undoable = false;
+      try { undoable = document.execCommand("delete"); } catch { /* 지원 안 함 */ }
+      if (!undoable || ta.value) ta.value = "";
+      ta.dispatchEvent(new Event("input"));
+      UI.toast(undoable ? "코드를 지웠어요. Ctrl+Z로 되돌릴 수 있어요." : "코드를 지웠어요.");
+    });
+
     // 노트북 JSON → 코드로 넣지 않고 .ipynb 파일로 받아서 파일 올리기로 넘긴다
     ta.addEventListener("paste", (e) => {
       const text = e.clipboardData && e.clipboardData.getData("text/plain");

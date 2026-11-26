@@ -2,6 +2,8 @@
  * 과제 올리기 — POST /api/jobs (multipart)
  *   파일(.py / .ipynb) 또는 코드 붙여넣기(Color Scripter 같은 코드 편집기, js/codepad.js, 언제나 .py), 학습 목표(goal), 학습 범위(scope), 과제 안내문(instructions)
  *   성공하면 #/job/:id 로 가서 생성 진행을 보여 준다.
+ *   고른 파일은 카드 오른쪽 위 X 로, 붙여 넣은 코드는 편집기 머리의 휴지통으로 지운다.
+ *   서버가 거절하면 오류의 field(file · code · instructions)에 해당하는 칸에 빨간 테두리 + 문구.
  */
 (function () {
   const { h, icon } = UI;
@@ -16,9 +18,15 @@
     { id: "exam", name: "시험 대비", desc: "세부까지 꼼꼼하게", th: 85 },
   ];
   const SCOPES = [
-    { id: "full", name: "파일 전체", desc: "코드 전체를 개념별로 공부해요" },
-    { id: "solve", name: "과제 해결에 필요한 것만", desc: "TODO를 푸는 데 필요한 개념만 골라요" },
+    { id: "full", emoji: "📄", name: "파일 전체", desc: "코드 전체를 개념별로 공부해요" },
+    { id: "solve", svg: "todo", name: "과제 해결에 필요한 것만", desc: "TODO를 푸는 데 필요한 개념만 골라요" },
   ];
+
+  // 할 일 목록 아이콘 (코드에 고정된 SVG 문자열): 체크박스 3줄 + 줄글, 가운데 줄은 체크됨
+  const TODO_SVG = `<svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2.5" y="2.5" width="7" height="7" rx="1.6"/><path d="M14 4.5h15.5M14 8.5h10"/>
+    <rect x="2.5" y="12.5" width="7" height="7" rx="1.6"/><path d="M4.4 15.8l2.3 2.4 5.6-7.4" stroke-width="2.6"/><path d="M14 14.5h13M14 18.5h10"/>
+    <rect x="2.5" y="22.5" width="7" height="7" rx="1.6"/><path d="M14 24.5h13M14 28.5h15.5"/></svg>`;
 
   /** 라디오 카드 묶음 */
   function choice(name, items, value, render) {
@@ -47,7 +55,7 @@
       segPaste.classList.toggle("is-on", m === "paste");
       segFile.setAttribute("aria-pressed", String(m === "file"));
       segPaste.setAttribute("aria-pressed", String(m === "paste"));
-      drop.hidden = m !== "file";
+      dropWrap.hidden = m !== "file";
       paste.hidden = m !== "paste";
       validate();
     };
@@ -60,17 +68,28 @@
     const dropSub = h("span", ".py · .ipynb (최대 2MB / 20MB)");
     const dropIcon = h("span.drop__icon", icon("upload", 26));
     const drop = h("label.drop", { for: "fileInput" }, input, dropIcon, dropTitle, dropSub);
+    // 고른 파일 지우기 (카드 오른쪽 위). label 밖에 둬서 누를 때 파일 고르기 창이 뜨지 않는다
+    const clear = h("button.x-btn", { type: "button", hidden: true, "aria-label": "고른 파일 지우기", title: "파일 지우기" }, icon("x", 20));
+    clear.onclick = () => { setFile(null); input.focus(); };
+    const dropWrap = h("div.drop-wrap", drop, clear);
     function setFile(f) {
       file = null;
+      input.value = ""; // 같은 파일을 다시 골라도 change 가 오도록
       drop.classList.remove("has-file", "is-bad");
-      if (!f) { dropTitle.textContent = "파일을 끌어다 놓거나 눌러서 고르기"; dropSub.textContent = ".py · .ipynb (최대 2MB / 20MB)"; return validate(); }
+      clear.hidden = !f;
+      if (!f) {
+        dropTitle.textContent = "파일을 끌어다 놓거나 눌러서 고르기";
+        dropSub.textContent = ".py · .ipynb (최대 2MB / 20MB)";
+        dropIcon.replaceChildren(icon("upload", 26));
+        return validate();
+      }
       const ext = (f.name.match(/\.[^.]+$/) || [""])[0].toLowerCase();
       let bad = "";
       if (ext !== ".py" && ext !== ".ipynb") bad = "지금은 .py, .ipynb 파일만 받아요.";
       else if (f.size > (ext === ".py" ? MAX_PY : MAX_IPYNB)) bad = `파일이 너무 커요 (${fmtSize(f.size)}).`;
       else if (!f.size) bad = "빈 파일이에요.";
       dropTitle.textContent = f.name;
-      dropSub.textContent = bad || fmtSize(f.size) + " · 다른 파일을 고르려면 다시 누르기";
+      dropSub.textContent = bad || fmtSize(f.size);
       drop.classList.add(bad ? "is-bad" : "has-file");
       dropIcon.replaceChildren(icon(bad ? "warn" : "file", 26));
       if (!bad) file = f;
@@ -102,7 +121,17 @@
         validate();
         return;
       }
-      dropSub.textContent = `${fmtSize(f.size)} · 코드 셀 ${info.code}개` + (info.text ? ` · 텍스트 셀 ${info.text}개` : "") + " 확인 · 다른 파일을 고르려면 다시 누르기";
+      dropSub.textContent = `${fmtSize(f.size)} · 코드 셀 ${info.code}개` + (info.text ? ` · 텍스트 셀 ${info.text}개` : "") + " 확인";
+    }
+
+    /** 서버가 이 파일을 거절함 → 파일 칸을 빨갛게, 이유를 그 자리에 */
+    function fileRejected(message) {
+      file = null;
+      drop.classList.remove("has-file");
+      drop.classList.add("is-bad");
+      dropIcon.replaceChildren(icon("warn", 26));
+      dropSub.textContent = message;
+      validate();
     }
     input.addEventListener("change", () => setFile(input.files[0]));
     ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("is-over"); }));
@@ -124,11 +153,22 @@
       h("span.choice__name", g.name),
       h("span.choice__desc", g.desc)));
     goals.classList.add("choices--3");
-    const scopes = choice("scope", SCOPES, "full", (s) => h("span.choice__body",
+    // 학습 범위: 좌우 두 칸, 아이콘으로 한눈에 (📄 파일 전체 · 할 일 목록 = TODO만)
+    const scopeIcon = (s) => {
+      const el = h("span.choice__emoji" + (s.svg ? ".choice__emoji--svg" : ""), { "aria-hidden": "true" }, s.svg ? null : s.emoji);
+      if (s.svg === "todo") el.innerHTML = TODO_SVG;
+      return el;
+    };
+    const scopes = choice("scope", SCOPES, "full", (s) => h("span.choice__body.choice__body--icon",
+      scopeIcon(s),
       h("span.choice__name", s.name),
       h("span.choice__desc", s.desc)));
+    scopes.classList.add("choices--2");
     const instr = UI.textarea({ placeholder: "과제 안내문이나 문제 설명이 있으면 붙여 넣어 주세요 (선택)", max: MAX_INSTR, rows: 3, label: "과제 안내문" });
 
+    const more = h("details.card.form-card.form-more",
+      h("summary.form-label", "과제 안내문 추가", h("small", "선택")),
+      instr.el);
     const submit = h("button.btn.btn--primary.btn--block", { type: "submit", disabled: true }, "레슨 만들기", icon("arrow", 20));
     const hint = h("p.form-hint");
 
@@ -136,7 +176,9 @@
       const tooLong = mode === "paste" && !nb.isEmpty() && nb.value().code.length > MAX_PASTE;
       const ok = mode === "file" ? !!file : !nb.isEmpty() && !tooLong;
       submit.disabled = !ok;
+      hint.classList.toggle("is-error", tooLong);
       hint.textContent = ok ? "" : mode === "file" ? "파일을 골라 주세요." : tooLong ? "코드가 너무 길어요. 파일로 올려 주세요." : "코드를 붙여 넣어 주세요.";
+      UI.invalid(nb.el, tooLong);
       return ok;
     }
 
@@ -144,11 +186,9 @@
       h("section.card.form-card",
         h("h3.form-label", "과제"),
         h("div.seg-switch", segFile, segPaste),
-        drop, paste),
+        dropWrap, paste),
       // 안내문은 과제(코드)와 짝이라 과제 카드 바로 아래에 둔다
-      h("details.card.form-card.form-more",
-        h("summary.form-label", "과제 안내문 추가", h("small", "선택")),
-        instr.el),
+      more,
       h("section.card.form-card",
         h("h3.form-label", "학습 목표", h("small", "통과 점수")),
         goals),
@@ -175,7 +215,19 @@
           App.setBell("busy");
           App.go("#/job/" + encodeURIComponent(r.job_id));
         } catch (err) {
-          UI.showError(err);
+          // 칸에 속한 오류는 그 칸에 (빨간 테두리 + 문구), 나머지(한도 · 네트워크 · 로그인)는 토스트
+          if (err.field === "file" && mode === "file") fileRejected(err.message);
+          else if (err.field === "code" && mode === "paste") {
+            UI.invalid(nb.el);
+            hint.classList.add("is-error");
+            hint.textContent = err.message;
+            nb.focus();
+          } else if (err.field === "instructions") {
+            more.open = true;
+            UI.invalid(instr.ta);
+            instr.ta.focus();
+            UI.toast(err.message, "error");
+          } else UI.showError(err);
         }
       });
     });

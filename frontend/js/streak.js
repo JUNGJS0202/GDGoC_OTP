@@ -1,65 +1,37 @@
 /*
- * 스트릭(연속 출석) — 앱을 연 날을 브라우저에 기록한다 (localStorage otp.days, 사용자별 · 서버에는 아직 없음).
+ * 스트릭(연속 출석) — 출석 기록은 js/progress.js 하나에 둔다 (보상의 스트릭 계수 · 스트릭 정지권 · 홈 잔디와 같은 기록).
+ *   출석 기준은 Progress.ATTENDANCE: "explain" = 그날 설명을 한 번이라도 제출 (기본) / "open" = 앱을 연 날.
+ *   정지권으로 메운 날은 연속을 이어 주되 일수에 더하지 않는다.
  *
- *   Streak.touch()        오늘 출석 표시 (화면을 열 때마다 불러도 하루 한 번만 기록)
- *   Streak.count()        오늘(또는 어제)까지 이어진 연속 출석 일수. 하루라도 비면 다시 1부터
+ *   Streak.touch()        "open"일 때만 오늘 출석 표시 (화면을 옮길 때마다 불러도 하루 한 번)
+ *   Streak.count()        오늘(또는 어제)까지 이어진 연속 출석 일수
  *   Streak.best()         지금까지 가장 길었던 연속 일수
- *   Streak.week(offset)   이번 주(월~일) 기준 offset주 전후의 7일 [{date, key, on, today, future}]
- *
- * 보상 정책 초안의 스트릭 계수(1 + α_t)는 아직 쓰지 않는다. 화면에는 일수만 보여 준다.
+ *   Streak.week(offset)   이번 주(월~일) 기준 offset주 전후의 7일 [{date, key, on, frozen, today, future}]
  */
 (function () {
-  const KEY = "otp.days";
-  const KEEP = 400; // 최근 400일만 보관
   const pad = (n) => String(n).padStart(2, "0");
   const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
   const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
-
-  const days = () => new Set(UI.store.get(KEY, []));
+  const byExplain = () => Progress.ATTENDANCE === "explain";
 
   function touch() {
-    const set = days();
-    const k = dayKey(today());
-    if (set.has(k)) return false;
-    set.add(k);
-    UI.store.set(KEY, [...set].sort().slice(-KEEP));
-    return true;
+    if (byExplain()) return false;
+    const was = Progress.dayInfo(Progress.today()).active;
+    Progress.markActive();
+    return !was;
   }
-
-  function runFrom(set, start) {
-    let n = 0;
-    for (let d = start; set.has(dayKey(d)); d = addDays(d, -1)) n++;
-    return n;
-  }
-
-  function count() {
-    const set = days();
-    const t = today();
-    // 오늘 아직 안 열었어도(자정 직후 등) 어제까지 이어졌으면 끊긴 것으로 보지 않는다
-    return set.has(dayKey(t)) ? runFrom(set, t) : runFrom(set, addDays(t, -1));
-  }
-
-  function best() {
-    const list = [...days()].sort();
-    let max = 0, run = 0, prev = null;
-    for (const k of list) {
-      const d = new Date(k + "T00:00:00");
-      run = prev && dayKey(addDays(prev, 1)) === k ? run + 1 : 1;
-      max = Math.max(max, run);
-      prev = d;
-    }
-    return max;
-  }
+  const count = () => Progress.streak();
+  const best = () => Progress.best();
 
   function week(offset = 0) {
-    const set = days();
     const t = today();
     const monday = addDays(t, -((t.getDay() + 6) % 7) + offset * 7);
     return Array.from({ length: 7 }, (_, i) => {
       const d = addDays(monday, i);
       const k = dayKey(d);
-      return { date: d, key: k, on: set.has(k), today: k === dayKey(t), future: d > t };
+      const x = Progress.dayInfo(k);
+      return { date: d, key: k, on: x.active, frozen: x.frozen, today: k === dayKey(t), future: d > t };
     });
   }
 
@@ -86,17 +58,17 @@
   /** 연속 일수에 맞춘 응원 한마디. short = 모바일 홈 스트릭 카드 제목 옆 한 줄용 (10자 안팎) */
   function cheer(n, short) {
     if (short) {
-      if (!n) return "오늘 열면 켜져요";
+      if (!n) return byExplain() ? "설명하면 켜져요" : "오늘 열면 켜져요";
       if (n === 1) return "내일도 이어 가요!";
       if (n < 3) return "불씨를 지켜 주세요";
       if (n < 7) return "불붙었어요! 계속!";
       if (n < 14) return "일주일 넘게 활활!";
       return "꺼지지 않는 불꽃!";
     }
-    if (!n) return "오늘 한 번 열면 불꽃이 켜져요!";
-    if (n === 1) return "첫 불꽃이 켜졌어요! 내일도 와서 이어 가요.";
+    if (!n) return byExplain() ? "오늘 개념 하나를 설명하면 불꽃이 켜져요!" : "오늘 한 번 열면 불꽃이 켜져요!";
+    if (n === 1) return "첫 불꽃이 켜졌어요! 내일도 이어 가요.";
     if (n < 3) return "불씨가 살아나고 있어요. 내일도 꼭 지켜 주세요!";
-    if (n < 7) return "불붙었어요! 매일 와서 불꽃을 지켜 주세요.";
+    if (n < 7) return "불붙었어요! 매일 조금씩 불꽃을 지켜 주세요.";
     if (n < 14) return "일주일 넘게 활활! 이 기세 그대로 가요.";
     return "꺼지지 않는 불꽃이에요. 정말 대단해요!";
   }

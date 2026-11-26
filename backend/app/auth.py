@@ -28,7 +28,7 @@ from .db import now
 COOKIE = "otp_session"
 # 학습 메이트(펫) ID. 이름·그림·성격은 프론트가 ID에 매칭한다. 새 캐릭터는 뒤에 추가만 하고,
 # 이미 쓴 ID의 의미를 바꾸거나 다시 쓰지 않는다 (고른 사용자에게 다른 캐릭터가 보이게 됨)
-PET_IDS = ("pet1", "pet2", "pet3")
+PET_IDS = ("pet1", "pet2", "pet3", "pet4")   # 오티 · 실피 · 포포 · 복치 (frontend/js/pet.js · mates.js)
 PET_CHOICES = PET_IDS + ("none",)       # none = 펫 없이 사용
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
 PASSWORD_MIN, PASSWORD_MAX = 8, 128
@@ -141,7 +141,7 @@ router = APIRouter(prefix="/api/auth")
 class SignupIn(BaseModel):
     username: str
     password: str
-    pet_id: str | None = None    # pet1|pet2|pet3|none. 없으면 NULL → 로그인 뒤 선택 화면
+    pet_id: str | None = None    # pet1|pet2|pet3|pet4|none. 없으면 NULL → 로그인 뒤 선택 화면
 
 
 class LoginIn(BaseModel):

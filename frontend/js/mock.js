@@ -171,13 +171,13 @@
   // 계정 · 로그인 상태는 새로고침해도 남도록 localStorage에 둔다 (과제는 메모리라 새로 만든 계정의 과제는 사라짐).
   // 처음부터 있는 미리보기 계정: demo / demo1234 (학습메이트 pet1, 예시 과제 하나)
   const AUTH_KEY = "otp.mock.auth";
-  const PET_CHOICES = ["pet1", "pet2", "pet3", "none"];
+  const PET_CHOICES = ["pet1", "pet2", "pet3", "pet4", "none"];
   const auth = (() => {
     try { const v = JSON.parse(localStorage.getItem(AUTH_KEY)); if (v && v.users) return v; } catch { /* 처음 */ }
     return { users: [{ user_id: 1, username: "demo", password: "demo1234", pet_id: "pet1" }], me: null };
   })();
   const saveAuth = () => { try { localStorage.setItem(AUTH_KEY, JSON.stringify(auth)); } catch { /* 저장 불가 */ } };
-  const userView = (u) => ({ user_id: u.user_id, username: u.username, pet_id: u.pet_id, pet_enabled: ["pet1", "pet2", "pet3"].includes(u.pet_id) });
+  const userView = (u) => ({ user_id: u.user_id, username: u.username, pet_id: u.pet_id, pet_enabled: ["pet1", "pet2", "pet3", "pet4"].includes(u.pet_id) });
   const currentUser = () => auth.users.find((u) => u.user_id === auth.me) || null;
 
   function authRoute(method, what, body) {
@@ -188,7 +188,7 @@
     }
     if (what === "me" && method === "PATCH") {
       if (!me) throw err(401, "E_AUTH_REQUIRED", "로그인이 필요해요.");
-      if (!PET_CHOICES.includes(body.pet_id)) throw err(400, "E_BAD_PET", "학습 메이트는 pet1, pet2, pet3, none 중 하나예요.");
+      if (!PET_CHOICES.includes(body.pet_id)) throw err(400, "E_BAD_PET", "학습 메이트는 pet1, pet2, pet3, pet4, none 중 하나예요.");
       me.pet_id = body.pet_id;
       saveAuth();
       return userView(me);

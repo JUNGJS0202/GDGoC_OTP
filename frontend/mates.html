@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>학습 메이트 비교</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/home.css" />
+  <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/mates.css" />
+  <link rel="stylesheet" href="css/compare.css" />
+</head>
+<body class="cmp-body">
+  <main class="cmp">
+    <header class="cmp-head">
+      <h1>학습 메이트 비교</h1>
+      <p>오티 · 실피 · 포포 · 복치. 캐릭터를 눌러 쓰다듬고, 위에서 상황·레벨·표정·액세서리를 바꿔 한꺼번에 비교해 보세요.
+        대사 원본은 <code>메이트 대사/&lt;이름&gt;.md</code>, 고친 뒤 <code>python3 scripts/mate_lines.py</code>.</p>
+    </header>
+    <section class="cmp-ctrl card" id="ctrl"></section>
+    <p class="cmp-fav" id="favs"></p>
+    <section class="cmp-grid" id="grid"></section>
+  </main>
+  <script src="js/ui.js"></script>
+  <script src="js/pet.js"></script>
+  <script src="js/mate-lines.js"></script>
+  <script src="js/mates.js"></script>
+  <script src="js/compare.js"></script>
+</body>
+</html>

@@ -149,10 +149,24 @@
   function setUser(u) {
     ctx = { user: u || null, pet: !!(u && u.pet_enabled) };
     store.user(u ? u.user_id : null); // 친밀도 · 스트릭 · 마지막 과제 … 를 사용자마다 따로 (js/ui.js)
+    Progress.reload();                // 포인트 · 출석 · 상점 구매도 사용자별 (js/progress.js)
     Pet.use(u && u.pet_id);
     document.body.classList.toggle("no-pet", !ctx.pet);
-    avatar.textContent = u ? u.username.slice(0, 1).toUpperCase() : "나";
+    refreshAvatar();
+    if (u) {
+      // 출석 정산: 지난 출석일과 어제 사이의 빈 날을 스트릭 정지권으로 메움
+      const used = Progress.settle();
+      if (used.length) setTimeout(() => UI.toast(`스트릭 정지권 ${used.length}개를 써서 연속 학습을 지켰어요 ❄`), 800);
+    }
     if (!u) setBell(false);
+  }
+  /** 오른쪽 위 아바타: 상점에서 산 프로필 이미지를 쓰고 있으면 그 그림, 아니면 아이디 첫 글자 */
+  function refreshAvatar() {
+    const u = ctx && ctx.user;
+    const it = u && Progress.avatar && Progress.ITEMS[Progress.avatar];
+    avatar.classList.toggle("avatar--img", !!it);
+    if (it) avatar.replaceChildren(h("img", { src: it.img, alt: "" }));
+    else avatar.textContent = u ? u.username.slice(0, 1).toUpperCase() : "나";
   }
   // 쓰는 도중 세션이 만료돼 401을 받으면 (js/api.js)
   API.onAuthRequired = () => {
@@ -272,6 +286,7 @@
     },
     /** 학습메이트를 고르거나 바꾼 뒤 (js/views/mate.js) */
     setUser,
+    refreshAvatar,
     async signOut() {
       await API.auth.logout();
       afterLogin = null;

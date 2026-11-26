@@ -157,9 +157,6 @@ h1, h2, p { margin: 0; }
   -webkit-tap-highlight-color: transparent;
 }
 .pet svg { width: 100%; height: 100%; overflow: visible; }
-/* 학습메이트 세 친구 (js/pet.js KINDS). 그림이 정해지기 전까지 같은 몸에 색만 다르다. pet1 = 기본 색(tokens.css) */
-[data-pet="pet2"] { --pet-body: #ffe7d9; --pet-blush: #f39aab; --pet-leaf: #f5b0c4; }
-[data-pet="pet3"] { --pet-body: #e4f2ff; --pet-blush: #f2b8c2; --pet-leaf: #8ec8ef; }
 .pet .pet__body-wrap { transform-origin: 100px 190px; animation: breathe 3.2s ease-in-out infinite; }
 .pet.is-jumping .pet__body-wrap { animation: jump .6s cubic-bezier(.3,1.6,.5,1); }
 .pet .pet__sprout { transform-origin: 100px 34px; animation: sway 2.6s ease-in-out infinite; }

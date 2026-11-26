@@ -30,7 +30,9 @@
     const stat = (label, value, unit) => h("div.side-stat", h("span", label), h("strong", value, unit ? h("small", unit) : null));
     return h("section.side-profile", { "aria-label": "프로필" },
       h("div.side-profile__top",
-        h("div.char-slot.char-slot--sm", { "aria-label": "캐릭터 자리" }, "캐릭터"),
+        // 캐릭터 자리: 상점에서 산 프로필 이미지, 없으면 지금 학습메이트의 프로필 이미지
+        h("div.char-slot.char-slot--sm.has-avatar", { "aria-label": pet ? Pet.NAME : name },
+          pet || Progress.avatar ? h("img", { src: Progress.avatar ? Progress.ITEMS[Progress.avatar].img : Pet.avatar(), alt: "" }) : name.slice(0, 1).toUpperCase()),
         h("div.side-profile__who",
           h("p.side-profile__name", pet ? Pet.NAME : name),
           h("p.side-profile__sub", pet ? `${name}의 학습메이트` : "학습메이트 없이 공부 중")),
@@ -92,8 +94,8 @@
       const week = Streak.week(weekOffset);
       const first = week[0].date, last = week[6].date;
       title.textContent = weekOffset === 0 ? "이번 주" : `${first.getMonth() + 1}.${first.getDate()} – ${last.getMonth() + 1}.${last.getDate()}`;
-      days.replaceChildren(...week.map((d) => h("li.cal-day" + (d.today ? ".is-today" : "") + (d.on ? ".is-on" : "") + (d.future ? ".is-future" : ""), {
-        "aria-label": `${d.date.getMonth() + 1}월 ${d.date.getDate()}일 ${d.on ? "출석" : "미출석"}`,
+      days.replaceChildren(...week.map((d) => h("li.cal-day" + (d.today ? ".is-today" : "") + (d.on ? ".is-on" : "") + (d.frozen ? ".is-frozen" : "") + (d.future ? ".is-future" : ""), {
+        "aria-label": `${d.date.getMonth() + 1}월 ${d.date.getDate()}일 ${d.on ? "출석" : d.frozen ? "정지권" : "미출석"}`,
       },
         h("span.cal-day__wd", Streak.WEEKDAY[d.date.getDay()]),
         h("span.cal-day__dot", d.on ? icon("check", 16) : d.date.getDate()))));

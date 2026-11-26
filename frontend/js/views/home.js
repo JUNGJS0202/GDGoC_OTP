@@ -36,7 +36,7 @@
 
   function petCard() {
     const bubble = h("div.bubble", { "aria-live": "polite" });
-    const pet = h("button.pet", { "aria-label": "학습메이트 쓰다듬기" });
+    const pet = h("button.pet", { "aria-label": `${Pet.NAME} 쓰다듬기` });
     const fill = h("div.bond__fill");
     const lv = h("span.bond__lv");
     const renderBond = (v) => {
@@ -50,7 +50,7 @@
       h("div.pet-card__footer",
         h("span.pet-card__name", Pet.NAME),
         h("div.bond", h("span.bond__label", "친밀도"), h("div.bond__bar", fill), lv)));
-    let lines = ["헤헤, 간지러워!"];
+    let lines = Pet.lines("home.taps");
     function say(text, instant) {
       if (instant) { bubble.replaceChildren(...UI.inline(text)); return; }
       bubble.classList.add("is-changing");
@@ -79,10 +79,37 @@
       h("ol.streak__week",
         Streak.week(0).map((d) => {
           const wd = Streak.WEEKDAY[d.date.getDay()];
-          return h("li.streak__day" + (d.on ? ".is-on" : "") + (d.today ? ".is-today" : "") + (d.future ? ".is-future" : ""), {
-            "aria-label": `${wd}요일 ${d.on ? "출석" : "미출석"}`,
+          return h("li.streak__day" + (d.on ? ".is-on" : "") + (d.frozen ? ".is-frozen" : "") + (d.today ? ".is-today" : "") + (d.future ? ".is-future" : ""), {
+            "aria-label": `${wd}요일 ${d.on ? "출석" : d.frozen ? "정지권" : "미출석"}`,
           }, h("span.streak__dot", d.on ? icon("check", 14) : wd));
         })));
+  }
+
+  /** 출석 잔디 (최근 15주) + 포인트 · 스트릭 정지권 (js/progress.js). 진하기 = 그날 통과한 개념 수 */
+  const DOW = ["일", "월", "화", "수", "목", "금", "토"];
+  function grassCard() {
+    const cols = Progress.grass(15);
+    const months = cols.map((col, i) => {
+      const first = col.find((c) => c.day.endsWith("-01") || (i === 0 && c === col[0]));
+      return h("span.grass__m", first ? Number(first.day.slice(5, 7)) + "월" : "");
+    });
+    const cell = (c) => h("span.grass__c" + (c.future ? ".is-future" : c.frozen ? ".is-frozen" : ".l" + c.level), {
+      title: c.future ? "" : `${c.day} · ${c.frozen ? "정지권으로 쉼" : c.active ? `출석 · 통과 ${c.passed}개` : "쉼"}`,
+    });
+    return h("section.card.grass-card", { "aria-label": "출석 잔디" },
+      h("div.grass-card__head",
+        h("div.grass-streak", h("p", h("strong", "출석 잔디")),
+          Progress.freezes ? h("span.chip.chip--freeze", { title: "스트릭 정지권" }, "❄ " + Progress.freezes) : null),
+        h("a.points", { href: "#/shop", "aria-label": "상점 가기" }, h("strong", Progress.points.toLocaleString()), h("span", "P"), icon("arrow", 16))),
+      h("div.grass", { role: "img", "aria-label": "최근 15주 출석" },
+        h("div.grass__dow", DOW.map((d, i) => h("span", i % 2 ? d : ""))),
+        h("div.grass__body",
+          h("div.grass__months", months),
+          h("div.grass__cols", cols.map((col) => h("div.grass__col", col.map(cell)))))),
+      h("div.grass-card__foot",
+        h("span.grass__legend", "적음", [1, 2, 3, 4].map((l) => h("span.grass__c.l" + l)), "많음",
+          h("span.grass__c.is-frozen", { style: { marginLeft: "10px" } }), "정지권"),
+        h("span.form-hint", Progress.ATTENDANCE === "explain" ? "설명을 제출한 날이 출석이에요" : "앱을 연 날이 출석이에요")));
   }
 
   function stats(res) {
@@ -172,10 +199,10 @@
     const la = detail && detail.last_attempt;
     const greet = la && la.followup && la.round === 1
       ? la.followup.question
-      : busy ? "레슨 만드는 중이야. 조금만 기다려 줘!"
-      : job.status === "failed" ? "앗, 과제를 읽다가 문제가 생겼어…"
-      : next ? `오늘은 ${next.name} 같이 볼래?`
-      : "다 통과했어! 최고야 🎉";
+      : busy ? Pet.line("home.busy")
+      : job.status === "failed" ? Pet.line("home.failed")
+      : next ? Pet.line("home.next", { concept: next.name })
+      : Pet.line("home.allDone");
     return { job, res, byId, next, detail, busy, allDone, greet };
   }
 
@@ -196,28 +223,28 @@
   // ── 모바일 ──
   async function mobile(root, pet) {
     const hero = h("section.hero",
-      pet ? h("h1", "학습메이트에게", h("br"), "과제 설명해볼까?") : h("h1", "과제, 직접", h("br"), "설명해볼까?"),
+      pet ? h("h1", Pet.josa(Pet.NAME, "에게"), h("br"), "과제 설명해볼까?") : h("h1", "과제, 직접", h("br"), "설명해볼까?"),
       h("span.pill.pill--solid", "학습 중"));
     const pc = pet ? petCard() : null;
-    if (pc) pc.say("어떤 과제 가져왔어?", true);
+    if (pc) pc.say(Pet.line("home.noJob"), true);
     // 과제 올리기 카드는 데스크탑과 같은 것을 스트릭 아래에. 데이터를 받은 뒤에도 같은 요소를 다시 써서 입력 중인 코드가 유지된다
     const up = uploadCard();
-    UI.put(root, hero, pc ? pc.card : null, streakCard(), up, stats(null), h("div.skeleton.skeleton--card"));
+    UI.put(root, hero, pc ? pc.card : null, streakCard(), grassCard(), up, stats(null), h("div.skeleton.skeleton--card"));
 
     const d = await load();
     hero.lastChild.textContent = heroPill(d);
     if (!d.job) {
-      UI.replace(root, hero, pc ? pc.card : null, streakCard(), up, stats(null), emptyAssignment());
-      pc && pc.say("과제를 올려주면 같이 공부하자!", true);
-      pc && pc.setLines(["과제 기다리는 중~", "파이썬이면 다 좋아!", "헤헤, 간지러워!"]);
+      UI.replace(root, hero, pc ? pc.card : null, streakCard(), grassCard(), up, stats(null), emptyAssignment());
+      pc && pc.say(Pet.line("home.empty"), true);
+      pc && pc.setLines(Pet.lines("home.emptyTaps"));
       return;
     }
     const { job, res, next, detail, busy, greet } = d;
-    UI.replace(root, hero, pc ? pc.card : null, streakCard(), up, stats(res), assignment(job, res), cta(job, next, detail && detail.task, pet));
+    UI.replace(root, hero, pc ? pc.card : null, streakCard(), grassCard(), up, stats(res), assignment(job, res), cta(job, next, detail && detail.task, pet));
 
     if (pc) {
       pc.say(greet, true);
-      pc.setLines(["헤헤, 간지러워!", "설명 들을 준비 됐어!", next ? `${next.name} 나한테 알려줘~` : "복습도 같이 하자!", "같이 하면 금방이야!", greet]);
+      pc.setLines([...Pet.lines("home.taps"), next ? Pet.line("home.tapNext", { concept: next.name }) : Pet.line("home.tapReview"), greet]);
       if (busy) Pet.mood(pc.card.querySelector(".pet"), "think");
     }
     if (busy) return watch(job);
@@ -231,19 +258,27 @@
       if (d.next) {
         href = `#/job/${jid}/c/${encodeURIComponent(d.next.id)}`;
         prompt = d.detail && d.detail.task ? ["“", UI.inline(d.detail.task), "”"] : `${d.next.name} 설명하기`;
-        label = pet ? "학습메이트에게 설명하기" : "설명하기";
+        label = pet ? `${Pet.josa(Pet.NAME, "에게")} 설명하기` : "설명하기";
       } else {
         href = `#/job/${jid}/results`;
         prompt = d.busy ? "레슨이 준비되면 바로 시작할 수 있어요." : "모든 개념을 통과했어요! 복습 목록을 볼까요?";
         label = "결과 보기";
       }
     }
-    const hi = !d ? "어떤 과제 가져왔어?" : !d.job ? "과제를 올려주면 같이 공부하자!" : d.greet;
+    const hi = !d ? Pet.line("home.noJob") : !d.job ? Pet.line("home.empty") : d.greet;
+    // 캐릭터 자리: 지금 학습메이트 (쓰다듬기 가능)
+    let slot = null;
+    if (pet) {
+      const mate = h("button.pet", { type: "button", "aria-label": `${Pet.NAME} 쓰다듬기` });
+      Pet.mount(mate, { onPet: () => { if (window.Bond) Bond.add(1); API.event("pet_tap", { payload: { where: "desk_hero" } }); } });
+      if (d && d.busy) Pet.mood(mate, "think");
+      slot = h("div.char-slot.has-mate", mate);
+    }
     return h("section.dh-hero",
-      pet ? h("div.char-slot", { role: "img", "aria-label": "캐릭터 자리" }, h("span", "캐릭터 자리")) : null,
+      slot,
       h("div.dh-hero__text",
         h("p.dh-hero__hi", pet ? UI.inline(hi) : "안녕하세요,"),
-        h("h1", pet ? "학습메이트에게 과제 설명해볼까?" : "과제, 직접 설명해볼까?"),
+        h("h1", pet ? `${Pet.josa(Pet.NAME, "에게")} 과제 설명해볼까?` : "과제, 직접 설명해볼까?"),
         h("a.dh-bar", { href, "aria-label": label },
           h("span.dh-bar__text", prompt),
           h("span.dh-bar__btn", icon("arrow", 22)))));

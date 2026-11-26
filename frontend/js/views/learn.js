@@ -274,18 +274,19 @@
     }
 
     function writeView(prefill = "") {
-      const t = talk(ctx, ctx.pet ? `${Pet.NAME}의 질문` : "설명 과제", d.task);
-      const area = UI.textarea({ placeholder: ctx.pet ? `${Pet.NAME}에게 내 말로 설명해 주세요` : "내 말로 설명해 보세요", max: MAX_EXPLAIN, rows: 5, value: prefill, label: "설명" });
-      const send = h("button.btn.btn--primary", { type: "button" }, ctx.pet ? "설명 들려주기" : "제출하기", icon("send", 18));
+      const t = talk(ctx, ctx.pet ? Pet.line("learn.taskTitle") : "설명 과제", d.task);
+      const area = UI.textarea({ placeholder: ctx.pet ? Pet.line("learn.placeholder") : "내 말로 설명해 보세요", max: MAX_EXPLAIN, rows: 5, value: prefill, label: "설명" });
+      const send = h("button.btn.btn--primary", { type: "button" }, ctx.pet ? Pet.line("learn.send") : "제출하기", icon("send", 18));
       const meta = h("p.explain__meta", `채점 기준 ${d.n_points}개 · ${job.pass_threshold}점 이상이면 통과`);
       send.onclick = async () => {
         const text = area.ta.value.trim();
         if (!text) return UI.toast("설명을 입력해 주세요.");
-        if (ctx.pet) { Pet.mood(t.face, "think"); t.setText("음… 잘 듣고 있어. 생각 중이야!"); }
+        if (ctx.pet) { Pet.mood(t.face, "think"); t.setText(Pet.line("learn.listening")); }
         area.ta.disabled = true;
         await UI.busy(send, "채점 중…", async () => {
           try {
             const a = await API.concept.explain(id, cid, text);
+            Progress.markActive();   // 출석 (Progress.ATTENDANCE = "explain": 설명을 제출한 날)
             API.event("explain_submit", { job_id: id, concept_id: cid, payload: { score: a.score, passed: a.passed, len: text.length } });
             showAttempt(a, true);
           } catch (e) {
@@ -300,7 +301,7 @@
     }
 
     function followupView(a) {
-      const t = talk(ctx, ctx.pet ? `${Pet.NAME}가 하나 더 궁금해해요` : "추가 질문", a.followup.question);
+      const t = talk(ctx, ctx.pet ? Pet.line("learn.followTitle") : "추가 질문", a.followup.question);
       const area = UI.textarea({ placeholder: "추가 질문에 답해 주세요", max: MAX_EXPLAIN, rows: 3, label: "추가 답변" });
       const send = h("button.btn.btn--primary", { type: "button" }, "답하기", icon("send", 18));
       const skip = h("button.btn.btn--text", { type: "button" }, "건너뛰기");
@@ -313,6 +314,7 @@
         await UI.busy(send, "다시 채점 중…", async () => {
           try {
             const a2 = await API.concept.followup(id, cid, text);
+            Progress.markActive();
             API.event("followup_submit", { job_id: id, concept_id: cid, payload: { score: a2.score, passed: a2.passed } });
             showAttempt(a2, true);
           } catch (e) {
@@ -325,10 +327,20 @@
       return card;
     }
 
+    function rewardCard(g) {
+      if (!g.completion) setTimeout(() => UI.toast(g.capped ? "오늘 받을 수 있는 보상을 다 받았어요 (개념 30개)" : `+${g.points.toLocaleString()}P`), ctx.pet ? 1600 : 0);
+      return h("div.card.reward",
+        h("div.reward__head", h("span.reward__coin", { "aria-hidden": "true" }, "P"),
+          h("p", h("strong", g.capped ? "0" : "+" + g.points.toLocaleString()), "P 받았어요"),
+          g.completion ? h("span.chip.chip--strong", `완주 +${g.completion.points.toLocaleString()}P`) : null),
+        h("p.reward__why", g.capped ? "오늘 받을 수 있는 보상 30개를 다 받았어요. 내일 또 만나요!" : Reward.describe(g.factors)),
+        h("p.reward__total", `보유 ${Progress.points.toLocaleString()}P · 연속 ${g.streakDays}일`, h("a", { href: "#/shop" }, "상점 가기")));
+    }
+
     function showAttempt(a, fresh) {
       const nodes = [];
       if (ctx.pet && fresh) {
-        const t = talk(ctx, Pet.NAME, a.passed ? "와, 이제 알겠어! 고마워 🎉" : a.followup && a.round === 1 ? "거의 다 왔어! 하나만 더 물어볼게." : "음… 조금 헷갈려. 한 번 더 설명해 줄래?",
+        const t = talk(ctx, Pet.NAME, Pet.line(a.passed ? "learn.passed" : a.followup && a.round === 1 ? "learn.almost" : "learn.confused"),
           { mood: a.passed ? "happy" : "sad" });
         nodes.push(h("div.react", t.el));
         if (a.passed) {
@@ -337,9 +349,17 @@
             passedSet.add(id + "/" + cid);
             store.set("otp.passed", [...passedSet].slice(-300));
             window.Bond && Bond.add(3);
-            UI.toast(`친밀도 +3 · ${Pet.NAME}가 기뻐해요`);
+            UI.toast(Pet.line("learn.bond"));
           }
         }
+      }
+      // 보상: 통과한 개념마다 한 번 (학습메이트 없이 쓰는 사용자도 받음). 계산은 js/reward.js, 기록은 js/progress.js
+      if (fresh && a.passed) {
+        const g = Progress.grantBundle({ job: id, cid, goal: job.goal, concept: c, tryNo: a.try_no,
+                                        conceptIds: ordered.filter((x) => x.status !== "failed").map((x) => x.id) });
+        if (g) nodes.push(rewardCard(g));
+        // 과제 완주(모든 개념 첫 통과): 축하 카드 (js/celebrate.js). 값은 Celebrate.data — 백엔드 API가 생기면 거기만 바꿈
+        if (g && g.completion) setTimeout(() => Celebrate.show(Celebrate.data(job, g, ctx)), ctx.pet ? 1200 : 400);
       }
       nodes.push(resultCard(a, src, job.pass_threshold));
       if (a.followup && a.round === 1) nodes.push(followupView(a));

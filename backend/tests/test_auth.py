@@ -46,25 +46,38 @@ def test_signup_login_logout(anon):
     assert c.get("/api/auth/me").json()["username"] == "alice"
 
 
-def test_change_password(db_url):
+def test_change_password(anon):
     """프로필 비밀번호 재설정: 지금 비밀번호 확인 · 규칙 · 같은 비밀번호 거절, 바꾸면 다른 기기 로그인은 끊김."""
-    from fastapi.testclient import TestClient
-    from app.main import app
-    with TestClient(app) as a, TestClient(app) as b:
-        a.post("/api/auth/signup", json={"username": "paula", "password": PASSWORD})
-        b.post("/api/auth/login", json={"username": "paula", "password": PASSWORD})    # 다른 기기
-        url = "/api/auth/password"
-        r = a.post(url, json={"current_password": "wrong-one", "new_password": "brand-new-pw"})
-        assert r.status_code == 400 and r.json()["error"]["field"] == "current_password"
-        r = a.post(url, json={"current_password": PASSWORD, "new_password": "short"})
-        assert r.status_code == 400 and r.json()["error"]["field"] == "new_password"
-        r = a.post(url, json={"current_password": PASSWORD, "new_password": PASSWORD})
-        assert r.status_code == 400 and r.json()["error"]["code"] == "E_SAME_PASSWORD"
-        assert a.post(url, json={"current_password": PASSWORD, "new_password": "brand-new-pw"}).json()["ok"]
-        assert a.get("/api/auth/me").status_code == 200        # 바꾼 기기는 그대로
-        assert b.get("/api/auth/me").status_code == 401        # 다른 기기는 로그아웃
-        assert b.post("/api/auth/login", json={"username": "paula", "password": PASSWORD}).status_code == 401
-        assert b.post("/api/auth/login", json={"username": "paula", "password": "brand-new-pw"}).status_code == 200
+    # 앱(lifespan)은 프로세스에 하나라 TestClient를 둘 띄우면 DB 풀이 다른 이벤트 루프에 묶인다.
+    # 클라이언트 하나에서 쿠키만 바꿔 "기기 A / 기기 B"를 흉내 낸다
+    c = anon
+    c.post("/api/auth/signup", json={"username": "paula", "password": PASSWORD})
+    dev_a = c.cookies.get("otp_session")
+    c.cookies.clear()
+    c.post("/api/auth/login", json={"username": "paula", "password": PASSWORD})     # 다른 기기
+    dev_b = c.cookies.get("otp_session")
+    assert dev_a and dev_b and dev_a != dev_b
+
+    def use(token):
+        c.cookies.clear()
+        c.cookies.set("otp_session", token)
+
+    use(dev_a)
+    url = "/api/auth/password"
+    r = c.post(url, json={"current_password": "wrong-one", "new_password": "brand-new-pw"})
+    assert r.status_code == 400 and r.json()["error"]["field"] == "current_password"
+    r = c.post(url, json={"current_password": PASSWORD, "new_password": "short"})
+    assert r.status_code == 400 and r.json()["error"]["field"] == "new_password"
+    r = c.post(url, json={"current_password": PASSWORD, "new_password": PASSWORD})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "E_SAME_PASSWORD"
+    assert c.post(url, json={"current_password": PASSWORD, "new_password": "brand-new-pw"}).json()["ok"]
+    assert c.get("/api/auth/me").status_code == 200        # 바꾼 기기는 그대로
+
+    use(dev_b)
+    assert c.get("/api/auth/me").status_code == 401        # 다른 기기는 로그아웃
+    c.cookies.clear()
+    assert c.post("/api/auth/login", json={"username": "paula", "password": PASSWORD}).status_code == 401
+    assert c.post("/api/auth/login", json={"username": "paula", "password": "brand-new-pw"}).status_code == 200
 
 
 def test_password_is_hashed_and_session_token_not_stored(anon):

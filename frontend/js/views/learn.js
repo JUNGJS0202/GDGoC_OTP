@@ -328,8 +328,7 @@
     }
 
     function rewardCard(g) {
-      setTimeout(() => UI.toast(g.capped ? "오늘 받을 수 있는 보상을 다 받았어요 (개념 30개)" : `+${g.points.toLocaleString()}P` +
-        (g.completion ? ` · 완주 보너스 +${g.completion.points.toLocaleString()}P` : "")), ctx.pet ? 1600 : 0);
+      if (!g.completion) setTimeout(() => UI.toast(g.capped ? "오늘 받을 수 있는 보상을 다 받았어요 (개념 30개)" : `+${g.points.toLocaleString()}P`), ctx.pet ? 1600 : 0);
       return h("div.card.reward",
         h("div.reward__head", h("span.reward__coin", { "aria-hidden": "true" }, "P"),
           h("p", h("strong", g.capped ? "0" : "+" + g.points.toLocaleString()), "P 받았어요"),
@@ -359,6 +358,8 @@
         const g = Progress.grantBundle({ job: id, cid, goal: job.goal, concept: c, tryNo: a.try_no,
                                         conceptIds: ordered.filter((x) => x.status !== "failed").map((x) => x.id) });
         if (g) nodes.push(rewardCard(g));
+        // 과제 완주(모든 개념 첫 통과): 축하 카드 (js/celebrate.js). 값은 Celebrate.data — 백엔드 API가 생기면 거기만 바꿈
+        if (g && g.completion) setTimeout(() => Celebrate.show(Celebrate.data(job, g, ctx)), ctx.pet ? 1200 : 400);
       }
       nodes.push(resultCard(a, src, job.pass_threshold));
       if (a.followup && a.round === 1) nodes.push(followupView(a));

@@ -1,0 +1,65 @@
+/* 완주 축하 카드 (js/celebrate.js). 그림자·색은 tokens.css 변수 */
+.cele { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; }
+.cele__backdrop { position: absolute; inset: 0; background: rgba(16, 20, 34, .66); backdrop-filter: blur(2px); animation: cele-fade .25s ease both; }
+.cele__confetti { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+body.cele-open { overflow: hidden; }
+
+.cele__card {
+  position: relative; z-index: 1; width: min(380px, 100%); padding: 84px 22px 20px; margin-top: 60px; border-radius: var(--r-card);
+  background: var(--c-surface); box-shadow: 0 20px 60px rgba(20, 24, 40, .35); text-align: center; outline: none;
+  animation: cele-pop .32s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+.cele__card:focus-visible { box-shadow: 0 20px 60px rgba(20, 24, 40, .35), 0 0 0 3px var(--c-primary); }
+.cele__x {
+  position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; border: 0; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; color: var(--c-ink-sub); background: var(--c-bg); box-shadow: var(--nm-raised-sm);
+}
+/* 학습메이트: 카드 위로 폴짝 */
+.cele__mate { position: absolute; left: 50%; top: -92px; width: 150px; height: 150px; margin-left: -75px; animation: cele-hop .7s .15s cubic-bezier(.3, 1.5, .5, 1) both; }
+.cele__mate svg { width: 100%; height: 100%; overflow: visible; }
+.cele__trophy { display: grid; place-items: center; width: 100%; height: 100%; font-size: 84px; }
+.cele__kicker { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: .08em; color: var(--c-primary); }
+.cele__card h2 { margin: 4px 0 10px; font-size: 21px; line-height: 1.35; font-weight: 800; word-break: keep-all; }
+.cele__earned { margin: 0; font-size: 15px; color: var(--c-ink-sub); }
+.cele__earned b { display: block; margin-top: 2px; font-size: 40px; font-weight: 900; color: #b7791f; letter-spacing: -0.02em; }
+.cele__earned b strong { font-weight: 900; }
+.cele__bonus { margin: 6px 0 0; font-size: 14.5px; color: var(--c-ink-sub); opacity: 0; transform: translateY(6px); transition: opacity .25s, transform .25s; }
+.cele__bonus.is-in { opacity: 1; transform: none; }
+.cele__bonus b { color: var(--c-primary); font-weight: 800; }
+
+/* 아래 요약 바: 지갑 + 친밀도 */
+.cele__summary { display: flex; align-items: center; gap: 12px; margin: 18px 0 14px; padding: 12px 14px; border-radius: 18px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); }
+.cele__wallet { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 800; color: #8a5a10; }
+.cele__wallet.is-bump { animation: cele-bump .3s ease; }
+.cele__bond { flex: 1; display: flex; align-items: center; gap: 6px; position: relative; min-width: 0; }
+.cele__bond-label { font-size: 12px; color: var(--c-ink-mute); }
+.cele__bond-bar { flex: 1; height: 9px; border-radius: 999px; background: var(--c-surface); box-shadow: var(--nm-inset-sm); overflow: hidden; }
+.cele__bond-fill { height: 100%; width: 0; border-radius: inherit; background: var(--c-primary); }
+.cele__bond-fill.is-anim { transition: width .6s cubic-bezier(.3, .7, .3, 1); }
+.cele__lv { font-size: 12px; font-weight: 800; color: var(--c-primary); }
+.cele__lvup { position: absolute; right: 0; top: -26px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 900; color: #fff; background: #e8544e; animation: cele-pop .35s cubic-bezier(.34, 1.56, .64, 1) both; }
+.cele__btns { display: flex; gap: 8px; }
+.cele__btns .btn { flex: 1; justify-content: center; }
+
+/* 동전 (날아가는 것은 body 기준 fixed, 지갑 옆은 그대로) */
+.cele__coin {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 900; color: #fff;
+  background: radial-gradient(circle at 35% 30%, #ffd978, #e0a42b); box-shadow: 0 2px 6px rgba(224, 164, 43, .45);
+}
+.cele > .cele__coin { position: fixed; left: -13px; top: -13px; z-index: 3; pointer-events: none; }
+
+.cele.is-closing .cele__card { animation: cele-out .18s ease both; }
+.cele.is-closing .cele__backdrop { animation: cele-fade .18s ease reverse both; }
+
+@keyframes cele-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cele-pop { 0% { transform: scale(.7); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes cele-out { to { transform: scale(.94); opacity: 0; } }
+@keyframes cele-hop { 0% { transform: translateY(60px) scale(.7); opacity: 0; } 60% { transform: translateY(-18px) scale(1.05); opacity: 1; } 100% { transform: none; opacity: 1; } }
+@keyframes cele-bump { 0%, 100% { transform: none; } 30% { transform: scale(1.18) rotate(-6deg); } 60% { transform: scale(1.05) rotate(4deg); } }
+
+/* 움직임 줄이기: 카드만 (색종이 · 동전 · 튕김 없음) */
+.cele.is-reduced .cele__card, .cele.is-reduced .cele__mate, .cele.is-reduced .cele__backdrop, .cele.is-reduced .cele__lvup { animation: none; }
+.cele.is-reduced .cele__bonus { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .cele__card, .cele__mate, .cele__backdrop, .cele__lvup, .cele__wallet.is-bump { animation: none !important; }
+}

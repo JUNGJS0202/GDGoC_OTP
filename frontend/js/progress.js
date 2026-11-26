@@ -202,6 +202,15 @@
       }
       return max;
     }
+    /** 과제 하나에서 얻은 것: {bundles: 번들 보상 합, count: 보상 받은 개념 수, completion: 완주 보너스(없으면 0)} — 완주 축하 카드용 */
+    function jobSummary(job) {
+      const es = state.ledger.filter((e) => e.job === job);
+      return {
+        bundles: es.filter((e) => e.type === "bundle").reduce((a, e) => a + (e.points || 0), 0),
+        count: Object.keys(state.rewarded).filter((k) => k.startsWith(job + "/")).length,
+        completion: es.filter((e) => e.type === "completion").reduce((a, e) => a + (e.points || 0), 0),
+      };
+    }
     /** 날짜 하나의 기록 {active, frozen, passed} */
     const dayInfo = (d) => ({ active: false, frozen: false, passed: 0, ...(state.days[d] || {}) });
 
@@ -214,7 +223,7 @@
     }
 
     return {
-      ITEMS, ATTENDANCE, today, markActive, streak, best, dayInfo, settle, grantBundle, grantReport, buy, equip, grass, setAvatar,
+      ITEMS, ATTENDANCE, today, markActive, streak, best, dayInfo, jobSummary, settle, grantBundle, grantReport, buy, equip, grass, setAvatar,
       /** 로그인 사용자가 바뀐 뒤 (store 범위가 바뀜) 그 사용자의 기록을 다시 읽는다 */
       reload() { load(); return this; },
       get avatar() { return state.avatar; },

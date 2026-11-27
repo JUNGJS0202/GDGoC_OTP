@@ -73,7 +73,7 @@ def test_flow_explain_followup_results(client):
 
     r = c.get(f"/api/jobs/{jid}/results").json()
     assert r["n_attempted"] == 1 and r["concepts"][0]["try_no"] == 2 and r["concepts"][0]["review"]
-    assert r["threshold"] == 85 and cid in r["weak"]
+    assert r["threshold"] == 80 and cid in r["weak"]
     assert c.get("/api/jobs").json()[0]["job_id"] == jid
     assert c.post("/api/events", json={"type": "tab_hidden"}).json()["ok"]
 

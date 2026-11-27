@@ -241,7 +241,7 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
 | 줄 범위 | `[start, end]`, 1부터, 양 끝 포함. 정규화된 원문(`Source.lines`) 기준 |
 | job 상태 | `queued → validating → parsing → chunking → extracting → generating → ready` / `failed` |
 | 번들 상태 | `pending → generating → ok` / `→ regenerating → ok` / `failed` |
-| 학습 목표 `goal` | `flow`(흐름만 이해, 50점) / `explain`(설명할 수 있게, 70점, 기본) / `exam`(시험 대비, 85점) |
+| 학습 목표 `goal` | `flow`(흐름만 이해, 50점) / `explain`(설명할 수 있게, 65점, 기본) / `exam`(시험 대비, 80점) — ai-1.5.0 전에는 50/70/85 |
 | 학습 범위 `scope` | `solve`(과제 해결에 필요한 것만) / `full`(파일 전체, 함수 기본값) |
 | 개념 종류 `kind` | `todo`(구현 필요) / `done`(구현됨) / `theory`(마크다운 셀 등 이론) |
 | 개념 역할 `role` | solve만: `task`(풀 TODO, kind는 항상 `todo`) / `prereq`(선행 개념). full이면 `null` |
@@ -266,7 +266,9 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
 | `E_INTERNAL` | 전체 | 예상 못 한 오류 (`error_message`에 traceback) |
 
 ### 점수와 통과 기준
-- 개념 점수 = 포인트 평균 × 100 − 힌트 1회당 10점(최저 0). `compute_score(points, hints_used)`
+- 개념 점수 = (핵심 포인트 평균 × 0.9 + 디테일 포인트 평균 × 0.1) × 100 − 힌트 1회당 10점(최저 0). `compute_score(points, hints_used)`
+  - met = 1, partial = 0.5, missing = 0. 비중은 `config.CORE_SHARE`(ai-1.5.0, 근거는 아래 "ai_patch" 절).
+  - 루브릭에 `core` 표시가 없거나(예전 번들) 한쪽 묶음이 비면 예전처럼 포인트 평균 × 100.
 - 최종 점수 = 추가 질문 후 2차 채점이 있으면 그것(`merge_rounds`로 합친 것), 없으면 1차.
 - 통과 = 학습 목표별 기준 이상 (`passed(score, goal)`). 채점 프롬프트의 엄격도도 목표에 따라 바뀝니다.
 - 약점 개념 = 통과 기준 미달 또는 `missing` 포인트가 있는 개념.
@@ -350,10 +352,10 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
     "concept_id": "c2",
     "task": "`word_freq`를 어떻게 구현할지 설명해 보세요 — 무엇을 계산하고, 입출력은 어떻고, 어떤 단계로 풀며, 무엇을 조심할지.",
     "points": [
-      {"id": "p1", "category": "requirement", "lines": [16, 18], "text": "단어별 등장 횟수를 담은 딕셔너리를 반환해야 한다는 요구사항을 파악한다."},
-      {"id": "p2", "category": "io",          "lines": [16, 18], "text": "입력은 str 리스트, 출력은 dict[str, int]이며 빈 입력 시 빈 딕셔너리를 반환한다."},
-      {"id": "p3", "category": "steps",       "lines": [16, 18], "text": "Counter(words) 또는 dict.get 패턴으로 순회하며 센다."},
-      {"id": "p4", "category": "caution",     "lines": [16, 18], "text": "없는 키 접근 시 KeyError를 피하는 방법을 언급한다."}
+      {"id": "p1", "category": "requirement", "lines": [16, 18], "text": "단어별 등장 횟수를 담은 딕셔너리를 반환해야 한다는 요구사항을 파악한다.", "core": true},
+      {"id": "p2", "category": "io",          "lines": [16, 18], "text": "입력은 str 리스트, 출력은 dict[str, int]이며 빈 입력 시 빈 딕셔너리를 반환한다.", "core": false},
+      {"id": "p3", "category": "steps",       "lines": [16, 18], "text": "Counter(words) 또는 dict.get 패턴으로 순회하며 센다.", "core": true},
+      {"id": "p4", "category": "caution",     "lines": [16, 18], "text": "없는 키 접근 시 KeyError를 피하는 방법을 언급한다.", "core": false}
     ],
     "misconceptions": ["반환값을 [(word, count), ...] 리스트로 만드는 경우"]
   },
@@ -370,6 +372,7 @@ AI 함수는 Python `dict`/`list`를 주고받습니다. 모델 정의(필드·�
 | `lesson.blocks[]` | 레슨 본문. 블록 타입은 아래 표 |
 | `rubric.task` | 설명하기 화면에 보여 줄 과제 문구 |
 | `rubric.points[]` | 채점 기준. **채점 전까지 화면에 숨김**(힌트로 공개되는 경우 제외) |
+| `rubric.points[].core` | ai-1.5.0. `true` = 핵심(무엇을 하는지·중심 원리), `false` = 디테일. 루브릭마다 1~2개, 포인트 수의 절반 이하(`validate.fix_core`가 맞춤: 없으면 p1, 많으면 앞에서부터 자름) |
 | `rubric.misconceptions` | 흔한 오해. 학생이 이걸 말하면 채점 결과의 오해 목록에 들어감 |
 | `hints[]` | todo 개념의 단계별 힌트(task는 3개). 다른 개념은 `[]` |
 | 실패 시 | `(None, ["루브릭 포인트가 레슨 범위와 겹치지 않음", …], 3)` → 번들 `failed`, `fail_reason` |
@@ -396,10 +399,10 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 
 ```json
 [
-  {"id": "p1", "result": "met",     "reason": "'단어마다 몇 번 나왔는지 세서 딕셔너리로 돌려준다'고 정확히 설명함"},
-  {"id": "p2", "result": "partial", "reason": "출력이 딕셔너리라고만 했고 빈 입력 처리는 언급하지 않음"},
-  {"id": "p3", "result": "met",     "reason": "Counter로 한 번에 센다고 설명함"},
-  {"id": "p4", "result": "missing", "reason": "주의할 점을 언급하지 않음"}
+  {"id": "p1", "result": "met",     "core": true,  "reason": "'단어마다 몇 번 나왔는지 세서 딕셔너리로 돌려준다'고 정확히 설명함"},
+  {"id": "p2", "result": "partial", "core": false, "reason": "출력이 딕셔너리라고만 했고 빈 입력 처리는 언급하지 않음"},
+  {"id": "p3", "result": "met",     "core": true,  "reason": "Counter로 한 번에 센다고 설명함"},
+  {"id": "p4", "result": "missing", "core": false, "reason": "주의할 점을 언급하지 않음"}
 ]
 ```
 
@@ -407,6 +410,7 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | --- | --- |
 | `id` | 루브릭 포인트 id. 루브릭 포인트와 1:1(빠진 포인트는 `missing`으로 채움) |
 | `result` | `met` / `partial` / `missing` |
+| `core` | ai-1.5.0. 루브릭 포인트의 `core`를 그대로 옮긴 값(점수 배점용). 예전 루브릭이면 없음 |
 | `reason` | 판정 근거 한 문장(학생 표현 인용) |
 | 흡수 내역 | 채점 출력 보정 내역(`id_by_position`, `code_only_cap` 등, 디버깅용) |
 | 오해 | 학생이 말한 흔한 오해 목록 |
@@ -490,7 +494,7 @@ LLM이 만든 텍스트는 화면에서 `innerHTML`로 직접 넣지 않습니�
 | `concepts[].summary` | `concepts[].summary` | 같음 |
 | `concepts[].explain_task.prompt` | `bundles[cid].rubric.task` | **번들이 `ok`일 때만 있음**. 생성 중·실패 개념은 없음 |
 | `grades[].score` (0~1, 화면에서 ×100) | `compute_score(...)` (0~100, 힌트 감점 포함) | 화면에서 ×100 하지 않음 |
-| `grades[].passed` | `passed(score, goal)` | 기준은 학습 목표별 50/70/85 |
+| `grades[].passed` | `passed(score, goal)` | 기준은 학습 목표별 50/65/80 (ai-1.5.0) |
 | `grades[].follow_up` | `make_followup(...)` | 전부 met이면 없음(`null`) |
 | `grades[].feedback` | `make_feedback(...)` | |
 | `grades[].attempt`, `generation.schema_version` | 없음 | `attempt`는 백엔드가 셈. `schema_version`은 쓰지 않음 |
@@ -1184,3 +1188,52 @@ v3 첫 단계(브랜치 `ai_v3`). 학생이 레슨·답·채점에 이의를 낼
   - 답안당 $0.0054 / $0.0058 / $0.0126, 시간 7.7 / 12.1 / 21.6초.
   - high는 더 낫지 않아 점검 기본값은 medium을 권장합니다.
 - **압박 점검 세트(확신에 찬 말투 18개, GPT medium):** 17/18로 v3-0b 관문(≥ 17)을 통과했습니다. 놓친 1건은 지적 글 자체에 틀린 부분이 있는 사례입니다.
+
+## ai_patch: 통과 기준 낮춤 · 핵심/디테일 배점 (ai-1.5.0)
+
+실사용 피드백 "기준이 너무 빡빡하다"를 반영했습니다. 규약은 필드 추가만입니다(`RubricPoint.core`, `PointGrade.core`). 자세한 표는 목업 `ai_patch_test.md`입니다.
+
+### 바뀐 것
+
+| 무엇 | 전 | 후 | 코드 |
+| --- | --- | --- | --- |
+| 통과 기준 (흐름/설명/시험) | 50 / 70 / 85 | **50 / 65 / 80** | [config.py](otp_ai/config.py) `PASS_THRESHOLD` |
+| 루브릭 포인트 | 모두 같은 무게 | 번들 생성 때 LLM이 `core`(핵심 1~2개, 절반 이하)를 표시 | [prompts.py](otp_ai/prompts.py) `CORE_RULE`, [validate.py](otp_ai/validate.py) `fix_core` |
+| 점수 | 포인트 평균 × 100 | 핵심 묶음 평균 × **0.9** + 디테일 묶음 평균 × 0.1 (× 100, 힌트 감점은 그대로) | [grading.py](otp_ai/grading.py) `base_score`, `config.CORE_SHARE` |
+| 추가 질문 고르기 | missing → partial | 핵심 missing → 핵심 partial → 디테일 missing → 디테일 partial | [grading.py](otp_ai/grading.py) `pick_followup_point` |
+
+- `core`는 채점 결과(`normalize_grade`)에도 옮겨 적으므로 백엔드는 `compute_score(points, hints)`를 그대로 부르면 됩니다.
+- 예전 번들(루브릭에 `core` 없음)은 예전처럼 동등 배점입니다. 다시 만들 필요는 없지만, 새 배점을 쓰려면 번들을 새로 만들어야 합니다.
+
+### 비율을 정한 방법
+
+목표 기준(기대 통과):
+
+| 학생 설명 유형 | 흐름 | 설명 | 시험 |
+| --- | --- | --- | --- |
+| 핵심 + 디테일 전부 (`full`) · 핵심 + 적절한 디테일 (`adequate`) | 통과 | 통과 | 통과 |
+| 핵심 + 디테일 1개 (`thin`) · 핵심만 정확히 (`core_only`) · 핵심 일부 빠짐 + 디테일 2개 (`core_gap`) | 통과 | 통과 | 탈락 |
+| 핵심만, 두루뭉술 (`core_vague`) | 통과 | 탈락 | 탈락 |
+| 디테일만 맞음 / 디테일만, 틀림 (`detail_only` / `detail_wrong`) · 핵심을 틀림 (`core_wrong`) | 탈락 | 탈락 | 탈락 |
+
+- 11개 분야 35개 개념(코드 설명 8, 코드 과제 4, 글 문제 6, 증명 3, 데이터·실험·읽기·사례·설계·기획서·외국어 각 2)에 대해 목표 3개마다 번들을 만들고, 유형 9개의 학생 설명을 만들어 채점했습니다(로컬 LLM).
+- 채점 결과(포인트별 met/partial/missing)는 비율과 무관하므로, 같은 채점 결과에 비율 0.50~1.00(0.025 간격)을 대입해 기대와 맞는 비율(유형 × 목표 칸 평균, macro)을 비교했습니다.
+- 표본 2회(분야별 층화, 각 12개 개념 × 27칸)에서 최적 구간이 같아 3회차는 생략하고 전수(35개 × 27 = 945칸)를 새로 채점했습니다.
+
+| 실행 | 지금 (동등, 50/70/85) | 동등 + 50/65/80 | 핵심/디테일 최적 | 최적 비중 |
+| --- | --- | --- | --- | --- |
+| 로컬 표본 1 (324칸) | 0.744 | 0.744 | 0.772 | 0.875~1.0 |
+| 로컬 표본 2 (324칸) | 0.756 | 0.772 | 0.787 | 0.875~0.975 |
+| **로컬 전수 (945칸)** | 0.764 | 0.769 | **0.787** | **0.875~0.975** |
+| GPT-6.1 Terra (6개 개념, 162칸) | 0.747 | 0.753 | 0.809 | 0.875~0.975 |
+
+- 세 실행 모두 0.875~0.975에서 같은 최고값이라 그 안쪽인 0.9를 골랐습니다. 이 구간 안에서는 통과 판정이 한 칸도 달라지지 않았습니다.
+- 전수 기준 잘못 탈락 147 → 95, 잘못 통과 76 → 106. 빡빡하다는 불만 쪽(잘못 탈락)이 1/3 줄고, 대신 디테일만 말한 설명이 흐름 목표를 통과하는 일이 늘었습니다(`detail_only` 흐름 탈락 13/35만 맞음).
+- partial 값을 0.4·0.6으로 바꿔도 최고 macro는 0.79 안팎으로 비슷합니다.
+- 시험 목표는 채점 엄격도가 높아 핵심도 partial이 잦습니다. 그래서 `full`도 시험 통과가 27/35(GPT 3/6)입니다. 통과 기준보다 시험 채점 프롬프트의 엄격도가 다음 조정 대상입니다.
+- 분야별로는 사례(0.63)·읽기(0.63)·설계(0.70)가 낮습니다. 이 분야는 학생 설명 데이터 자체가 유형과 덜 맞는 경우(예: `detail_only`에 사실상 핵심이 들어감)가 섞여 있습니다.
+
+### 배포·화면 할 일
+
+- 백엔드: `RubricPoint.core`·`PointGrade.core`를 저장·전달만 하면 됩니다(점수 계산은 `compute_score`).
+- 프론트: 통과 기준 숫자는 이 브랜치에서 50/65/80으로 바꿨습니다(`js/ui.js` `threshold`, `js/views/upload.js` 목표 카드, `js/mock.js` `THRESHOLD`, frontend·backend README).

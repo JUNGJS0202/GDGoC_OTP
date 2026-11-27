@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal, Protocol, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "ai-1.4.0"   # ai-1.3.0 v3-2 폴더·압축 입력(Document.path, meta.skipped) + ai-1.4.0 v3-3 검색(BundleState.context) (필드 추가만)
+SCHEMA_VERSION = "ai-1.5.0"   # ai-1.5.0 루브릭 포인트 core(핵심/디테일), 통과 기준 50/65/80 + ai-1.3.0 v3-2 폴더·압축 입력(Document.path, meta.skipped) + ai-1.4.0 v3-3 검색(BundleState.context) (필드 추가만)
 
 
 # ──────────────────────────────────────────────────────────────
@@ -48,7 +48,7 @@ Range = Annotated[list[Line], Field(min_length=2, max_length=2)]   # [시작, �
 
 JobStatus = Literal["queued", "validating", "parsing", "chunking", "extracting", "generating", "ready", "failed"]
 BundleStatus = Literal["pending", "generating", "regenerating", "ok", "failed"]
-Goal = Literal["flow", "explain", "exam"]               # 학습 목표: 흐름만 이해(50점) / 설명할 수 있게(70점) / 시험 대비(85점)
+Goal = Literal["flow", "explain", "exam"]               # 학습 목표: 흐름만 이해(50점) / 설명할 수 있게(65점) / 시험 대비(80점)  (ai-1.5.0 전: 50/70/85)
 Scope = Literal["solve", "full"]                        # 학습 범위: 과제 해결에 필요한 것만 / 파일 전체
 ConceptKind = Literal["todo", "done", "theory", "question"]   # 구현 필요 / 구현됨 / 이론(마크다운 등) / 글 문제 (ai-0.5.0)
 Genre = Literal["code", "question", "proof", "lab", "data", "reading", "case", "design", "language", "proposal"]
@@ -330,6 +330,8 @@ class RubricPoint(Model):
     category: Category | None = None             # task 루브릭만
     basis: Literal["source", "general"] | None = None   # ai-0.5.0 글 문제만: source = 원문 줄이 근거, general = 원문 밖 일반 지식
                                                  # (general이면 lines는 문제 진술 범위에 묶어 둔 값. 화면은 "일반 지식"으로 표시)
+    core: bool | None = None                     # ai-1.5.0 핵심(true) / 디테일(false). 루브릭마다 1~2개(절반 이하)가 true.
+                                                 # None = 예전 루브릭 → 동등 배점
 
 
 class CalcValue(Model):
@@ -471,7 +473,8 @@ class JobResult(Model):
 
 # ──────────────────────────────────────────────────────────────
 # 4. 채점 — grade(...) → (points, absorbed, misconceptions)
-#    점수 compute_score(points, hints_used): 0~100, 포인트 평균 × 100 − 힌트당 10점
+#    점수 compute_score(points, hints_used): 0~100, (핵심 묶음 평균 × CORE_SHARE + 디테일 묶음 평균 × (1 − CORE_SHARE)) × 100 − 힌트당 10점
+#      (ai-1.5.0. core 표시가 없거나 한쪽 묶음이 비면 포인트 평균 × 100 — 예전과 같음)
 #    통과 passed(score, goal) · 추가 질문 make_followup(...) → str · 피드백 make_feedback(...) → str
 # ──────────────────────────────────────────────────────────────
 
@@ -481,6 +484,7 @@ class PointGrade(Model):
 
     id: Id                                       # 루브릭 포인트 id
     result: PointResult                          # met / partial / missing
+    core: bool | None = None                     # ai-1.5.0 루브릭 포인트의 core를 그대로 옮긴 값 (compute_score 배점용)
     reason: str = Field(max_length=400)          # 판정 근거 한 문장 (merge_rounds·코드만 상한이 꼬리말을 붙일 수 있음)
 
 

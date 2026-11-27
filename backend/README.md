@@ -113,7 +113,7 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 ```
 
 - `points[]`는 `PointGrade`(`id`, `result`, `reason`)에 루브릭 포인트의 `text`, `lines`, `category`를 붙인 것입니다(채점 후에는 공개).
-- `score`는 0~100(`compute_score`, 힌트 감점 포함), `passed`는 학습 목표별 기준(50/70/85) 이상인지입니다. **0~1이 아니므로 화면에서 ×100 하지 않습니다.**
+- `score`는 0~100(`compute_score`, 힌트 감점 포함), `passed`는 학습 목표별 기준(50/65/80) 이상인지입니다. **0~1이 아니므로 화면에서 ×100 하지 않습니다.**
 - 추가 질문이 없으면(`followup: null`, 전부 met) 2차는 없습니다. 2차 점수는 포인트별로 1차보다 낮아지지 않습니다.
 - LLM이 만든 글(개념 이름, 레슨, 피드백, 추가 질문, 답변)은 화면에 `textContent`로 넣습니다([ai/README.md](../ai/README.md#프론트-화면--ai-출력-대응)).
 

@@ -12,8 +12,8 @@
 
   const GOALS = [
     { id: "flow", name: "흐름만 이해", desc: "큰 흐름만 잡아요", th: 50 },
-    { id: "explain", name: "설명할 수 있게", desc: "남에게 설명할 수 있을 만큼", th: 70 },
-    { id: "exam", name: "시험 대비", desc: "세부까지 꼼꼼하게", th: 85 },
+    { id: "explain", name: "설명할 수 있게", desc: "남에게 설명할 수 있을 만큼", th: 65 },
+    { id: "exam", name: "시험 대비", desc: "세부까지 꼼꼼하게", th: 80 },
   ];
   const SCOPES = [
     { id: "full", name: "파일 전체", desc: "코드 전체를 개념별로 공부해요" },

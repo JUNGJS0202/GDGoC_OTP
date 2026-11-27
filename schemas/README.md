@@ -48,7 +48,7 @@ v2는 과제 유형을 넓히는 단계였고 ai-1.0.0으로 마무리했습니�
 | 0.15.0 | 0·5 | 글 답안 점검 판정을 한 규칙으로: `ImplItem.severity`(글 답안 점검의 issue 항목), `SubmissionIssue.severity`, `ProofStep.severity` = major·minor. major가 없으면 looks_correct (유형별 예외 규칙 없앰). `CheckItem.id` `logic_selfstart`는 문제가 '자가 시작인지 판단'을 물으면 학생 결론과 식의 실제 동작이 맞는지를 봄 |
 | **1.0.0** | 전체 | v2 마무리. 0.15.0과 필드가 같고 버전만 고정. JSON Schema 내보내기에 `SubmissionCheck` 추가. 이후 v3는 1.x.0으로 필드 추가만 |
 
-### v2 → v3에서 바뀐 것 (ai-1.0.0 → ai-1.4.0, 브랜치 `ai_v3`, 진행 중)
+### v2 → v3에서 바뀐 것 (ai-1.0.0 → ai-1.5.0, 브랜치 `ai_v3` · `ai_patch`)
 
 | 버전 | 구역 | 바뀐 것 |
 |---|---|---|
@@ -56,6 +56,7 @@ v2는 과제 유형을 넓히는 단계였고 ai-1.0.0으로 마무리했습니�
 | 1.2.0 | 2·5·5-2·6 | 중립 판정(v3-0b)과 격리 실행·검산(v3-1). `RegenResult`·`ReviewResult`·`AppealResult`에 `claims`(`ClaimJudgement`, `Evidence`). `Rubric.verify`(`VerifyResult`, `VerifyValue`, `VerifyRun`; 학생에게 보여 주지 않음). `CheckItem.id`에 `calc_verify`. `SandboxResult`, `AIModule.run_python`. `LLMCallRecord.purpose`에 `claim_extract`·`adjudicate`·`verify_code`·`calc_extract`(`regen_judge`·`appeal`은 더 안 나옴). 배포·화면 할 일은 ai/README "v3 변경 사항 2" |
 | 1.3.0 | 0·1·5·5-2·7 | 폴더·압축 입력(v3-2). `Document.path`, `Source.meta.skipped`·`n_skipped`·`instructions_doc`. `ErrorCode`에 `E_ARCHIVE_INVALID`·`E_ARCHIVE_TOO_LARGE`·`E_ARCHIVE_ENCRYPTED`. `ImplCheck.files`(`ImplFile`, 폴더로 낸 구현 점검). `AppealResult.verdict`에 `rechecked`(빈 지적 다시 점검, 횟수에 안 셈). `AIModule.run_job(instructions_path=)`, `check_implementation(files=)`. 1.4.0과 한 커밋 |
 | 1.4.0 | 3 | 검색(RAG, v3-3). `BundleContext`, `Bundle.context`·`BundleState.context`(번들에 함께 넣은 원문 조각의 경로·줄 범위, 화면 "참고한 곳"). 배포·화면 할 일은 ai/README "v3 변경 사항 3" |
+| 1.5.0 | 3·4 | 핵심/디테일 배점(ai_patch). `RubricPoint.core`, `PointGrade.core`(없으면 예전처럼 동등 배점). 통과 기준 50/70/85 → 50/65/80. 점수 공식은 ai/README "ai_patch" |
 
 `models.py`와 이름이 다른 곳 (프론트 `mock.js`도 `models.py` 이름을 씀):
 

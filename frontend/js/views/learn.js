@@ -286,10 +286,9 @@
         await UI.busy(send, "채점 중…", async () => {
           try {
             const a = await API.concept.explain(id, cid, text);
-            Progress.markActive();   // 출석 (Progress.ATTENDANCE = "explain": 설명을 제출한 날)
-            Badges.check(ctx);       // 연속 학습 뱃지를 새로 받았으면 축하 창 (js/badges.js)
             API.event("explain_submit", { job_id: id, concept_id: cid, payload: { score: a.score, passed: a.passed, len: text.length } });
-            showAttempt(a, true);
+            showAttempt(a, true);    // 출석 · 보상은 서버가 기록하고 a.reward로 알려 준다
+            Badges.check(ctx, a.reward && a.reward.new_badges);   // 연속 학습 뱃지를 새로 받았으면 축하 창 (js/badges.js)
           } catch (e) {
             UI.showError(e);
             if (e.field === "text") UI.invalid(area.ta);
@@ -336,10 +335,9 @@
         await UI.busy(send, "다시 채점 중…", async () => {
           try {
             const a2 = await API.concept.followup(id, cid, text);
-            Progress.markActive();
-            Badges.check(ctx);
             API.event("followup_submit", { job_id: id, concept_id: cid, payload: { score: a2.score, passed: a2.passed } });
             showAttempt(a2, true);
+            Badges.check(ctx, a2.reward && a2.reward.new_badges);
           } catch (e) {
             UI.showError(e);
             if (e.field === "text") UI.invalid(area.ta);
@@ -363,29 +361,20 @@
 
     function showAttempt(a, fresh) {
       const nodes = [];
+      // 서버가 준 보상 반영 (출석 · 포인트 · 친밀도 · 뱃지). g = 이 개념을 처음 통과해 받은 보상, 아니면 null (js/progress.js)
+      const g = fresh ? Progress.apply(a.reward, id) : null;
       if (ctx.pet && fresh) {
         const t = talk(ctx, Pet.NAME, Pet.line(a.passed ? "learn.passed" : a.followup && a.round === 1 ? "learn.almost" : "learn.confused"),
           { mood: a.passed ? "happy" : "sad" });
         nodes.push(h("div.react", t.el));
-        if (a.passed) {
-          const passedSet = new Set(store.get("otp.passed", []));
-          if (!passedSet.has(id + "/" + cid)) {
-            passedSet.add(id + "/" + cid);
-            store.set("otp.passed", [...passedSet].slice(-300));
-            // 친밀도 부스터(상점)가 남아 있으면 2배
-            const boosted = Progress.useBoost();
-            window.Bond && Bond.add(boosted ? 6 : 3);
-            UI.toast(boosted ? `💗 부스터 ×2 · 친밀도 +6 (남은 ${Progress.boosts}회)` : Pet.line("learn.bond"));
-          }
-        }
+        // 처음 통과: 친밀도 +3 (상점 부스터가 남아 있으면 서버가 1회 써서 +6)
+        if (g && g.bond) UI.toast(g.bond.boosted ? `💗 부스터 ×2 · 친밀도 +${g.bond.to - g.bond.from} (남은 ${g.bond.boosts_left}회)` : Pet.line("learn.bond"));
       }
-      // 보상: 통과한 개념마다 한 번 (학습메이트 없이 쓰는 사용자도 받음). 계산은 js/reward.js, 기록은 js/progress.js
-      if (fresh && a.passed) {
-        const g = Progress.grantBundle({ job: id, cid, goal: job.goal, concept: c, tryNo: a.try_no,
-                                        conceptIds: ordered.filter((x) => x.status !== "failed").map((x) => x.id) });
-        if (g) nodes.push(rewardCard(g));
-        // 과제 완주(모든 개념 첫 통과): 축하 카드 (js/celebrate.js). 값은 Celebrate.data — 백엔드 API가 생기면 거기만 바꿈
-        if (g && g.completion) setTimeout(() => Celebrate.show(Celebrate.data(job, g, ctx)), ctx.pet ? 1200 : 400);
+      // 보상: 통과한 개념마다 한 번 (학습메이트 없이 쓰는 사용자도 받음). 계산 · 기록은 서버 (backend/app/progress.py)
+      if (g) {
+        nodes.push(rewardCard(g));
+        // 과제 완주(모든 개념 첫 통과): 축하 카드 (js/celebrate.js)
+        if (g.completion) setTimeout(() => Celebrate.show(Celebrate.data(job, g, ctx)), ctx.pet ? 1200 : 400);
       }
       nodes.push(resultCard(a, src, job.pass_threshold));
       if (a.followup && a.round === 1) nodes.push(followupView(a));

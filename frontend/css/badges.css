@@ -43,6 +43,8 @@
 /* ── 프로필: 뱃지 모음 ── */
 .bdg-shelf__title { display: inline-flex; align-items: center; gap: 8px; }
 .bdg-shelf__title svg { color: var(--c-fire); }
+.bdg-shelf__group { margin: 14px 0 2px; font-size: 14px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: baseline; gap: 6px; }
+.bdg-shelf__group small { font-size: var(--fs-caption); color: var(--c-ink-mute); font-weight: 700; }
 .bdg-shelf__sub { margin-top: -6px; font-size: var(--fs-meta); color: var(--c-ink-sub); line-height: 1.5; word-break: keep-all; }
 /* 6개: 넓으면 한 줄, 좁으면 3 + 3 */
 .bdg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0; }

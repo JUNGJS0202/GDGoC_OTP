@@ -1,17 +1,16 @@
 /*
- * 학습 진행·보상 저장 — 포인트, 보상 기록, 출석(잔디·스트릭), 스트릭 정지권, 상점 구매·장착, 고른 학습 메이트.
+ * 학습 진행 · 보상 — 포인트, 출석(잔디 · 스트릭), 스트릭 정지권, 친밀도, 상점 구매 · 장착, 뱃지.
  *
- * 지금은 브라우저(localStorage, js/ui.js store → 로그인 사용자별로 따로)에 둔다. 서버 API(포인트·구매 테이블)가 생기면
- * 이 파일의 load/save만 바꾸면 되도록 상태를 한 덩어리(state)로 다룬다. 계산식은 reward.js.
- * 로그인 사용자가 바뀌면 app.js가 Progress.reload()를 부른다.
+ * 기록은 서버에 있다 (backend/app/progress.py · shop.py, 계정별). 브라우저의 window.Progress는 그 기록을 들고 있는 창구다.
+ *   읽기     Progress.reload() = GET /api/progress + GET /api/shop. 화면은 points · streak() · grass() … 를 동기로 읽는다
+ *            (app.js가 로그인할 때 부르고, 화면을 그리기 전에 Progress.ready()를 기다린다)
+ *   보상     설명 · 추가 답변 응답의 reward를 Progress.apply(reward, jobId)로 반영한다. 출석 · 개념 보상 · 하루 상한 ·
+ *            완주 보너스 · 친밀도 · 부스터 · 뱃지는 서버가 정한다 (화면은 계산하지 않음)
+ *   상점     buy · equip · setAvatar는 서버 API를 부르는 async 함수 → {ok, reason}
+ *   정지권   서버가 GET /api/progress · 설명 제출 때 빈 날을 메운다. 이번에 메운 날은 reload()가 돌려준다 (app.js 토스트)
  *
- *   출석     ATTENDANCE = "explain": 그날 설명을 한 번이라도 제출하면 출석 / "open": 앱을 연 날 (js/streak.js touch).
- *            잔디 진하기는 그날 통과한 번들 수. 스트릭(streak.js)도 이 기록을 쓴다.
- *   스트릭   오늘(출석했으면)부터 거꾸로 이어진 출석 일수. 정지권으로 메운 날은 끊기지 않지만 일수에 더하지 않는다.
- *   정지권   앱을 열 때(settle) 마지막 출석일과 어제 사이의 빈 날을 하나씩 메운다. 모자라면 스트릭이 끊긴다.
- *   보상     같은 과제·개념은 한 번만. 하루 번들 상한(CONFIG.dailyBundleCap)을 넘으면 0점으로 기록.
- *
- * 브라우저: window.Progress (가짜 서버 모드는 키를 따로 써서 실제 기록과 섞이지 않음). node 테스트: createProgress(store, opts).
+ * createProgress(store, opts)는 같은 규칙을 브라우저 저장으로 돌리는 엔진이다. 가짜 서버(mock.js, ?mock=1)와 node 테스트가 쓴다.
+ * 계산식은 reward.js (서버 reward.py와 같은 식 · 같은 값).
  */
 (function (root) {
   const R = typeof module === "object" && module.exports ? require("./reward.js") : root.Reward;
@@ -21,6 +20,55 @@
   const dayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const parseDay = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
   const addDays = (s, n) => { const d = parseDay(s); d.setDate(d.getDate() + n); return dayOf(d); };
+
+  // ── 출석 기록 계산: days = {날짜: {active, frozen, passed}}. 가짜 서버 엔진과 서버 기록(브라우저) 둘 다 쓴다.
+  //    규칙은 backend/app/progress.py streak · best와 같다 ──
+  /** 연속 출석 일수 (오늘 포함, 정지권으로 메운 날은 이어 주되 세지 않음) */
+  function streakOf(days, at) {
+    let d = days[at] && days[at].active ? at : addDays(at, -1);
+    let n = 0;
+    for (let i = 0; i < 3650; i++) {
+      const x = days[d];
+      if (x && x.active) n++;
+      else if (!(x && x.frozen)) break;
+      d = addDays(d, -1);
+    }
+    return n;
+  }
+
+  /** 잔디: 오늘을 마지막 칸으로 weeks주 (일요일 시작 열). 칸 = {day, level 0~4, active, frozen, passed, future} */
+  function grassOf(days, t, weeks = 15) {
+    const end = parseDay(t);
+    const start = new Date(end);
+    start.setDate(start.getDate() - end.getDay() - (weeks - 1) * 7);
+    const cols = [];
+    for (let w = 0; w < weeks; w++) {
+      const col = [];
+      for (let i = 0; i < 7; i++) {
+        const dt = new Date(start);
+        dt.setDate(start.getDate() + w * 7 + i);
+        const k = dayOf(dt);
+        const x = days[k] || {};
+        const level = x.active ? Math.min(4, 1 + Math.ceil((x.passed || 0) / 2)) : 0;
+        col.push({ day: k, level, active: !!x.active, frozen: !!x.frozen, passed: x.passed || 0, future: k > t });
+      }
+      cols.push(col);
+    }
+    return cols;
+  }
+
+  /** 연속 기록 중 가장 길었던 것 (정지권으로 메운 날은 이어 주되 세지 않음) */
+  function bestOf(days) {
+    const ks = Object.keys(days).filter((k) => days[k].active || days[k].frozen).sort();
+    let max = 0, run = 0, prev = null;
+    for (const k of ks) {
+      run = prev && addDays(prev, 1) === k ? run : 0;
+      if (days[k].active) run++;
+      max = Math.max(max, run);
+      prev = k;
+    }
+    return max;
+  }
 
   const ITEMS = {
     // 스트릭 정지권: 하루 빠져도 스트릭이 이어진다. 최대 보유 2개
@@ -37,6 +85,10 @@
     avatar_silpi: { id: "avatar_silpi", kind: "avatar", mate: "silpi", name: "실피 프로필", price: 1000, img: "img/avatars/silpi.svg", desc: "포근한 말랑함" },
     avatar_popo: { id: "avatar_popo", kind: "avatar", mate: "popo", name: "포포 프로필", price: 1000, img: "img/avatars/popo.svg", desc: "외강내유" },
     avatar_bokchi: { id: "avatar_bokchi", kind: "avatar", mate: "bokchi", name: "복치 프로필", price: 1000, img: "img/avatars/bokchi.svg", desc: "생긴 것과 달리 친절함" },
+    // 상점 뱃지 (2026-11-27): 사면 뱃지 모음에 영구로. 그림은 js/badge-art-extra.js (이름 · 설명도 거기와 같음)
+    shop_oti: { id: "shop_oti", kind: "badge", name: "후원자 · 선글라스", price: 5000, desc: "포인트 부자가 됐어요. 오늘은 제가 쏠게요!" },
+    shop_oti_crossed: { id: "shop_oti_crossed", kind: "badge", name: "후원자 · 팔짱", price: 5000, desc: "포인트 부자가 됐어요. 오늘은 제가 쏠게요!" },
+    shop_bokchi: { id: "shop_bokchi", kind: "badge", name: "상점의 전설", price: 8000, desc: "이 뱃지가 전설적일 만한 이유를 잘 모르겠어요." },
   };
 
   function empty() {
@@ -63,17 +115,7 @@
     }
 
     /** 연속 출석 일수 (오늘 포함, 정지권으로 메운 날은 이어 주되 세지 않음) */
-    function streak(at = today()) {
-      let d = state.days[at] && state.days[at].active ? at : addDays(at, -1);
-      let n = 0;
-      for (let i = 0; i < 3650; i++) {
-        const x = state.days[d];
-        if (x && x.active) n++;
-        else if (!(x && x.frozen)) break;
-        d = addDays(d, -1);
-      }
-      return n;
-    }
+    const streak = (at = today()) => streakOf(state.days, at);
 
     /** 앱을 열 때: 마지막 출석일과 어제 사이의 빈 날을 정지권으로 메운다. → 메운 날 목록 */
     function settle() {
@@ -145,7 +187,7 @@
       if (!it) return { ok: false, reason: "없는 상품이에요." };
       if (id === "freeze" && state.freezes >= it.max) return { ok: false, reason: `최대 ${it.max}개까지 가질 수 있어요.` };
       if (id === "booster" && state.boosts > 0) return { ok: false, reason: `아직 부스터가 ${state.boosts}회 남았어요.` };
-      if ((it.kind === "accessory" || it.kind === "avatar") && state.inventory[id]) return { ok: false, reason: "이미 가지고 있어요." };
+      if ((it.kind === "accessory" || it.kind === "avatar" || it.kind === "badge") && state.inventory[id]) return { ok: false, reason: "이미 가지고 있어요." };
       if (state.points < it.price) return { ok: false, reason: `포인트가 ${(it.price - state.points).toLocaleString()}P 모자라요.` };
       state.points -= it.price;
       if (id === "freeze") state.freezes += 1;
@@ -172,40 +214,11 @@
       return true;
     }
 
-    /** 잔디: 오늘을 마지막 칸으로 weeks주 (일요일 시작 열). 칸 = {day, level 0~4, active, frozen, passed, future} */
-    function grass(weeks = 15) {
-      const t = today();
-      const end = parseDay(t);
-      const start = new Date(end);
-      start.setDate(start.getDate() - end.getDay() - (weeks - 1) * 7);
-      const cols = [];
-      for (let w = 0; w < weeks; w++) {
-        const col = [];
-        for (let i = 0; i < 7; i++) {
-          const dt = new Date(start);
-          dt.setDate(start.getDate() + w * 7 + i);
-          const k = dayOf(dt);
-          const x = state.days[k] || {};
-          const level = x.active ? Math.min(4, 1 + Math.ceil((x.passed || 0) / 2)) : 0;
-          col.push({ day: k, level, active: !!x.active, frozen: !!x.frozen, passed: x.passed || 0, future: k > t });
-        }
-        cols.push(col);
-      }
-      return cols;
-    }
+    /** 잔디: 오늘을 마지막 칸으로 weeks주 (streak 위의 grassOf) */
+    const grass = (weeks = 15) => grassOf(state.days, today(), weeks);
 
-    /** 연속 기록 중 가장 길었던 것 (정지권으로 메운 날은 이어 주되 세지 않음) */
-    function best() {
-      const ks = Object.keys(state.days).filter((k) => state.days[k].active || state.days[k].frozen).sort();
-      let max = 0, run = 0, prev = null;
-      for (const k of ks) {
-        run = prev && addDays(prev, 1) === k ? run : 0;
-        if (state.days[k].active) run++;
-        max = Math.max(max, run);
-        prev = k;
-      }
-      return max;
-    }
+    /** 연속 기록 중 가장 길었던 것 */
+    const best = () => bestOf(state.days);
     /** 과제 하나에서 얻은 것: {bundles: 번들 보상 합, count: 보상 받은 개념 수, completion: 완주 보너스(없으면 0)} — 완주 축하 카드용 */
     function jobSummary(job) {
       const es = state.ledger.filter((e) => e.job === job);
@@ -266,21 +279,112 @@
     p._replace(s);
   }
 
+  /**
+   * 서버 기록 창구 (브라우저의 window.Progress). api = { progress(), shop: { get, buy, equip, avatar } }.
+   * 화면이 쓰는 이름(points · streak() · grass() · inventory …)은 엔진과 같게 두었다.
+   */
+  function createClient(api) {
+    const EMPTY = { balance: 0, freezes: 0, freeze_max: 2, boosts: 0, bond: 0, avatar: null, owned: [], equipped: [],
+      today: dayOf(new Date()), streak: { current: 0, best: 0 }, days: [], badges: [], bundles_solved: 0, frozen_now: [], today_counts: {} };
+    let snap = EMPTY;
+    let days = {};            // {날짜: {active, frozen, passed}}
+    let earned = {};          // 뱃지 id → 받은 시각
+    let shop = {};            // 상품 id → 서버 상태 {price, count, equipped, can_buy, reason}
+    let summaries = {};       // 과제 id → {bundles, count, completion} (완주 축하 카드)
+    let loading = Promise.resolve([]);
+
+    function setProgress(p) {
+      snap = { ...EMPTY, ...p };
+      days = {};
+      for (const d of snap.days) days[d.day] = { active: d.status === "active", frozen: d.status === "frozen", passed: d.passed || 0 };
+      earned = {};
+      for (const b of snap.badges) if (b.earned_at != null) earned[b.id] = b.earned_at;
+    }
+    function setShop(st) {
+      shop = Object.fromEntries(st.items.map((it) => [it.id, it]));
+      Object.assign(snap, { balance: st.balance, freezes: st.freezes, boosts: st.boosts, avatar: st.avatar,
+        owned: st.items.filter((it) => it.kind !== "consumable" && it.count > 0).map((it) => it.id),
+        equipped: st.items.filter((it) => it.equipped).map((it) => it.id) });
+    }
+    const today = () => snap.today;
+    const day = (d) => (days[d] = days[d] || { active: false, frozen: false, passed: 0 });
+    /** 서버 오류를 화면 결과로: {ok:false, reason} */
+    async function call(fn) {
+      try { setShop(await fn()); return { ok: true }; } catch (e) { return { ok: false, reason: e.message, code: e.code }; }
+    }
+
+    return {
+      ITEMS, ATTENDANCE: "explain",
+      /** 로그인 · 사용자가 바뀔 때. → 이번 조회에서 정지권으로 메운 날들 */
+      reload(signedIn = true) {
+        if (!signedIn) { setProgress(EMPTY); shop = {}; summaries = {}; loading = Promise.resolve([]); return loading; }
+        loading = Promise.all([api.progress(), api.shop.get()]).then(([p, st]) => { setProgress(p); setShop(st); return snap.frozen_now; });
+        return loading;
+      },
+      /** 화면을 그리기 전에 기다린다 (실패해도 빈 기록으로 그린다) */
+      ready: () => loading.catch(() => []),
+      /** 상점 화면: 살 수 있는지 · 가격을 새로 */
+      loadShop: () => call(() => api.shop.get()),
+      today,
+      /** 서버가 출석을 기록한 뒤 화면 쪽 기록만 맞춘다 (apply가 부른다) */
+      markActive() { const d = day(today()); d.active = true; d.frozen = false; },
+      streak: (at = today()) => streakOf(days, at),
+      best: () => Math.max(snap.streak.best, bestOf(days)),
+      grass: (weeks = 15) => grassOf(days, today(), weeks),
+      dayInfo: (d) => ({ active: false, frozen: false, passed: 0, ...(days[d] || {}) }),
+      settle: () => [],
+      /**
+       * 설명 · 추가 답변 응답의 reward 반영 → 개념 보상을 받았으면 {points, factors, capped, streakDays, completion, bond, jobSummary}, 아니면 null
+       * (null = 통과 못 함 · 이미 받은 개념 · 서버가 보상 처리에 실패해 reward가 null)
+       */
+      apply(r, jobId) {
+        if (!r) return null;
+        this.markActive();
+        snap.balance = r.balance;
+        if (r.bond) { snap.bond = r.bond.to; snap.boosts = r.bond.boosts_left; }
+        for (const id of r.new_badges || []) earned[id] = Date.now() / 1000;
+        if (!r.bundle) return null;
+        day(today()).passed += 1;
+        snap.bundles_solved += 1;
+        if (jobId && r.job_summary) summaries[jobId] = r.job_summary;
+        return { points: r.bundle.points, factors: r.bundle.factors, capped: r.bundle.capped, streakDays: r.streak_days,
+          completion: r.completion, bond: r.bond, jobSummary: r.job_summary };
+      },
+      jobSummary: (jobId) => summaries[jobId] || { bundles: 0, count: 0, completion: 0 },
+      badgeEarned: (id) => earned[id] != null,
+      price: (id) => (shop[id] ? shop[id].price : ITEMS[id].price),
+      async buy(id) {
+        const r = await call(() => api.shop.buy(id));
+        if (r.ok && ITEMS[id] && ITEMS[id].kind === "badge") earned[id] = Date.now() / 1000;   // 상점 뱃지는 사면 바로 모음에
+        return r;
+      },
+      equip: (id, on = true) => call(() => api.shop.equip(id, on)),
+      setAvatar: (id) => call(() => api.shop.avatar(id || null)),
+      get points() { return snap.balance; },
+      get freezes() { return snap.freezes; },
+      get boosts() { return snap.boosts || 0; },
+      get bond() { return snap.bond || 0; },
+      /** 처음 통과한 개념 수 (번들 해결 뱃지 진행) */
+      get bundlesSolved() { return snap.bundles_solved || 0; },
+      get avatar() { return snap.avatar; },
+      get inventory() { return Object.fromEntries(snap.owned.map((id) => [id, true])); },
+      get equipped() { return Object.fromEntries(snap.equipped.map((id) => [id, true])); },
+      activeDays: () => Object.keys(days).filter((k) => days[k].active).length,
+    };
+  }
+
   if (typeof module === "object" && module.exports) {
-    module.exports = { createProgress, seedDemo, dayOf, addDays };
+    module.exports = { createProgress, createClient, seedDemo, dayOf, addDays, streakOf, bestOf, grassOf, ITEMS };
   } else {
-    // 가짜 서버 모드는 실제 기록과 다른 키에, 처음 한 번 예시 기록(포인트·출석)을 넣는다
-    const mock = root.API && root.API.MOCK;
-    const store = root.UI.store;
-    const KEY = mock ? "otp.mock.progress" : "otp.progress";
-    const p = createProgress(store, { key: KEY });
-    const reload = p.reload;
-    p.reload = function () { reload.call(p); if (mock && !store.get(KEY, null)) seedDemo(p); return p; };
-    /** 미리보기(가짜 서버) 전용: 이 사용자의 보상 · 출석 · 상점 기록과 친밀도 · 통과 기록을 지우고 처음 예시 기록으로 */
+    root.ProgressEngine = { createProgress, seedDemo, addDays };   // 가짜 서버(mock.js)가 쓴다
+    const p = createClient({
+      progress: () => root.API.progress(),
+      shop: root.API.shop,
+    });
+    /** 미리보기(가짜 서버) 전용: 이 사용자의 보상 · 출석 · 상점 · 친밀도 · 뱃지 기록을 지우고 처음 예시 기록으로 */
     p.resetMock = function () {
-      if (!mock) return false;
-      ["otp.mock.progress", "otp.passed", "otp.bond", "otp.badges.seen"].forEach((k) => store.del(k));
-      p.reload();
+      if (!(root.API && root.API.MOCK)) return false;
+      ["otp.mock.progress", "otp.mock.bond", "otp.mock.badges"].forEach((k) => root.UI.store.del(k));
       return true;
     };
     root.Progress = p;

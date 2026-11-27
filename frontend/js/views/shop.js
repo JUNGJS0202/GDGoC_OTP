@@ -1,8 +1,10 @@
 /*
- * 상점 — #/shop. 개념을 통과해 모은 포인트로 산다 (js/progress.js, 지금은 브라우저에 사용자별로 · 서버 API가 생기면 그쪽으로).
+ * 상점 — #/shop. 개념을 통과해 모은 포인트로 산다. 구매 · 착용 · 프로필 이미지는 서버 API (/api/shop, js/progress.js).
+ *   가격 · 살 수 있는지는 서버 값 (Progress.price). 이름 · 설명 · 그림만 여기 (Progress.ITEMS · pet.js).
  *
  *   가게 앞     줄무늬 차양 + 학습메이트가 점원으로 1인칭 인사 (메이트마다 말투가 다름: 대사 shop.hello · shop.taps, lines/*.md) + 동전 지갑
- *   진열대      [학습 도구] 스트릭 정지권 · 친밀도 부스터 / [액세서리] 메이트 전용 4종 / [프로필 이미지] 4종 / [배경] 준비 중
+ *   진열대      [학습 도구] 스트릭 정지권 · 친밀도 부스터 / [액세서리] 메이트 전용 4종 / [프로필 이미지] 4종 /
+ *               [뱃지] 후원자 2종 · 상점의 전설 (사면 뱃지 모음에 영구로, js/badges.js) / [배경] 준비 중
  *               카테고리 칩을 누르면 그 진열대로 이동
  *   상품 카드   진열 그림 · 이름 · 설명 · 가격표(동전) + 사기 버튼.
  *               상태는 리본으로: NEW · N개 보유 중 · 보유 중 · 착용 중 · 사용 중. 포인트가 모자라면 누를 때 토스트로 알려 준다
@@ -28,6 +30,7 @@
       return face;
     }
     if (it.kind === "avatar") return h("div.shop-item__art.shop-item__art--avatar", h("img", { src: it.img, alt: "", width: 88, height: 88 }));
+    if (it.kind === "badge" && Badges.get(id)) return h("div.shop-item__art.shop-item__art--badge", Badges.art(Badges.get(id), { size: 92 }));
     return h("div.shop-item__art", icon("help", 28));
   }
 
@@ -38,7 +41,7 @@
   function card(id, { ribbon, meta, action, mateOnly }) {
     const it = Progress.ITEMS[id];
     // 포인트가 모자란 '사기'는 처음부터 눌린 회색 (aria-disabled: 사지는 않고, 누르면 왜 안 되는지 토스트)
-    const poor = action && action.label === "사기" && !action.disabled && Progress.points < it.price;
+    const poor = action && action.label === "사기" && !action.disabled && Progress.points < Progress.price(id);
     const btn = action
       ? h("button.btn.btn--sm" + (action.disabled || poor ? ".is-pressed" : action.ghost ? ".btn--ghost" : ".btn--primary"),
           { type: "button", disabled: !!action.disabled, "aria-disabled": poor ? "true" : null }, action.label)
@@ -52,7 +55,7 @@
         h("b", it.name), h("p", it.desc),
         meta ? h("p.shop-item__own", meta) : null),
       h("div.shop-item__foot",
-        price(it.price),
+        price(Progress.price(id)),
         btn));
   }
 
@@ -66,12 +69,12 @@
   }
   const NEED_MATE = `${Pet.josa(Pet.ROLE, "와")} 함께할 때 쓸 수 있어요.`;
 
-  function buy(id, done) {
-    const it = Progress.ITEMS[id];
-    const r = Progress.buy(id);
-    if (!r.ok) return UI.toast(r.reason);
-    API.event("shop_buy", { payload: { item: id, price: it.price } });
-    done();
+  /** 서버에서 사고(POST /api/shop/buy) 성공하면 done. 못 사면 서버가 준 이유를 토스트로 */
+  async function buy(id, done) {
+    const r = await Progress.buy(id);
+    if (!r.ok) return UI.toast(r.reason, "error");
+    API.event("shop_buy", { payload: { item: id, price: Progress.price(id) } });
+    await done();
   }
 
   // ── 상품별 상태 ──
@@ -110,8 +113,8 @@
       ribbon: on ? { kind: "use", text: "착용 중" } : owned ? { kind: "own", text: "보유 중" } : null,
       action: !ctx.pet ? { label: "사기", onClick: (e) => refuse(e, NEED_MATE) }
         : owned ? { label: "프로필에서 입기", ghost: true, onClick: () => App.go("#/me") }
-        : { label: "사기", onClick: () => buy(id, () => {
-              Progress.equip(id, true);
+        : { label: "사기", onClick: () => buy(id, async () => {
+              await Progress.equip(id, true);
               Pet.redress();
               UI.toast(`${Pet.josa(it.name, "을")} 샀어요. ${forMate ? Pet.josa(forMate.name, "에게") + " 입혔어요!" : ""}`);
               rerender();
@@ -123,13 +126,29 @@
     const it = Progress.ITEMS[id];
     const owned = Progress.inventory[id];
     const using = Progress.avatar === id;
-    const use = () => { Progress.setAvatar(id); App.refreshAvatar(); };
+    const use = async () => {
+      const r = await Progress.setAvatar(id);
+      if (!r.ok) UI.toast(r.reason, "error");
+      App.refreshAvatar();
+      return r.ok;
+    };
     return card(id, {
       ribbon: using ? { kind: "use", text: "사용 중" } : owned ? { kind: "own", text: "보유 중" } : null,
       action: !ctx.pet ? { label: owned ? "사용하기" : "사기", ghost: owned, onClick: (e) => refuse(e, NEED_MATE) }
         : using ? { label: "사용 중", disabled: true }
-        : owned ? { label: "사용하기", ghost: true, onClick: () => { use(); UI.toast(`프로필을 ${Pet.josa(it.name, "로")} 바꿨어요.`); rerender(); } }
-        : { label: "사기", onClick: () => buy(id, () => { use(); UI.toast(`${Pet.josa(it.name, "을")} 샀어요. 프로필에 바로 썼어요!`); rerender(); }) },
+        : owned ? { label: "사용하기", ghost: true, onClick: async () => { if (await use()) UI.toast(`프로필을 ${Pet.josa(it.name, "로")} 바꿨어요.`); rerender(); } }
+        : { label: "사기", onClick: () => buy(id, async () => { await use(); UI.toast(`${Pet.josa(it.name, "을")} 샀어요. 프로필에 바로 썼어요!`); rerender(); }) },
+    });
+  }
+
+  /** 상점 뱃지: 학습메이트 없이도 산다. 사면 축하 창 (js/badges.js) */
+  function badgeCard(id, ctx, rerender) {
+    const owned = Progress.inventory[id];
+    return card(id, {
+      ribbon: owned ? { kind: "own", text: "보유 중" } : null,
+      meta: owned ? "뱃지 모음에 있어요" : "사면 뱃지 모음에 영구로 남아요",
+      action: owned ? { label: "보유 중", disabled: true }
+        : { label: "사기", onClick: () => buy(id, () => { rerender(); setTimeout(() => Badges.show(Badges.get(id), ctx), 300); }) },
     });
   }
 
@@ -165,10 +184,13 @@
 
   window.Views.shop = async function (root, _p, ctx) {
     const rerender = () => App.rerender(true);
+    const fresh = await Progress.loadShop();   // 가격 · 잔액 · 가진 것을 서버에서 새로
+    if (!fresh.ok) UI.toast(`상점 정보를 새로 불러오지 못했어요. ${fresh.reason}`, "error");
     const sections = [
       ["tools", "🧰", "학습 도구", "공부를 도와줘요"],
       ["acc", "🎀", ctx.pet ? `${Pet.ROLE} 액세서리` : "액세서리", ctx.pet ? "사면 바로 입혀요" : `${Pet.josa(Pet.ROLE, "를")} 켜면 입힐 수 있어요`],
       ["avatar", "🖼️", "프로필 이미지", "오른쪽 위 내 아바타"],
+      ["badge", "🏅", "뱃지", "뱃지 모음에 영구로 남아요"],
       ["bg", "🏞️", "배경 꾸미기", "준비 중"],
     ];
     const sec = ([id, emoji, title, sub]) => h("h2.shop-sec", { id: "shop-" + id },
@@ -186,7 +208,9 @@
       sec(sections[2]),
       h("div.shop-grid", ["avatar_oti", "avatar_silpi", "avatar_popo", "avatar_bokchi"].map((id) => avatarCard(id, ctx, rerender))),
       sec(sections[3]),
+      h("div.shop-grid", ["shop_oti", "shop_oti_crossed", "shop_bokchi"].map((id) => badgeCard(id, ctx, rerender))),
+      sec(sections[4]),
       h("div.shop-grid", Array.from({ length: EMPTY_BACKGROUND }, () => soon("홈 배경"))),
-      h("p.form-hint.shop-note", "포인트 · 구매 기록은 지금 이 브라우저에만 저장돼요. 서버에 저장 기능이 생기면 계정으로 옮겨요."));
+      h("p.form-hint.shop-note", "포인트 · 구매 기록은 계정에 저장돼요. 다른 기기에서 로그인해도 그대로예요."));
   };
 })();

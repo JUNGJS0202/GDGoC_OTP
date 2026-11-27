@@ -24,8 +24,10 @@ from otp_ai.grading import HINT_LEVELS
 from otp_ai.ingest.archive import is_archive_name
 from otp_ai.ingest.source import validate as validate_input
 
+from . import progress as P
 from .auth import AuthError, current_user
 from .auth import router as auth_router
+from .shop import router as shop_router
 from .config import settings
 from .db import DB, now
 from .pipeline import JOB_STAGES, Runtime
@@ -65,6 +67,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="OTP", lifespan=lifespan)
 app.include_router(auth_router)    # /api/auth/* (auth.py)
+app.include_router(shop_router)    # /api/shop/* (shop.py)
 
 
 @app.middleware("http")
@@ -421,6 +424,15 @@ def _attempt_view(a: dict, rubric: dict, goal: str) -> dict:
             "threshold": PASS_THRESHOLD.get(goal)}
 
 
+async def _reward(user: dict, job: dict, concept: dict, attempt: dict) -> dict | None:
+    """출석 · 뱃지 · 보상 (progress.py). 여기서 실패해도 채점 결과는 돌려준다 (시도는 이미 저장됨)."""
+    try:
+        return await P.on_explain(rt.db, user["id"], job, concept, attempt)
+    except Exception:
+        log.exception("보상 처리 실패: job %s concept %s", job["id"], concept.get("id"))
+        return None
+
+
 def _check_text(text: str, what: str) -> str:
     text = text.strip()
     if not text:
@@ -454,7 +466,7 @@ async def explain(job_id: str, cid: str, body: TextIn, user: dict = Depends(curr
         "  $4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13) RETURNING id",
         job_id, cid, user["id"], text, pts, followup, hints_used, score, ok, feedback, mis, absorbed, t)
     a = await rt.db.fetchrow("SELECT * FROM explain_attempts WHERE id=$1", aid)
-    return _attempt_view(a, rubric, goal)
+    return {**_attempt_view(a, rubric, goal), "reward": await _reward(user, job, c, a)}
 
 
 @app.post("/api/jobs/{job_id}/concepts/{cid}/followup")
@@ -478,7 +490,7 @@ async def followup(job_id: str, cid: str, body: TextIn, user: dict = Depends(cur
         " absorbed=$8, updated_at=$9 WHERE id=$1",
         a["id"], ans, pts, score, ok, feedback, mis_all, [*(a["absorbed"] or []), *absorbed], now())
     a = await rt.db.fetchrow("SELECT * FROM explain_attempts WHERE id=$1", a["id"])
-    return _attempt_view(a, rubric, goal)
+    return {**_attempt_view(a, rubric, goal), "reward": await _reward(user, job, c, a)}
 
 
 @app.post("/api/jobs/{job_id}/concepts/{cid}/reset")
@@ -521,6 +533,14 @@ async def results(job_id: str, user: dict = Depends(current_user)):
                       "checked_ok": sum(1 for x in tasks if x["check"] == "looks_correct")} if tasks else None,
             "concepts": out, "overall": round(sum(scores) / len(scores), 1) if scores else None,
             "n_attempted": len(scores), "n_passed": sum(1 for x in out if x["passed"]), "n_total": len(out), "weak": weak}
+
+
+# ------------------------------------------------------------------ 학습 진행 · 보상
+
+@app.get("/api/progress")
+async def get_progress(days: int = 105, user: dict = Depends(current_user)):
+    """포인트 · 정지권 · 스트릭 · 최근 days일 잔디 · 뱃지 · 오늘 받은 수 (progress.py snapshot)."""
+    return await P.snapshot(rt.db, user["id"], max(1, min(days, 400)))
 
 
 # ------------------------------------------------------------------ 디버그 (OTP_DEBUG_API=1일 때만)

@@ -38,6 +38,27 @@
   ];
 
   const view = document.getElementById("view");
+
+  // ── 다크 모드: 오른쪽 위 스위치 (role=switch, 밀어서 켜고 끔). 처음 값은 index.html 머리(저장한 값, 없으면 기기 설정). 고르면 이 브라우저에 저장 ──
+  const themeBtn = document.getElementById("themeBtn");
+  const theme = () => document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  function syncThemeBtn() {
+    const dark = theme() === "dark";
+    themeBtn.setAttribute("aria-checked", String(dark));
+    themeBtn.title = dark ? "다크 모드 켜짐 · 누르면 밝게" : "다크 모드 꺼짐 · 누르면 어둡게";
+  }
+  themeBtn.addEventListener("click", () => {
+    const next = theme() === "dark" ? "light" : "dark";
+    const root = document.documentElement;
+    root.classList.add("theme-fade");                 // 색만 0.3초 동안 부드럽게 넘어감
+    themeBtn.setAttribute("aria-checked", String(next === "dark"));   // 손잡이부터 바로 미끄러지고
+    setTimeout(() => { root.dataset.theme = next; syncThemeBtn(); }, 120);   // 화면 색은 뒤따라 바뀜
+    setTimeout(() => root.classList.remove("theme-fade"), 500);
+    try { localStorage.setItem("otp.theme", next); } catch { /* 저장 불가 */ }
+    API.event("theme", { payload: { theme: next } });
+  });
+  syncThemeBtn();
+
   let cleanup = null;
   let ctx = null;
   let routeSeq = 0; // 화면을 그릴 때마다 +1. 늦게 끝난 이전 그리기를 알아보는 데 쓴다
@@ -160,13 +181,17 @@
     }
     if (!u) setBell(false);
   }
-  /** 오른쪽 위 아바타: 상점에서 산 프로필 이미지를 쓰고 있으면 그 그림, 아니면 아이디 첫 글자 */
+  /** 오른쪽 위 아바타: 상점에서 산 프로필 이미지를 쓰고 있으면 그 그림, 아니면 아이디 첫 글자.
+   *  오른쪽 아래에 지금까지 받은 가장 높은 연속 학습 뱃지 (js/badges.js) */
   function refreshAvatar() {
     const u = ctx && ctx.user;
-    const it = u && Progress.avatar && Progress.ITEMS[Progress.avatar];
+    const it = u && ctx.pet && Progress.avatar && Progress.ITEMS[Progress.avatar];   // 학습메이트를 골랐을 때만 프로필 이미지
     avatar.classList.toggle("avatar--img", !!it);
     if (it) avatar.replaceChildren(h("img", { src: it.img, alt: "" }));
     else avatar.textContent = u ? u.username.slice(0, 1).toUpperCase() : "나";
+    const b = u && Badges.current();
+    if (b) avatar.append(Badges.mini(20));
+    avatar.setAttribute("aria-label", "내 프로필" + (b ? ` · ${b.name} 뱃지` : ""));
   }
   // 쓰는 도중 세션이 만료돼 401을 받으면 (js/api.js)
   API.onAuthRequired = () => {

@@ -66,6 +66,8 @@
     flame: '<path d="M12 3c.8 3.4 5 5.3 5 10a5 5 0 0 1-10 0c0-2.3 1-3.8 2.3-4.8.2 1.7 1 2.8 2.2 3.2C11 9.2 11.2 6 12 3z"/>',
     bag: '<path d="M5 8h14l-1.2 12H6.2z"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10"/>',
     snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    medal: '<circle cx="12" cy="15" r="6"/><path d="M8.5 10.2 6 3h4l2 4 2-4h4l-2.5 7.2"/><path d="M12 12.5v5"/>',
     sparkle: '<path d="M12 4l1.8 4.7 4.7 1.8-4.7 1.8L12 17l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18.5 16v4M16.5 18h4"/>',
     image: '<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 16l4.5-4.5 4 4 2.5-2.5L20 18"/><circle cx="15.5" cy="9.5" r="1.5"/>',
     more: '<path d="M6 12h.01M12 12h.01M18 12h.01"/>',
@@ -299,11 +301,23 @@
   const put = (el, ...c) => append(el, c);
   const replace = (el, ...c) => { el.replaceChildren(); return append(el, c); };
 
+  /**
+   * 입력칸 오류 표시: 빨간 테두리(.is-invalid) + aria-invalid. 다시 입력하면 저절로 풀린다.
+   * el = input · textarea · 코드 편집기(.cp) 등. 안쪽 입력에서 올라오는 input 이벤트로 풀린다.
+   */
+  function invalid(el, on = true) {
+    if (!el) return;
+    el.classList.toggle("is-invalid", !!on);
+    const box = el.matches("input, textarea") ? el : el.querySelector("textarea, input");
+    if (box) box.setAttribute("aria-invalid", on ? "true" : "false");
+    if (on) el.addEventListener("input", () => invalid(el, false), { once: true });
+  }
+
   /** 데스크탑 레이아웃 기준 (css/desktop.css 와 같은 값). 바뀌면 app.js가 화면을 다시 그린다 */
   const desk = window.matchMedia("(min-width: 1024px)");
 
   window.UI = {
-    h, append, put, replace, inline, math, icon, md, toast, showError, ring, spinner, busy, autoGrow, textarea,
+    h, append, put, replace, inline, math, icon, md, toast, showError, ring, spinner, busy, autoGrow, textarea, invalid,
     fmtDate, fmtLines, LABEL, PROCESSING, BUNDLE_BUSY, store, desk,
   };
 })();

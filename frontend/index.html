@@ -14,6 +14,16 @@
   <link rel="stylesheet" href="css/mates.css" />
   <link rel="stylesheet" href="css/reward.css" />
   <link rel="stylesheet" href="css/celebrate.css" />
+  <link rel="stylesheet" href="css/badges.css" />
+  <link rel="stylesheet" href="css/dark.css" />
+  <!-- 테마: 고른 적이 있으면 그것, 없으면 기기 설정(다크/라이트). 그리기 전에 정해서 깜빡임이 없게 (js/app.js 테마 버튼) -->
+  <script>
+    try {
+      var t = localStorage.getItem("otp.theme");
+      if (t !== "dark" && t !== "light") t = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    } catch (e) { /* 저장 공간을 못 쓰면 밝은 모드 */ }
+  </script>
 </head>
 <body>
   <div class="app">
@@ -45,6 +55,15 @@
           </a>
         </nav>
         <div class="header__right">
+          <!-- 다크 모드 스위치 (js/app.js): 밀어서 켜고 끈다. 손잡이가 왼쪽 해(밝음) ↔ 오른쪽 달(다크). 레일은 불씨색 그라데이션 ↔ 파란 검푸른 그라데이션 -->
+          <button class="theme-switch" id="themeBtn" type="button" role="switch" aria-checked="false" aria-label="다크 모드">
+            <span class="theme-switch__track" aria-hidden="true">
+              <span class="theme-switch__knob">
+                <svg class="theme-switch__sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+                <svg class="theme-switch__moon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg>
+              </span>
+            </span>
+          </button>
           <a class="icon-btn" href="#/jobs" aria-label="학습 기록 알림">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
             <span class="dot" id="bellDot" aria-hidden="true" hidden></span>
@@ -69,7 +88,7 @@
         <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 15v4h14v-4"/></svg>
       </span>
       <strong>여기에 놓으세요</strong>
-      <span>.py · .ipynb 파일을 놓으면 새 과제로 올려요</span>
+      <span>과제 파일을 놓으면 새 과제로 올려요</span>
     </div>
   </div>
 
@@ -78,6 +97,7 @@
   <script src="js/code.js"></script>
   <script src="js/codepad.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/formats.js"></script>
   <script src="js/mock.js"></script>
   <script src="js/reward.js"></script>
   <script src="js/progress.js"></script>
@@ -86,6 +106,7 @@
   <script src="js/mates.js"></script>
   <script src="js/streak.js"></script>
   <script src="js/celebrate.js"></script>
+  <script src="js/badges.js"></script>
   <script>window.Views = {};</script>
   <script src="js/views/login.js"></script>
   <script src="js/views/mate.js"></script>

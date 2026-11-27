@@ -77,6 +77,16 @@ test("스트릭과 정지권", () => {
   q.markActive(); c.go(1); q.markActive(); c.go(2);               // 이틀 출석, 하루 빠지고 오늘
   assert.equal(q.settle().length, 1);
   assert.equal(q.freezes, 1);
+  // 친밀도 부스터: 3회짜리, 남아 있으면 더 못 삼, 쓰면 1회씩 줄어듦
+  q._state().points += 5000;
+  assert.equal(q.buy("booster").ok, true);
+  assert.equal(q.boosts, 3);
+  assert.equal(q.buy("booster").ok, false);
+  assert.equal(q.useBoost(), true);
+  assert.equal(q.useBoost(), true);
+  assert.equal(q.useBoost(), true);
+  assert.equal(q.useBoost(), false);
+  assert.equal(q.buy("booster").ok, true);
   assert.equal(q.streak(), 2);                                    // 메운 날은 이어 주되 세지 않음
   q.markActive();
   assert.equal(q.streak(), 3);

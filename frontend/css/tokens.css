@@ -28,6 +28,10 @@
   --c-warn-soft: #f8ecd2;
   --c-bad: #d0566c;
   --c-bad-soft: #f8dfe4;
+  --c-invalid: #e5484d;               /* 입력 오류 테두리 · 문구 (빨강, 상태색 --c-bad 보다 선명하게) */
+  --c-invalid-soft: rgba(229, 72, 77, .16);
+  --c-focus: #2f5ae6;                 /* 입력칸을 눌렀을 때 테두리 (primary 보다 채도를 높인 블루) */
+  --c-focus-soft: rgba(47, 90, 230, .18);
 
   /* 코드 */
   --c-code-bg: #ffffff;               /* 밝은 코드 배경 (Color Scripter · Colab 라이트 느낌) */
@@ -52,6 +56,17 @@
   --c-fire-core: #ffd23f;
   --c-fire-soft: #fff1dc;
   --c-fire-glow: rgba(255, 154, 31, .35);
+
+  /* 글자 크기 단계 (홈 밖 화면 · 공통 부품). 위에서부터 한 단계씩 확실히 작아지도록:
+   *   display 화면 제목(h1) › title 카드 제목 › heading 카드 안 구역 제목(입출력 · 풀이 방향 · 학습 목표 …)
+   *   › body 본문 › body-sm 표 · 목록 › meta 보조 설명 › caption 이름표 · 표 머리 */
+  --fs-display: 27px;
+  --fs-title: 19px;
+  --fs-heading: 17px;
+  --fs-body: 15.5px;
+  --fs-body-sm: 14.5px;
+  --fs-meta: 13px;
+  --fs-caption: 12px;
 
   /* 반경 */
   --r-card: 28px;

@@ -1,5 +1,9 @@
 /*
  * 프로필 — 계정(아이디 · 포인트 · 로그아웃), 학습메이트(친밀도 · 바꾸기 → #/mate · 액세서리), 프로필 이미지, 서버 상태(GET /api/health)
+ *   학습메이트 카드 오른쪽 위 = 학습메이트 바꾸기. 계정 카드 아래 = [비밀번호 재설정 | 로그아웃] 가로로
+ *   비밀번호 재설정 → 창 (POST /api/auth/password). 바꾸면 다른 기기 로그인은 끊긴다
+ *   액세서리 · 프로필 이미지는 학습메이트를 골랐을 때만 쓸 수 있다 (없으면 잠긴 카드 + 고르기 버튼)
+ *   계정 · 서버 상태는 데스크탑에서 좁은 두 카드로 나란히 (같은 높이)
  */
 (function () {
   const { h, icon } = UI;
@@ -21,6 +25,12 @@
       rows.length ? h("ul.kv", rows) : h("p.form-hint", "아직 없어요. ", h("a", { href: "#/shop" }, "상점"), "에서 골라 보세요."));
   }
 
+  /** 학습메이트 없이 쓸 때: 액세서리 · 프로필 이미지는 잠김 (고르면 열림) */
+  const locked = (title) => h("section.card.form-card.me-locked",
+    h("h3.form-label", h("span.me-locked__title", icon("lock", 18), title)),
+    h("p.form-hint.me-left", "학습메이트를 고르면 쓸 수 있어요."),
+    h("a.btn.btn--ghost", { href: "#/mate" }, icon("sparkle", 18), "학습메이트 고르기"));
+
   /** 가진 프로필 이미지 중 고르기 (오른쪽 위 아바타) */
   function avatars(rerender) {
     const own = Object.values(Progress.ITEMS).filter((it) => it.kind === "avatar" && Progress.inventory[it.id]);
@@ -33,6 +43,93 @@
         : h("p.form-hint", "아직 없어요. ", h("a", { href: "#/shop" }, "상점"), "에서 학습메이트 프로필 이미지를 골라 보세요."));
   }
 
+  /**
+   * 비밀번호 재설정 창 — 지금 비밀번호 · 새 비밀번호 · 한 번 더. 칸마다 아래 한 줄 (규칙 안내 → 오류면 빨간 테두리 + 문구).
+   * 서버 오류의 field(current_password | new_password)를 그 칸에 단다. Esc · 바깥 · X로 닫고, 닫으면 원래 버튼으로 포커스
+   */
+  function passwordDialog(opener) {
+    const titleId = "pw-title-" + Date.now();
+    const mk = (id, label, ac, hint) => {
+      const input = h("input.field.field--line", { id, type: "password", autocomplete: ac, maxLength: 128, placeholder: label });
+      const msg = h("p.field-msg", { id: id + "Msg", "aria-live": "polite" }, hint);
+      input.setAttribute("aria-describedby", msg.id);
+      const f = { input, msg, hint, el: h("div.pw-row", h("label.sr-only", { for: id }, label), input, msg) };
+      input.addEventListener("input", () => { if (msg.classList.contains("is-error")) reset(f); });
+      return f;
+    };
+    const reset = (f) => { f.msg.classList.remove("is-error"); f.msg.textContent = f.hint; UI.invalid(f.input, false); };
+    const fail = (f, text) => { f.msg.textContent = text; f.msg.classList.add("is-error"); UI.invalid(f.input); };
+    const F = {
+      current_password: mk("pwCur", "지금 비밀번호", "current-password", ""),
+      new_password: mk("pwNew", "새 비밀번호", "new-password", "8자 이상"),   // 회원가입 비밀번호 칸과 같은 안내
+      confirm: mk("pwNew2", "새 비밀번호 한 번 더", "new-password", ""),
+    };
+    // 회원가입처럼: 칸을 벗어날 때 규칙에 어긋나면 그 칸에 바로 빨간 안내 (빈 칸은 아직 쓰는 중일 수 있어 넘어감)
+    F.new_password.input.addEventListener("blur", () => {
+      const v = F.new_password.input.value;
+      if (v && v.length < 8) fail(F.new_password, "비밀번호는 8자 이상 입력해 주세요.");
+    });
+    F.confirm.input.addEventListener("blur", () => {
+      const v = F.confirm.input.value;
+      if (v && F.new_password.input.value && v !== F.new_password.input.value) fail(F.confirm, "새 비밀번호가 일치하지 않아요.");
+    });
+    const note = h("p.auth__msg", { role: "alert" });
+    const submit = h("button.btn.btn--primary.btn--block", { type: "submit" }, "비밀번호 바꾸기");
+    const close = h("button.x-btn.modal__x", { type: "button", "aria-label": "닫기" }, icon("x", 20));
+    const form = h("form.modal__form", { novalidate: true }, F.current_password.el, F.new_password.el, F.confirm.el, note, submit);
+    const card = h("section.modal__card", { role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+      close,
+      h("h2.modal__title", { id: titleId }, icon("lock", 20), "비밀번호 재설정"),
+      h("p.modal__sub", "바꾸면 이 기기 말고 다른 곳의 로그인은 모두 풀려요."),
+      form);
+    const root = h("div.modal", h("div.modal__backdrop"), card);
+    document.body.append(root);
+    const done = () => { document.removeEventListener("keydown", onKey, true); root.remove(); opener && opener.focus(); };
+    function onKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); done(); }
+      if (e.key === "Tab") {   // 포커스는 창 안에서만
+        const f = [...card.querySelectorAll("button, input")];
+        const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+    document.addEventListener("keydown", onKey, true);
+    close.onclick = done;
+    root.querySelector(".modal__backdrop").onclick = done;
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      Object.values(F).forEach(reset);
+      note.textContent = "";
+      const cur = F.current_password.input.value, nw = F.new_password.input.value, nw2 = F.confirm.input.value;
+      const bad = [];
+      if (!cur) bad.push([F.current_password, "지금 비밀번호를 입력해 주세요."]);
+      if (nw.length < 8) bad.push([F.new_password, nw ? "비밀번호는 8자 이상 입력해 주세요." : "새 비밀번호를 입력해 주세요."]);
+      else if (!nw2) bad.push([F.confirm, "새 비밀번호를 한 번 더 입력해 주세요."]);
+      else if (nw !== nw2) bad.push([F.confirm, "새 비밀번호가 일치하지 않아요."]);
+      if (bad.length) { bad.forEach(([f, t]) => fail(f, t)); bad[0][0].input.focus(); return; }
+      await UI.busy(submit, "바꾸는 중…", async () => {
+        try {
+          await API.auth.changePassword(cur, nw);
+          done();
+          UI.toast("비밀번호를 바꿨어요. 다른 기기에서는 다시 로그인해 주세요.");
+        } catch (err) {
+          const f = F[err.field];
+          if (!f) { note.textContent = err.message; return; }
+          fail(f, err.message);
+          if (err.field === "current_password") f.input.value = "";
+          f.input.focus();
+        }
+      });
+    });
+    setTimeout(() => F.current_password.input.focus(), 30);
+  }
+  const pwButton = () => {
+    const b = h("button.btn.btn--ghost", { type: "button" }, icon("lock", 18), "비밀번호 재설정");
+    b.onclick = () => passwordDialog(b);
+    return b;
+  };
+
   /** 미리보기 전용: 완주 축하 카드를 예시 값으로 바로 띄움 (보상 · 기록은 바꾸지 않음) */
   function previewCelebrate(ctx) {
     const b = h("button.btn.btn--ghost", { type: "button" }, icon("sparkle", 18), "완주 카드 미리보기");
@@ -43,6 +140,13 @@
                        wallet: { from: Progress.points, to: Progress.points + 1320 },
                        bond: ctx.pet ? { from: to - 3, to } : null, mate: ctx.pet ? Pet.ID : null });
     };
+    return b;
+  }
+
+  /** 미리보기 전용: 뱃지 축하 창 (받은 것 중 가장 높은 단계, 없으면 첫 단계. 기록은 바꾸지 않음) */
+  function previewBadge(ctx) {
+    const b = h("button.btn.btn--ghost", { type: "button" }, icon("medal", 18), "뱃지 획득 미리보기");
+    b.onclick = () => { const s = Badges.status(); Badges.show(s.current || Badges.TIERS[0], ctx); };
     return b;
   }
 
@@ -69,32 +173,35 @@
       const fill = h("div.bond__fill");
       const upd = (v) => { lv.textContent = "Lv." + (Math.floor(v / 10) + 1); fill.style.width = (v % 10) * 10 + "%"; };
       upd(bond);
-      Pet.mount(face, { onPet: () => { upd(Bond.add(1)); API.event("pet_tap", { payload: { where: "me" } }); } });
+      Pet.mount(face, { onPet: () => API.event("pet_tap", { payload: { where: "me" } }) });   // 쓰다듬기는 반응만 (친밀도는 통과로)
       const kind = Pet.kind(u.pet_id);
       UI.put(root, h("section.card.me-pet",
+        h("a.btn.btn--ghost.btn--sm.me-corner", { href: "#/mate" }, icon("refresh", 16), "학습메이트 바꾸기"),
         h("div.pet-stage.pet-stage--sm", face),
         h("div.me-pet__info",
           h("p.me-pet__name", Pet.NAME),
           h("p.me-pet__desc", kind ? kind.desc : ""),
           h("p.me-pet__desc", Pet.line("me.grow")),
-          h("div.bond", h("span.bond__label", "친밀도"), h("div.bond__bar", fill), h("span.bond__lv", lv)),
-          h("a.btn.btn--ghost.me-pet__change", { href: "#/mate" }, icon("refresh", 16), "학습메이트 바꾸기"))));
+          h("div.bond", h("span.bond__label", "친밀도"), h("div.bond__bar", fill), h("span.bond__lv", lv)))));
     } else {
-      UI.put(root, h("section.card.form-card",
+      UI.put(root, h("section.card.form-card.me-pet--none",
         h("h3.form-label", "학습메이트"),
         h("p.form-hint.me-left", "지금은 학습메이트 없이 공부하고 있어요."),
         h("a.btn.btn--ghost", { href: "#/mate" }, icon("sparkle", 18), "학습메이트 고르기")));
     }
 
+    UI.put(root, Badges.shelf());   // 연속 학습 뱃지 (js/badges.js)
+
     const rerender = () => App.rerender(true);
-    if (ctx.pet) UI.put(root, wardrobe(rerender));
-    UI.put(root, avatars(rerender));
+    UI.put(root, Streak.grassCard({ title: "내 출석 잔디", summary: true }));
+    if (ctx.pet) UI.put(root, wardrobe(rerender), avatars(rerender));
+    else UI.put(root, locked("액세서리"), locked("프로필 이미지"));
 
     const health = h("ul.kv", h("li", UI.spinner("서버 상태 확인 중…")));
     const out = h("button.btn.btn--ghost", { type: "button" }, icon("open", 18), "로그아웃");
     out.onclick = () => UI.busy(out, "로그아웃 중…", () => App.signOut());
 
-    UI.put(root,
+    UI.put(root, h("div.me-pair",
       h("section.card.form-card",
         h("h3.form-label", "계정"),
         h("ul.kv",
@@ -102,9 +209,9 @@
           h("li", h("span", "학습메이트"), h("b", ctx.pet ? Pet.NAME : "없음")),
           h("li", h("span", "포인트"), h("a", { href: "#/shop" }, h("b", Progress.points.toLocaleString() + "P"))),
           API.MOCK ? h("li", h("span", "모드"), h("b", "미리보기 (가짜 서버)")) : null),
-        API.MOCK ? h("div.row-btns", previewCelebrate(ctx), resetMock()) : null,
-        out),
-      h("section.card.form-card", h("h3.form-label", "서버 상태"), health));
+        API.MOCK ? h("div.row-btns", previewCelebrate(ctx), previewBadge(ctx), resetMock()) : null,
+        h("div.me-actions", pwButton(), out)),
+      h("section.card.form-card", h("h3.form-label", "서버 상태"), health)));
 
     try {
       const hs = await API.health();

@@ -1,11 +1,14 @@
 /*
  * 학습 기록 — GET /api/jobs  (로그인한 사용자의 과제 목록)
+ *   머리 한 줄은 과제 상태에 맞춰 다음 행동을 권한다 (새 레슨 도착 › 만드는 중 › 이어서 설명하기)
  */
 (function () {
   const { h, icon, LABEL, PROCESSING } = UI;
 
   window.Views.history = async function (root, _p, ctx) {
-    UI.put(root, h("section.page-head", h("h1", "학습 기록"), h("p", "내가 올린 과제예요.")));
+    const to = ctx.pet ? `${Pet.NAME}에게 ` : "";
+    const lead = h("p", `과제를 골라 남은 개념을 ${to}이어서 설명해 보세요.`);
+    UI.put(root, h("section.page-head", h("h1", "학습 기록"), lead));
     const jobs = await API.jobs.list();
     if (!jobs.length) {
       let face = null;
@@ -20,6 +23,9 @@
     const seen = new Set(UI.store.get("otp.seen", []));
     const current = UI.store.get("otp.job", null);
     const busyAny = jobs.some((j) => PROCESSING.includes(j.status));
+    const nNew = jobs.filter((j) => j.status === "ready" && !seen.has(j.job_id)).length;
+    if (nNew) lead.textContent = `새 레슨 ${nNew}개가 도착했어요! 열어서 ${to}첫 설명을 들려주세요.`;
+    else if (busyAny) lead.textContent = `레슨을 만드는 동안, 준비된 과제부터 ${to}설명해 볼까요?`;
     UI.put(root, h("section.jlist", jobs.map((j) => {
       const busy = PROCESSING.includes(j.status);
       const pct = j.n_concepts ? Math.round((j.n_ok / j.n_concepts) * 100) : 0;

@@ -19,13 +19,8 @@
  */
 (function () {
   const { h, icon, store, LABEL, PROCESSING } = UI;
-  const BOND_KEY = "otp.bond";
-
-  // ── 친밀도: 쓰다듬기 +1, 개념 통과 +3. 10마다 레벨업 (브라우저에 사용자별로 저장, js/ui.js store) ──
-  const Bond = {
-    get: () => Number(store.get(BOND_KEY, 24)) || 0,
-    add(n) { const v = Bond.get() + n; store.set(BOND_KEY, v); return v; },
-  };
+  // ── 친밀도: 개념을 처음 통과하면 +3 (부스터 +6), 0에서 시작, 10마다 레벨업. 서버 기록 (js/progress.js · backend progress.py) ──
+  const Bond = { get: () => Progress.bond };
   window.Bond = Bond;
 
   async function pickJob() {

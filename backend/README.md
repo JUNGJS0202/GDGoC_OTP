@@ -14,7 +14,10 @@ backend/
 │   ├── main.py       API (엔드포인트 목록은 아래), 프론트 정적 파일
 │   ├── auth.py       아이디·비밀번호 로그인, 세션 쿠키, 로그인 필수 의존성(current_user), 한도
 │   ├── pipeline.py   job 워커: otp_ai.run_job을 돌리고 콜백마다 DB에 저장, 재시작 복구
-│   ├── db.py         PostgreSQL 스키마(테이블 11개)와 접근 함수 (asyncpg)
+│   ├── progress.py   출석 · 스트릭 · 정지권 · 개념 보상 · 하루 상한 · 완주 보너스 · 뱃지 (아래 "보상")
+│   ├── reward.py     보상 공식 (순수 함수, 프론트 js/reward.js와 같은 식 · 같은 값)
+│   ├── shop.py       상점: 상품 목록 · 구매 · 액세서리 착용 · 프로필 이미지
+│   ├── db.py         PostgreSQL 스키마(테이블 17개)와 접근 함수 (asyncpg)
 │   └── config.py     백엔드 설정 (AI 설정은 otp_ai.settings)
 ├── tests/            API 전체 흐름 테스트 (가짜 LLM + 테스트용 PostgreSQL)
 ├── requirements.txt      실행 의존성
@@ -94,6 +97,11 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 | `POST …/{cid}/check` `{text}` | 구현 점검 (solve) | `ImplCheck` |
 | `POST …/{cid}/submit` `{text}` | 자유 제출 피드백 | `{feedback}` |
 | `GET /api/jobs/{id}/results` | 결과 화면: 개념별 최근 시도 점수, 빠진 포인트, 복습 목록, 약점 | |
+| `GET /api/progress?days=105` | 포인트 · 정지권 · 스트릭 · 잔디 · 뱃지 · 친밀도 · 가진 상품 · 오늘 받은 수 | 아래 "보상" |
+| `GET /api/shop` | 상점: 상품마다 가격 · 가진 수 · 착용 · 살 수 있는지(`can_buy`, `reason`) | 아래 "상점" |
+| `POST /api/shop/buy` `{item_id}` | 구매 | 상점 상태 (`GET /api/shop`과 같은 모양) |
+| `POST /api/shop/equip` `{item_id, on}` | 액세서리 착용 · 벗기 (같은 메이트 · 같은 자리는 바꿔 입음) | 같음 |
+| `POST /api/shop/avatar` `{item_id \| null}` | 프로필 이미지 사용 (`null` = 기본) | 같음 |
 | `GET /api/debug/jobs/{id}/calls`, `…/attempts`, `…/error` | 개발용 (`OTP_DEBUG_API=1`) | |
 | `GET /`, `/css/…`, `/js/…` | `frontend/` 정적 파일 | |
 
@@ -108,14 +116,68 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
   "followup": {"point_id": "p2", "question": "빈 리스트가 들어오면 뭘 돌려줘야 할까?"},
   "score": 62.5, "passed": false, "threshold": 70, "hints_used": 0,
   "feedback": "3개는 잘 짚었어. 그런데 '입출력' 부분이 조금 부족했어.",
-  "misconceptions": []
+  "misconceptions": [],
+  "reward": { … }
 }
 ```
+
+`reward`는 아래 "보상"의 지급 결과입니다(처리에 실패하면 `null`, 채점 결과는 그대로).
 
 - `points[]`는 `PointGrade`(`id`, `result`, `reason`)에 루브릭 포인트의 `text`, `lines`, `category`를 붙인 것입니다(채점 후에는 공개).
 - `score`는 0~100(`compute_score`, 힌트 감점 포함), `passed`는 학습 목표별 기준(50/70/85) 이상인지입니다. **0~1이 아니므로 화면에서 ×100 하지 않습니다.**
 - 추가 질문이 없으면(`followup: null`, 전부 met) 2차는 없습니다. 2차 점수는 포인트별로 1차보다 낮아지지 않습니다.
 - LLM이 만든 글(개념 이름, 레슨, 피드백, 추가 질문, 답변)은 화면에 `textContent`로 넣습니다([ai/README.md](../ai/README.md#프론트-화면--ai-출력-대응)).
+
+**보상** (`progress.py`, 공식은 `reward.py`): 프론트 `js/progress.js` · `js/badges.js`의 규칙을 서버로 옮긴 것입니다.
+
+- 출석: `explain` · `followup`을 제출하면 그날(한국 시간)이 출석입니다(통과 여부와 무관).
+- 개념 보상: 통과한 개념마다 한 번. 하루 30개를 넘으면 0점으로 기록됩니다(`capped: true`). 과제의 모든 개념(실패한 번들 제외)을 통과하면 완주 보너스가 한 번 붙습니다.
+- 스트릭: 오늘(아직이면 어제)부터 이어진 출석 일수. 정지권으로 메운 날은 이어 주되 세지 않습니다. 정지권은 `GET /api/progress`나 설명 제출 때 마지막 출석일 ~ 어제의 빈 날에 자동으로 씁니다.
+- 친밀도: 학습 메이트를 켠 사용자(`pet_id`가 `pet1~4`)가 개념을 처음 통과하면 +3(0에서 시작). 부스터가 남아 있으면 1회 쓰고 +6. 펫 없이 쓰면 오르지도 부스터를 쓰지도 않습니다.
+- 뱃지(한 번 받으면 영구, 이름 · 그림은 프론트 `js/badges.js` · `js/badge-art-extra.js`):
+  - 연속 학습: 최장 · 현재 연속이 1 · 3 · 30 · 100 · 183 · 365일 (`newbie` · `three` · `month` · `d100` · `half` · `year`)
+  - 번들 해결: 처음 통과한 개념 수가 10 · 50 · 100 · 250 · 500 · 1000 (`brain_wake` · `brain_walk` · `brain_run` · `brain_spark` · `brain_fresh` · `brain_goat`). 하루 상한으로 0점이었던 개념도 셈
+  - 복귀: 마지막 출석 뒤 3일 이상 쉬었다가(정지권으로 메운 날 제외) 그날 처음 제출하면 `sunbath`(일광욕)
+  - 상점: `shop_oti` · `shop_oti_crossed`(각 5,000P) · `shop_bokchi`(8,000P)를 사면
+- 한 사용자의 지급은 `user_progress` 행을 잠근 트랜잭션에서만 해서, 요청이 동시에 와도 개념당 한 번 · 하루 상한이 지켜집니다.
+
+```json
+// explain · followup 응답의 "reward"
+{"balance": 1869, "streak_days": 3,
+ "bundle": {"points": 623, "capped": false, "factors": {"base": 500, "goal": 1.2, "kind": 1.0, "streak": 1.038, "attempt": 1.0}},
+ "completion": {"points": 750},                      // 이번에 완주했을 때만, 아니면 null
+ "job_summary": {"bundles": 1875, "count": 3, "completion": 750},   // 완주했을 때만 (완주 축하 카드)
+ "new_badges": ["three"],                            // 이번 제출로 새로 받은 뱃지
+ "bond": {"from": 3, "to": 9, "boosted": true, "boosts_left": 2}}   // 처음 통과 + 펫을 켠 사용자일 때만, 아니면 null
+// bundle: null = 통과하지 못했거나 이미 보상받은 개념
+
+// GET /api/progress
+{"balance": 1869, "freezes": 0, "freeze_max": 2, "boosts": 0, "bond": 9, "today": "2026-11-27",
+ "avatar": "avatar_popo", "owned": ["cap", "avatar_popo"], "equipped": ["cap"],
+ "streak": {"current": 3, "best": 5},
+ "days": [{"day": "2026-11-25", "status": "active", "passed": 2}, {"day": "2026-11-26", "status": "frozen", "passed": 0}],
+ "frozen_now": [],                                   // 이번 조회에서 정지권으로 메운 날
+ "badges": [{"id": "newbie", "group": "streak", "days": 1, "earned_at": 1795700000.0}, …,
+            {"id": "brain_wake", "group": "bundle", "need": 10, "earned_at": null}, …,
+            {"id": "sunbath", "group": "return", "rest_days": 3, "earned_at": null},
+            {"id": "shop_oti", "group": "shop", "earned_at": null}, …],   // 16개
+ "bundles_solved": 7,                                // 처음 통과한 개념 수
+ "today_counts": {"bundles": 2, "bundle_cap": 30, "reports": 0, "report_cap": 5}}
+```
+
+`days`는 최근 `days`일 중 기록이 있는 날만 옵니다(없는 날 = 쉼). 오류 신고 API는 아직 없습니다.
+
+**상점** (`shop.py`): 상품 id · 가격은 프론트 `js/progress.js` `ITEMS`와 같고(`test_shop.py`가 비교), 서버 값이 기준입니다. 프론트는 이름 · 설명 · 그림만 두고 `price` · `can_buy` · `reason`은 응답을 씁니다.
+
+| 상품 | 규칙 |
+|---|---|
+| `freeze` 정지권 1500P | 최대 2개 (`409 E_FREEZE_FULL`). 빈 날에 자동으로 씀 |
+| `booster` 친밀도 부스터 1200P | 3회. 남아 있으면 못 삼 (`409 E_BOOST_LEFT`). 개념을 처음 통과할 때 1회씩 씀 |
+| `cap` · `pixel_shades` · `propeller` · `ribbon` 액세서리 | 한 번만 (`409 E_OWNED`). 그 메이트에게만 보이고, 메이트 · 자리(head/face)마다 하나 착용 |
+| `avatar_oti` · `avatar_silpi` · `avatar_popo` · `avatar_bokchi` 프로필 이미지 | 한 번만 |
+| `shop_oti` · `shop_oti_crossed` 5000P · `shop_bokchi` 8000P 뱃지 | 한 번만. 사면 `user_badges`에도 기록 (뱃지 모음) |
+
+그 밖의 오류: `400 E_BAD_ITEM`(없는 상품 · 맞지 않는 종류, `field: "item_id"`), `409 E_NOT_ENOUGH_POINTS`("포인트가 NP 모자라요."), `409 E_NOT_OWNED`(안 가진 것을 착용 · 사용). 구매는 `user_progress` 행을 잠그고 처리해서 여러 번 눌러도 한 번만 빠집니다.
 
 프론트 `mock.js`(옛 `models.py` 이름)와의 대응은 [ai/README.md "프론트 화면 ↔ AI 출력 대응"](../ai/README.md#프론트-화면--ai-출력-대응)에 있습니다. 예: `concept_id`→`id`, `title`→`name`, `explain_task.prompt`→`GET …/concepts/{cid}`의 `task`, `score` 0~1→0~100.
 

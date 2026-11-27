@@ -90,7 +90,7 @@
     document.body.classList.toggle("is-guest", guest);
 
     if (cleanup) { try { cleanup(); } catch { /* 무시 */ } cleanup = null; }
-    if (!guest) Streak.touch(); // 자정을 넘겨 열어 둔 경우에도 오늘 출석이 찍히도록 화면을 옮길 때마다
+    if (user) await Progress.ready(); // 서버의 포인트 · 출석 · 상점 기록을 받은 뒤에 그린다 (js/progress.js)
     if (!soft) Side.render(guest ? null : ctx);
 
     // 탭바 · 헤더
@@ -169,15 +169,17 @@
   // ── 사용자: 로그인 · 학습메이트 변경 · 로그아웃 때마다 ctx와 사용자별 저장 공간을 맞춘다 ──
   function setUser(u) {
     ctx = { user: u || null, pet: !!(u && u.pet_enabled) };
-    store.user(u ? u.user_id : null); // 친밀도 · 스트릭 · 마지막 과제 … 를 사용자마다 따로 (js/ui.js)
-    Progress.reload();                // 포인트 · 출석 · 상점 구매도 사용자별 (js/progress.js)
+    store.user(u ? u.user_id : null); // 마지막 과제 · 알림 … 를 사용자마다 따로 (js/ui.js)
+    const loaded = Progress.reload(!!u); // 포인트 · 출석 · 친밀도 · 상점 · 뱃지는 서버 기록 (js/progress.js)
     Pet.use(u && u.pet_id);
     document.body.classList.toggle("no-pet", !ctx.pet);
     refreshAvatar();
     if (u) {
-      // 출석 정산: 지난 출석일과 어제 사이의 빈 날을 스트릭 정지권으로 메움
-      const used = Progress.settle();
-      if (used.length) setTimeout(() => UI.toast(`스트릭 정지권 ${used.length}개를 써서 연속 학습을 지켰어요 ❄`), 800);
+      // 서버가 지난 출석일과 어제 사이의 빈 날을 스트릭 정지권으로 메웠으면 알려 줌
+      loaded.then((used) => {
+        refreshAvatar();
+        if (used.length) setTimeout(() => UI.toast(`스트릭 정지권 ${used.length}개를 써서 연속 학습을 지켰어요 ❄`), 800);
+      }).catch((e) => UI.toast(`포인트 · 출석 기록을 불러오지 못했어요. ${e.message}`, "error"));
     }
     if (!u) setBell(false);
   }

@@ -1,5 +1,5 @@
 /*
- * 완주 축하 카드 — 과제의 모든 개념을 처음 통과한 순간 한 번 (Progress.grantBundle 이 completion 을 돌려줄 때, views/learn.js).
+ * 완주 축하 카드 — 과제의 모든 개념을 처음 통과한 순간 한 번 (서버 reward.completion이 올 때, views/learn.js → Progress.apply).
  *
  *   ① 배경 어둡게 + 카드가 튕기듯 커지며 등장 (0.3초)
  *   ② 고른 학습메이트가 "기쁨" 표정으로 카드 위로 폴짝 (학습메이트 없이 쓰면 트로피)
@@ -13,11 +13,11 @@
  *         (결과 화면 · 다음 과제로 옮겨 가면 그 화면의 제목으로).
  * prefers-reduced-motion: 색종이 · 날아가는 동전 · 튕김을 빼고 숫자도 바로 최종값으로.
  *
- * 값은 Celebrate.data(job, grant)가 모은다. 지금은 브라우저 기록(Progress · Bond)에서 읽고, 백엔드에 포인트 · 친밀도 API가 생기면
- * 이 함수만 서버 응답으로 바꾸면 된다. 모양: { jobId, title, earned, bonus, wallet: {from, to}, bond: {from, to} | null, mate: pet ID | null }
+ * 값은 Celebrate.data(job, grant)가 모은다. grant = Progress.apply(서버 reward)의 결과 (job_summary · completion · bond가 서버 값).
+ * 모양: { jobId, title, earned, bonus, wallet: {from, to}, bond: {from, to} | null, mate: pet ID | null }
  *
- * 이의 제기로 판정이 바뀌어 나중에 완주가 되는 경우도 같은 길(통과 → grantBundle → completion)로 들어오면 그때 뜬다.
- * 이미 축하한 뒤 판정이 바뀌어도 축하를 되돌리지는 않는다 (Progress 의 completed 기록은 과제당 한 번).
+ * 이의 제기로 판정이 바뀌어 나중에 완주가 되는 경우도 같은 길(통과 → 서버 completion)로 들어오면 그때 뜬다.
+ * 이미 축하한 뒤 판정이 바뀌어도 축하를 되돌리지는 않는다 (서버의 완주 보너스는 과제당 한 번).
  */
 (function () {
   const { h, icon } = UI;
@@ -26,19 +26,18 @@
   const lv = (b) => Math.floor(b / 10) + 1;
   const pct = (b) => (b % 10) * 10;
 
-  /** 축하 카드에 쓸 값 (지금: 브라우저 기록). grant = Progress.grantBundle 의 결과 */
+  /** 축하 카드에 쓸 값. grant = Progress.apply(reward)의 결과 */
   function data(job, grant, ctx) {
-    const sum = Progress.jobSummary(job.job_id);
+    const sum = grant.jobSummary || Progress.jobSummary(job.job_id);
     const bonus = (grant.completion && grant.completion.points) || sum.completion;
     const gained = (grant.points || 0) + bonus;   // 이 순간 지갑에 새로 들어온 것 (마지막 개념 보상 + 완주 보너스)
-    const bondTo = window.Bond ? Bond.get() : null;
     return {
       jobId: job.job_id,
       title: job.title || "",
       earned: sum.bundles,                          // 이번 과제의 번들 보상 합
       bonus,
       wallet: { from: Progress.points - gained, to: Progress.points },
-      bond: ctx && ctx.pet && bondTo != null ? { from: Math.max(0, bondTo - 3), to: bondTo } : null,   // 처음 통과 +3 (views/learn.js)
+      bond: ctx && ctx.pet && grant.bond ? { from: grant.bond.from, to: grant.bond.to } : null,   // 처음 통과 +3 · 부스터 +6 (서버)
       mate: ctx && ctx.pet ? Pet.ID : null,
     };
   }

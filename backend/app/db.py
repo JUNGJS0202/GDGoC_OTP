@@ -4,13 +4,15 @@
   열로 꺼낸 것은 조회 조건(상태, 순서, id)뿐이다.
 - 시각은 AI 규약과 같이 유닉스 초(DOUBLE PRECISION)로 저장한다.
 - 스키마는 앱이 뜰 때 CREATE ... IF NOT EXISTS로 만든다. 동시에 두 인스턴스가 떠도 advisory lock으로 한 번에 하나만 실행.
-  열을 바꾸면 MIGRATIONS에 ALTER 문을 추가한다(기존 DB에 그대로 적용됨).
+  열을 바꾸면 MIGRATIONS에 ALTER 문을 추가한다(기존 DB에 그대로 적용됨). 새 테이블은 SCHEMA에 IF NOT EXISTS로만 추가하면 된다.
+- 날짜(DATE) 열은 한국 시간 기준 (kst_day). Cloud Run은 UTC라 그냥 date.today()를 쓰면 오전 9시에 날짜가 바뀐다.
 """
 from __future__ import annotations
 
 import json
 import time
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, AsyncIterator
 
 import asyncpg
@@ -189,6 +191,65 @@ CREATE TABLE IF NOT EXISTS events (
   payload    JSONB NOT NULL DEFAULT '{}',
   created_at DOUBLE PRECISION NOT NULL
 );
+
+-- ---------------------------------------------------------------- 보상 (reward.py 공식, 2026-11-27)
+-- 사용자당 1행: 잔액과 소지품 개수. 보상 지급·구매는 이 행을 SELECT ... FOR UPDATE로 잠근 트랜잭션에서 처리한다
+-- → 같은 사용자의 요청이 동시에 와도 한 줄로 처리된다 (하루 상한 초과·잔액 음수 방지)
+CREATE TABLE IF NOT EXISTS user_progress (
+  user_id    BIGINT PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+  points     INTEGER  NOT NULL DEFAULT 0 CHECK (points >= 0),
+  freezes    SMALLINT NOT NULL DEFAULT 0 CHECK (freezes BETWEEN 0 AND 2),   -- 스트릭 정지권 (최대 2개)
+  boosts     SMALLINT NOT NULL DEFAULT 0 CHECK (boosts >= 0),               -- 친밀도 부스터 남은 횟수
+  bond       INTEGER  NOT NULL DEFAULT 0 CHECK (bond >= 0),                 -- 학습 메이트 친밀도 (처음 통과 +3, 부스터 +6)
+  avatar     TEXT,                                                          -- 사용 중인 프로필 이미지 상품 ID (NULL = 기본)
+  updated_at DOUBLE PRECISION NOT NULL
+);
+
+-- 포인트 내역 (추가만, 고치지 않음). 사용자별 SUM(points) = user_progress.points
+CREATE TABLE IF NOT EXISTS point_ledger (
+  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id    BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  type       TEXT NOT NULL CHECK (type IN ('bundle', 'completion', 'report', 'purchase', 'freeze_used', 'boost_used')),
+  job_id     TEXT,                     -- FK 없음: 과제를 지워도 받은 포인트와 기록은 남긴다
+  concept_id TEXT,
+  item_id    TEXT,                     -- purchase: 상품 ID (상품 목록은 코드에)
+  points     INTEGER NOT NULL,         -- 구매는 음수, 하루 상한을 넘긴 번들은 0
+  capped     BOOLEAN NOT NULL DEFAULT FALSE,
+  factors    JSONB,                    -- bundle: {base, goal, kind, streak, attempt, streak_days, try_no}
+  day        DATE NOT NULL,            -- 한국 시간 날짜 (하루 상한 · 잔디 진하기)
+  created_at DOUBLE PRECISION NOT NULL
+);
+-- 같은 개념은 한 번만, 완주 보너스는 과제당 한 번만, 신고 보너스는 개념당 한 번만 (INSERT ... ON CONFLICT DO NOTHING)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_bundle ON point_ledger (user_id, job_id, concept_id) WHERE type = 'bundle';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_completion ON point_ledger (user_id, job_id) WHERE type = 'completion';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ledger_report ON point_ledger (user_id, job_id, concept_id) WHERE type = 'report';
+CREATE INDEX IF NOT EXISTS idx_ledger_user_day ON point_ledger (user_id, day, type);
+
+-- 출석 (잔디 · 스트릭). 그날 설명을 한 번이라도 제출하면 active (통과 여부 무관, 프론트 ATTENDANCE = "explain")
+-- frozen = 정지권으로 메운 날: 스트릭은 이어 주되 일수에는 세지 않는다. 그날 통과 수는 point_ledger에서 센다
+CREATE TABLE IF NOT EXISTS attendance (
+  user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  day     DATE NOT NULL,
+  status  TEXT NOT NULL CHECK (status IN ('active', 'frozen')),
+  PRIMARY KEY (user_id, day)
+);
+
+-- 연속 학습 뱃지 획득 기록 (progress.py BADGES = js/badges.js TIERS의 id). 한 번 받으면 지우지 않는다
+CREATE TABLE IF NOT EXISTS user_badges (
+  user_id   BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  badge_id  TEXT NOT NULL,
+  earned_at DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (user_id, badge_id)
+);
+
+-- 상점에서 산 액세서리 · 프로필 이미지 · 뱃지 (shop.py SHOP_ITEMS). 정지권 · 부스터는 user_progress의 개수
+CREATE TABLE IF NOT EXISTS user_items (
+  user_id     BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  item_id     TEXT NOT NULL,
+  equipped    BOOLEAN NOT NULL DEFAULT FALSE,     -- 액세서리 착용 중 (메이트 · 자리마다 하나)
+  acquired_at DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY (user_id, item_id)
+);
 """
 
 # 이미 만들어진 DB에 적용할 변경. 순서대로, 여러 번 실행해도 안전하게 (IF NOT EXISTS 등)
@@ -201,12 +262,21 @@ MIGRATIONS: list[str] = [
 ]
 
 # 모든 테이블 (테스트가 지울 때 씀)
-TABLES = ["events", "llm_calls", "impl_checks", "hints", "explain_attempts", "attempt_log",
+TABLES = ["user_items", "user_badges", "point_ledger", "attendance", "user_progress",
+          "events", "llm_calls", "impl_checks", "hints", "explain_attempts", "attempt_log",
           "bundles", "concepts", "sources", "jobs", "auth_sessions", "users", "sessions"]
+
+# 한국 시간 (서머타임이 없어 고정 오프셋. zoneinfo/tzdata가 없는 이미지에서도 동작)
+KST = timezone(timedelta(hours=9), "KST")
 
 
 def now() -> float:
     return time.time()
+
+
+def kst_day(t: float | None = None) -> date:
+    """유닉스 초 → 한국 시간 날짜 (출석 · 하루 상한의 '하루')."""
+    return datetime.fromtimestamp(now() if t is None else t, KST).date()
 
 
 def _clean(v: Any) -> Any:

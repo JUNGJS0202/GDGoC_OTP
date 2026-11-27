@@ -17,7 +17,12 @@
       const on = !!eq[id];
       const m = it.mate && Pet.get(it.mate);
       const btn = h("button.btn.btn--ghost.btn--sm", { type: "button" }, on ? "벗기" : "입기");
-      btn.onclick = () => { Progress.equip(id, !on); Pet.redress(); rerender(); };
+      btn.onclick = () => UI.busy(btn, on ? "벗는 중…" : "입는 중…", async () => {
+        const r = await Progress.equip(id, !on);   // POST /api/shop/equip
+        if (!r.ok) UI.toast(r.reason, "error");
+        Pet.redress();
+        rerender();
+      });
       return h("li", h("span", it.name, m ? h("small", ` · ${m.name} 전용`) : null), btn);
     });
     return h("section.card.form-card",
@@ -34,7 +39,12 @@
   /** 가진 프로필 이미지 중 고르기 (오른쪽 위 아바타) */
   function avatars(rerender) {
     const own = Object.values(Progress.ITEMS).filter((it) => it.kind === "avatar" && Progress.inventory[it.id]);
-    const pick = (id) => { Progress.setAvatar(id); App.refreshAvatar(); rerender(); };
+    const pick = async (id) => {
+      const r = await Progress.setAvatar(id);    // POST /api/shop/avatar
+      if (!r.ok) UI.toast(r.reason, "error");
+      App.refreshAvatar();
+      rerender();
+    };
     const tile = (id, art, label) => h("button.av-tile" + ((Progress.avatar || null) === id ? ".is-on" : ""), { type: "button", onclick: () => pick(id) }, art, h("small", label));
     return h("section.card.form-card",
       h("h3.form-label", "프로필 이미지"),
@@ -134,7 +144,7 @@
   function previewCelebrate(ctx) {
     const b = h("button.btn.btn--ghost", { type: "button" }, icon("sparkle", 18), "완주 카드 미리보기");
     b.onclick = () => {
-      const bond = window.Bond ? Bond.get() : 24;
+      const bond = window.Bond ? Bond.get() : 0;
       const to = Math.floor(bond / 10) * 10 + 11;   // 레벨 업이 보이도록
       Celebrate.show({ jobId: "demo00000001", title: "팩토리얼과 피보나치", earned: 1544, bonus: 618,
                        wallet: { from: Progress.points, to: Progress.points + 1320 },

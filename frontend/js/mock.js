@@ -3,6 +3,8 @@
  * 응답 모양은 backend/app/main.py 와 같다. 실제 서버를 쓸 때는 이 파일이 아무 일도 하지 않는다.
  * 과제 데이터는 메모리에만 있어서 새로고침하면 처음 상태(demo 계정의 예시 과제 하나)로 돌아간다.
  * 계정 · 로그인 상태만 localStorage(otp.mock.auth)에 남는다. 미리보기 계정: demo / demo1234
+ * 포인트 · 출석 · 상점 · 친밀도 · 뱃지(backend progress.py · shop.py 흉내)는 js/progress.js의 엔진(createProgress)이
+ * 브라우저에 사용자별로 저장한다 (otp.mock.progress · otp.mock.bond · otp.mock.badges, 처음 한 번 예시 기록).
  * (미리보기 전용 가짜 값이다. 실제 서버의 계정과는 상관없다)
  */
 (function () {
@@ -235,6 +237,130 @@
     throw err(404, "E_NOT_FOUND", "not found");
   }
 
+  // ── 학습 진행 · 보상 · 상점 (backend/app/progress.py · shop.py 흉내) ──
+  const BADGES = [["newbie", 1], ["three", 3], ["month", 30], ["d100", 100], ["half", 183], ["year", 365]];   // progress.py BADGES
+  const BUNDLE_BADGES = [["brain_wake", 10], ["brain_walk", 50], ["brain_run", 100], ["brain_spark", 250], ["brain_fresh", 500], ["brain_goat", 1000]];
+  const SHOP_BADGES = ["shop_oti", "shop_oti_crossed", "shop_bokchi"];
+  /** 마지막 출석(오늘 전) 뒤로 쉰 날 수, 정지권으로 메운 날 빼고 (progress.py rest_days) */
+  function restDays(p) {
+    const st = p._state();
+    const t = p.today();
+    const past = Object.keys(st.days).filter((k) => st.days[k].active && k < t).sort();
+    if (!past.length) return 0;
+    let n = 0;
+    for (let d = window.ProgressEngine.addDays(past[past.length - 1], 1); d < t; d = window.ProgressEngine.addDays(d, 1)) {
+      const x = st.days[d];
+      if (!(x && (x.active || x.frozen))) n++;
+    }
+    return n;
+  }
+  const PET_IDS = ["pet1", "pet2", "pet3", "pet4"];
+  let eng = null;
+  let engUser = null;
+  /** 이 사용자의 엔진 (UI.store는 app.js가 로그인한 사용자 범위로 맞춰 둔다) */
+  function engine(me) {
+    if (!eng || engUser !== me.user_id) {
+      const E = window.ProgressEngine;
+      eng = E.createProgress(UI.store, { key: "otp.mock.progress" });
+      engUser = me.user_id;
+      if (!UI.store.get("otp.mock.progress", null)) E.seedDemo(eng);
+    }
+    return eng;
+  }
+  const badgeLog = () => UI.store.get("otp.mock.badges", {});
+  function awardBadges(p, extra = []) {
+    const got = badgeLog();
+    const reach = Math.max(p.best(), p.streak());
+    const solved = Object.keys(p._state().rewarded).length;
+    const fresh = [...BADGES.filter(([, n]) => reach >= n).map(([id]) => id),
+      ...BUNDLE_BADGES.filter(([, n]) => solved >= n).map(([id]) => id), ...extra].filter((id) => !got[id]);
+    fresh.forEach((id) => { got[id] = now(); });
+    if (fresh.length) UI.store.set("otp.mock.badges", got);
+    return fresh;
+  }
+  function progressView(me) {
+    const p = engine(me);
+    const frozen = p.settle();
+    const st = p._state();
+    const got = badgeLog();
+    const t = p.today();
+    return {
+      balance: st.points, freezes: st.freezes, freeze_max: 2, boosts: st.boosts || 0, bond: UI.store.get("otp.mock.bond", 0),
+      avatar: st.avatar, owned: Object.keys(st.inventory), equipped: Object.keys(st.equipped), today: t,
+      streak: { current: p.streak(), best: p.best() },
+      days: Object.keys(st.days).sort().filter((k) => st.days[k].active || st.days[k].frozen)
+        .map((k) => ({ day: k, status: st.days[k].active ? "active" : "frozen", passed: st.days[k].passed || 0 })),
+      frozen_now: frozen,
+      badges: [...BADGES.map(([id, n]) => ({ id, group: "streak", days: n, earned_at: got[id] || null })),
+        ...BUNDLE_BADGES.map(([id, n]) => ({ id, group: "bundle", need: n, earned_at: got[id] || null })),
+        { id: "sunbath", group: "return", rest_days: 3, earned_at: got.sunbath || null },
+        ...SHOP_BADGES.map((id) => ({ id, group: "shop", earned_at: st.inventory[id] ? 1 : null }))],
+      bundles_solved: Object.keys(st.rewarded).length,
+      today_counts: { bundles: (st.days[t] || {}).bundles || 0, bundle_cap: 30, reports: (st.days[t] || {}).reports || 0, report_cap: 5 },
+    };
+  }
+  /** 설명 · 추가 답변 뒤 (backend progress.on_explain): 출석 → 뱃지 → 통과면 개념 보상 · 완주 · 친밀도 */
+  function rewardFor(me, j, c, a) {
+    const p = engine(me);
+    p.settle();
+    const returned = !p.dayInfo(p.today()).active && restDays(p) >= 3;   // 오늘 첫 제출 + 3일 이상 쉼
+    p.markActive();
+    const out = { streak_days: p.streak(), bundle: null, completion: null, job_summary: null, new_badges: awardBadges(p, returned ? ["sunbath"] : []), bond: null };
+    if (a.passed) {
+      const ids = j.concepts.filter((x) => (j.bundles[x.id] || {}).status !== "failed").map((x) => x.id);
+      const g = p.grantBundle({ job: j.id, cid: c.id, goal: j.goal, concept: c, tryNo: a.try_no, conceptIds: ids });
+      if (g) {
+        out.bundle = { points: g.points, capped: g.capped, factors: g.factors };
+        out.completion = g.completion;
+        if (g.completion) out.job_summary = p.jobSummary(j.id);
+        out.new_badges.push(...awardBadges(p));            // 번들 해결 뱃지
+        if (PET_IDS.includes(me.pet_id)) {
+          const boosted = p.useBoost();
+          const from = UI.store.get("otp.mock.bond", 0);
+          const to = from + (boosted ? 6 : 3);
+          UI.store.set("otp.mock.bond", to);
+          out.bond = { from, to, boosted, boosts_left: p.boosts };
+        }
+      }
+    }
+    out.balance = p.points;
+    return out;
+  }
+  function shopView(me) {
+    const p = engine(me);
+    const st = p._state();
+    const why = (it) => (it.id === "freeze" && st.freezes >= it.max ? `최대 ${it.max}개까지 가질 수 있어요.`
+      : it.id === "booster" && st.boosts > 0 ? `아직 부스터가 ${st.boosts}회 남았어요.`
+      : (it.kind === "accessory" || it.kind === "avatar" || it.kind === "badge") && st.inventory[it.id] ? "이미 가지고 있어요."
+      : st.points < it.price ? `포인트가 ${(it.price - st.points).toLocaleString()}P 모자라요.` : null);
+    return {
+      balance: st.points, freezes: st.freezes, freeze_max: 2, boosts: st.boosts || 0, avatar: st.avatar,
+      items: Object.values(p.ITEMS).map((it) => ({
+        id: it.id, kind: it.kind, price: it.price, mate: it.mate || null, slot: it.slot || null, max: it.max, charges: it.charges,
+        count: it.id === "freeze" ? st.freezes : it.id === "booster" ? st.boosts || 0 : st.inventory[it.id] ? 1 : 0,
+        equipped: !!st.equipped[it.id], can_buy: !why(it), reason: why(it),
+      })),
+    };
+  }
+  function shopRoute(me, method, what, body) {
+    const p = engine(me);
+    if (!what && method === "GET") return shopView(me);
+    const it = body && body.item_id != null ? p.ITEMS[body.item_id] : null;
+    if (what === "buy") {
+      if (!it) throw err(400, "E_BAD_ITEM", "없는 상품이에요.", "item_id");
+      const r = p.buy(it.id);
+      if (!r.ok) throw err(409, "E_SHOP", r.reason);
+    } else if (what === "equip") {
+      if (!it || it.kind !== "accessory") throw err(400, "E_BAD_ITEM", "이 상품은 그렇게 쓸 수 없어요.", "item_id");
+      if (!p.inventory[it.id]) throw err(409, "E_NOT_OWNED", "아직 가지고 있지 않은 상품이에요.", "item_id");
+      p.equip(it.id, body.on !== false);
+    } else if (what === "avatar") {
+      if (body.item_id != null && (!it || it.kind !== "avatar")) throw err(400, "E_BAD_ITEM", "이 상품은 그렇게 쓸 수 없어요.", "item_id");
+      if (!p.setAvatar(body.item_id)) throw err(409, "E_NOT_OWNED", "아직 가지고 있지 않은 프로필 이미지예요.", "item_id");
+    } else throw err(404, "E_NOT_FOUND", "not found");
+    return shopView(me);
+  }
+
   async function handle(method, path, body) {
     await wait(method === "GET" ? 120 : 500);
     const [p] = path.split("?");
@@ -248,6 +374,8 @@
     const me = currentUser();
     if (!me) throw err(401, "E_AUTH_REQUIRED", "로그인이 필요해요.");
     if (m("events")) return { ok: true };
+    if (m("progress")) return progressView(me);
+    if (seg[0] === "shop") return shopRoute(me, method, seg[1], body);
 
     if (m("jobs") && method === "POST") {
       const code = body.get("code");
@@ -340,7 +468,7 @@
       const a = { id: Date.now(), try_no: as.length + 1, round1_text: text, round1: pts, round2: null, hints_used: hints, score, passed: ok, feedback: feedbackOf(pts, ok),
         followup: miss ? { point_id: miss.id, question: `그럼 "${b.rubric.points.find((x) => x.id === miss.id).text.split(" ").slice(0, 3).join(" ")}…" 부분은 어떻게 돼?` } : null };
       as.push(a);
-      return attemptView(a, b.rubric, j.goal);
+      return { ...attemptView(a, b.rubric, j.goal), reward: rewardFor(me, j, c, a) };
     }
     if (m("jobs", "*", "concepts", "*", "followup")) {
       const as = db.attempts[k] || [];
@@ -353,7 +481,7 @@
       a.score = scoreOf(a.round2, a.hints_used);
       a.passed = a.score >= THRESHOLD[j.goal];
       a.feedback = feedbackOf(a.round2, a.passed);
-      return attemptView(a, b.rubric, j.goal);
+      return { ...attemptView(a, b.rubric, j.goal), reward: rewardFor(me, j, c, a) };
     }
     if (m("jobs", "*", "concepts", "*", "check")) {
       const has = (s) => text.includes(s);

@@ -3,6 +3,7 @@
  *
  *   API.auth.me/login/signup/logout/setPet   로그인 (httpOnly 쿠키 otp_session, JS는 못 읽고 fetch가 알아서 붙인다)
  *   API.jobs.*, API.concept.*                 각 엔드포인트 (로그인 필수, 내 과제만 보인다)
+ *   API.progress(), API.shop.*                포인트 · 출석 · 뱃지 · 친밀도 / 상점 (계정별, js/progress.js가 쓴다)
  *   API.event(type, …)                        화면 이벤트 기록 (로그인했을 때만, 실패해도 무시)
  *   API.onAuthRequired = fn                   로그인한 채로 쓰다가 401 E_AUTH_REQUIRED(세션 만료 등)를 받으면 불린다 (app.js)
  *
@@ -95,6 +96,16 @@
     },
 
     health: () => get("/api/health"),
+
+    /** 포인트 · 정지권 · 스트릭 · 잔디(최근 days일) · 뱃지 · 친밀도 · 가진 상품 (backend progress.snapshot) */
+    progress: (days = 400) => get(`/api/progress?days=${days}`),
+    /** 상점. 바꾸는 요청은 모두 GET /api/shop과 같은 모양을 돌려준다. 못 사면 409 (message = 이유) */
+    shop: {
+      get: () => get("/api/shop"),
+      buy: (itemId) => post("/api/shop/buy", { item_id: itemId }),
+      equip: (itemId, on = true) => post("/api/shop/equip", { item_id: itemId, on }),
+      avatar: (itemId) => post("/api/shop/avatar", { item_id: itemId }),
+    },
 
     event(type, extra = {}) {
       if (!authed) return;

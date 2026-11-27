@@ -279,7 +279,7 @@
     result: { met: "짚었어요", partial: "조금 부족", missing: "빠졌어요" },
     verdict: { looks_correct: "잘 구현했어요", needs_work: "고칠 곳이 있어요", incomplete: "아직 덜 됐어요" },
     goal: { flow: "흐름만 이해", explain: "설명할 수 있게", exam: "시험 대비" },
-    threshold: { flow: 50, explain: 70, exam: 85 },
+    threshold: { flow: 50, explain: 65, exam: 80 },
   };
   const PROCESSING = ["queued", "validating", "parsing", "chunking", "extracting", "generating"];
   const BUNDLE_BUSY = ["pending", "generating", "regenerating"];

@@ -9,7 +9,7 @@
   const now = () => Date.now() / 1000;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const STAGES = ["queued", "validating", "parsing", "chunking", "extracting", "generating", "ready"];
-  const THRESHOLD = { flow: 50, explain: 70, exam: 85 };
+  const THRESHOLD = { flow: 50, explain: 65, exam: 80 };
   const GOAL_LABEL = { flow: "흐름만 이해", explain: "설명할 수 있게", exam: "시험 대비" };
   const SCOPE_LABEL = { solve: "과제 해결에 필요한 것만", full: "파일 전체" };
 

@@ -65,6 +65,10 @@ def wrap(tag: str, text: str) -> str:
 
 # ------------------------------------------------------------------ [4] 개념 추출
 
+# 핵심(core) / 디테일 구분: 점수는 핵심 묶음과 디테일 묶음에 비율로 나눠 매긴다 (grade.compute_score, config.CORE_SHARE)
+CORE_RULE = ("  · core: 이 포인트가 빠지면 '이해했다'고 할 수 없는 핵심이면 true(무엇을 하는지·무엇을 묻는지, 중심 원리·방법), "
+             "정확한 식·형상·경계 조건·복잡도·주의점·부연 같은 디테일이면 false. true는 1~2개이며 전체 포인트의 절반 이하.")
+
 EXTRACT_SYSTEM = f"""당신은 프로그래밍 과제물을 분석해 학생이 배워야 할 '핵심 개념(과제 단위)' 목록을 만드는 분석기입니다.
 
 원문은 각 줄 앞에 `L0001|` 형식의 줄 번호가 붙어 있습니다. 노트북(.ipynb)은 `# %% [cell N: code|markdown]` 줄로 셀이 구분됩니다.
@@ -137,7 +141,8 @@ kind가 "todo"인 개념은 무엇을 구현해야 하는지, 필요한 아이�
 
 루브릭(rubric):
 - task: 학생에게 줄 설명 과제 한 문장 (예: "`softmax`가 왜 최댓값을 빼고 계산하는지 설명해 보세요")
-- points: 학생 설명에 들어가야 할 핵심 포인트 3~5개. 각 포인트는 {{"text": "포인트 (한 문장)", "lines": [시작줄, 끝줄]}}.
+- points: 학생 설명에 들어가야 할 핵심 포인트 3~5개. 각 포인트는 {{"text": "포인트 (한 문장)", "lines": [시작줄, 끝줄], "core": true|false}}.
+{CORE_RULE}
   · 포인트 하나에는 아이디어 하나만 쓰세요. '식/동작'과 '그 이유'를 한 포인트에 묶지 말고, 이유가 중요하면 별도 포인트로 만드세요.
   · 첫 포인트는 이 개념이 '무엇을 하는지/무엇을 계산·반환하는지'(가장 기본)로 하고, 뒤로 갈수록 원리·주의점으로 심화하세요.
   · 학습 목표에 맞는 수준으로: '흐름만 이해'면 기본 포인트 위주, '시험 대비'면 정확한 식·형상·경계 조건까지.
@@ -414,7 +419,8 @@ SOLVE_TASK_SYSTEM = f"""당신은 프로그래밍 과제를 돕는 튜터입니�
 
 루브릭(rubric):
 - task: "이 TODO를 어떻게 풀 건지" 묻는 한 문장. 예: "`softmax_cross_entropy`를 어떻게 구현할지 설명해 보세요 — 무엇을 계산하고, 입출력은 어떻고, 어떤 단계로 풀며, 무엇을 조심할지."
-- points: 4~6개. 각 {{"category": "requirement|io|steps|caution", "text": "포인트 한 문장", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "requirement|io|steps|caution", "text": "포인트 한 문장", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   requirement(요구사항 파악), io(입출력·형상), steps(핵심 단계, 1~2개), caution(주의점)이 각각 1개 이상 있어야 합니다.
   포인트 하나에는 아이디어 하나만. lines는 TODO 위치나 레슨 code_ref 범위 안이어야 합니다.
 - misconceptions: 흔한 오해 1~3개
@@ -515,7 +521,8 @@ QUESTION_TASK_SYSTEM = f"""당신은 과제를 돕는 튜터입니다. 학생이
 
 루브릭(rubric):
 - task: "이 문제를 어떻게 풀 건지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "requirement|concept|steps|caution", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "requirement|concept|steps|caution", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   requirement(무엇을 묻는지 파악), concept(핵심 개념·정의), steps(풀이 단계, 1~2개), caution(주의점)이 각각 1개 이상 있어야 합니다.
   basis: "source" = 원문 줄이 근거(lines 필수, 문제 진술이나 레슨 code_ref 범위 안), "general" = 원문에 없는 일반 지식(lines 생략 가능).
   문제 진술 줄을 인용하는 source 포인트가 1개 이상 있어야 하고, general 포인트는 전체의 2/3 이하.
@@ -550,7 +557,8 @@ PREREQ_SYSTEM = f"""당신은 프로그래밍 과제를 돕는 튜터입니다. 
 코드는 직접 옮겨 쓰지 말고 code_ref로 가리키세요. 해요체 한국어로 짧게.
 
 루브릭: task는 "○○이 △△ TODO를 푸는 데 어떻게 쓰이는지 설명해 보세요" 형식,
-points 2~4개 {{"text": "...", "lines": [s, e]}} (첫 포인트는 이 개념이 무엇을 하는지), misconceptions 0~2개.
+points 2~4개 {{"text": "...", "lines": [s, e], "core": true|false}} (첫 포인트는 이 개념이 무엇을 하는지), misconceptions 0~2개.
+{CORE_RULE}
 hints: 빈 목록.
 
 출력 형식: {{"lesson": {{"title": "...", "blocks": [...]}}, "rubric": {{"task": "...", "points": [...], "misconceptions": [...]}}, "hints": []}}
@@ -597,7 +605,8 @@ PROOF_TASK_SYSTEM = f"""당신은 증명 과제를 돕는 튜터입니다. 학�
 
 루브릭(rubric):
 - task: "이 명제를 어떻게 증명할 건지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "setup|steps|completeness|conclusion", "text": "포인트 한 문장 (이것이 없으면 왜 증명이 아닌지 괄호로)", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "setup|steps|completeness|conclusion", "text": "포인트 한 문장 (이것이 없으면 왜 증명이 아닌지 괄호로)", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   setup(가정·기호·증명법 선택), steps(핵심 단계와 그 근거, 1~2개), completeness(모든 경우·기저 사례·빈틈 없음), conclusion(보여야 할 결론에 도달)이 각각 1개 이상.
   basis: "source" = 문제 진술 줄이 근거(lines 필수), "general" = 일반 지식. 문제 진술을 인용하는 source 포인트가 1개 이상 있어야 합니다.
 - misconceptions: 흔한 오해 1~3개 (역 방향 증명, 순환 논증 등)
@@ -657,7 +666,8 @@ DATA_TASK_SYSTEM = f"""당신은 데이터 분석 과제를 돕는 튜터입니�
 
 루브릭(rubric):
 - task: "이 문항을 어떻게 분석하고 결과를 어떻게 해석할지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "method|assumption|interpret|limit", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "method|assumption|interpret|limit", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   method(알맞은 방법과 변수 선택), assumption(가정·데이터 확인: 정규성·등분산·선형성·결측·이상값), interpret(결과 값의 뜻: 계수 부호·크기와 단위, p값, R²),
   limit(한계: 상관≠인과, 표본·측정의 한계)이 각각 1개 이상. interpret 포인트는 '무엇을 해석해야 하는지'만 쓰고 값은 쓰지 마세요.
   basis: "source" = 문항·데이터 문서 줄이 근거(lines 필수), "general" = 일반 지식. source 포인트가 1개 이상 있어야 합니다.
@@ -712,7 +722,8 @@ LAB_TASK_SYSTEM = f"""당신은 실험 보고서 과제를 돕는 튜터입니�
 
 루브릭(rubric):
 - task: "이 보고서(문항)를 어떻게 쓸지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "structure|result|error|conclusion", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "structure|result|error|conclusion", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   structure(지침이 요구하는 절·표·그래프를 갖춤), result(결과 계산과 이론값 비교, 단위·유효 숫자), error(구체적인 오차 원인과 크기·방향),
   conclusion(목적에 맞는 결론과 개선 방안)이 각각 1개 이상. basis: "source" = 지침·데이터 줄(lines 필수), "general" = 일반 지식.
 - misconceptions: 흔한 오해 1~3개
@@ -765,7 +776,8 @@ READING_TASK_SYSTEM = f"""당신은 읽기 과제(글·기사·논문을 읽고 
 
 루브릭(rubric):
 - task: "이 글을 어떻게 읽고 요약(비평)할지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "claim|evidence|accuracy|evaluation", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "claim|evidence|accuracy|evaluation", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   claim(글의 핵심 주장을 빠짐없이 — 양쪽 주장이 있으면 양쪽 모두), evidence(주장을 받치는 근거·수치), accuracy(원문을 왜곡하지 않음: 수치·인과·한계),
   evaluation(요약이면 핵심과 부수를 구분, 비평이면 자기 판단과 근거·반론 고려)이 각각 1개 이상.
   claim·evidence 포인트는 근거 원문 줄(lines)이 반드시 있는 source 포인트로 쓰세요.
@@ -819,7 +831,8 @@ CASE_TASK_SYSTEM = f"""당신은 사례 분석 과제(경영·법·윤리 사례
 
 루브릭(rubric):
 - task: "이 사례를 어떻게 분석하고 판단할지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "issue|rule|application|conclusion", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "issue|rule|application|conclusion", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   issue(핵심 쟁점 파악), rule(판단 기준·원칙), application(사례의 구체적 사실에 기준을 적용, 반대 입장 검토), conclusion(근거와 일관된 결론 — 어느 쪽 결론이든 됨)이 각각 1개 이상.
   conclusion 포인트 문장에는 특정 결론을 쓰지 말고 "근거와 일관된 결론을 밝힌다"처럼 쓰세요.
 - misconceptions: 흔한 오해 1~3개
@@ -871,7 +884,8 @@ DESIGN_TASK_SYSTEM = f"""당신은 설계 과제(DB 스키마·ERD, 논리회로
 
 루브릭(rubric):
 - task: "이 설계를 어떻게 할지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "requirement|structure|constraint|rationale", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "requirement|structure|constraint|rationale", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   requirement(요구사항을 빠짐없이 반영), structure(엔터티·관계·카디널리티 / 입출력·상태 구조), constraint(키·제약·정규형 / 최소화·무관 조건·타이밍),
   rationale(설계 결정의 이유)가 각각 1개 이상. 단 문제가 이유·설명을 묻지 않으면(교재 연습문제처럼 설계만 요구) rationale은 빼고,
   문제가 요구한 제출물(예: 자가 시작 확인, 무관 조건 설명)을 포인트로 삼으세요.
@@ -924,7 +938,8 @@ PROPOSAL_TASK_SYSTEM = f"""당신은 기획서·제안서·발표 자료 과제�
 
 루브릭(rubric):
 - task: "이 기획서(발표)를 어떻게 구성할지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "coverage|evidence|feasibility|clarity", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "coverage|evidence|feasibility|clarity", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   coverage(지침의 요구 항목을 모두 다룸), evidence(문제와 효과의 근거·수치·출처), feasibility(일정·예산·자원·위험의 실현 가능성),
   clarity(구성과 핵심 메시지가 분명함)가 각각 1개 이상.
 - misconceptions: 흔한 오해 1~3개
@@ -986,7 +1001,8 @@ LANGUAGE_TASK_SYSTEM = f"""당신은 외국어 과제(작문·번역·문법 연
 
 루브릭(rubric):
 - task: "이 과제를 어떻게 쓸(옮길) 건지" 묻는 한 문장.
-- points: 4~6개. 각 {{"category": "requirement|concept|steps|caution", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e]}}.
+- points: 4~6개. 각 {{"category": "requirement|concept|steps|caution", "text": "포인트 한 문장", "basis": "source|general", "lines": [s, e], "core": true|false}}.
+{CORE_RULE}
   requirement(과제 조건 파악), concept(쓸 문법·표현), steps(구성·옮기는 순서, 1~2개), caution(흔한 오류)이 각각 1개 이상.
   basis: "source" = 과제 진술 줄이 근거(lines 필수), "general" = 일반 지식. 과제 진술을 인용하는 source 포인트가 1개 이상 있어야 합니다.
 - misconceptions: 흔한 오해 1~3개

@@ -6,7 +6,7 @@ import builtins
 import re
 import textwrap
 
-from .config import HINT_PENALTY, PASS_THRESHOLD, settings
+from .config import CORE_SHARE, HINT_PENALTY, PASS_THRESHOLD, settings
 from .ingest import langs as LG
 from .ingest.source import Source
 from .llm import LLM, PRIORITY_INTERACTIVE
@@ -71,11 +71,24 @@ def is_code_only(text: str) -> bool:
     return code / len(lines) >= 0.7 and hangul / max(1, len(text.replace(" ", ""))) < 0.15
 
 
+def base_score(points: list[dict], core_share: float = CORE_SHARE) -> float:
+    """힌트 감점 전 점수 0~100. 핵심(core) 포인트 묶음이 core_share, 디테일 묶음이 나머지를 가져가고 묶음 안에서는 평균.
+    한쪽 묶음이 비었거나 core 표시가 없는 예전 루브릭이면 전체 평균(동등 배점)."""
+    if not points:
+        return 0.0
+    def mean(ps):
+        return sum(SCORE[p["result"]] for p in ps) / len(ps)
+    core = [p for p in points if p.get("core")]
+    rest = [p for p in points if not p.get("core")]
+    if not core or not rest:
+        return 100.0 * mean(points)
+    return 100.0 * (core_share * mean(core) + (1 - core_share) * mean(rest))
+
+
 def compute_score(points: list[dict], hints_used: int) -> float:
     if not points:
         return 0.0
-    base = 100.0 * sum(SCORE[p["result"]] for p in points) / len(points)
-    return max(0.0, round(base - HINT_PENALTY * hints_used, 1))
+    return max(0.0, round(base_score(points) - HINT_PENALTY * hints_used, 1))
 
 
 def passed(score: float, goal: str) -> bool:
@@ -146,10 +159,12 @@ def make_feedback(points: list[dict], rubric: dict, passed: bool, notes: list[st
 
 
 def pick_followup_point(points: list[dict]) -> dict | None:
-    for want in ("missing", "partial"):
-        for p in points:
-            if p["result"] == want:
-                return p
+    """추가 질문할 포인트: 핵심(core)의 빠짐 → 핵심의 부분 → 디테일의 빠짐 → 디테일의 부분 순."""
+    for core in (True, False):
+        for want in ("missing", "partial"):
+            for p in points:
+                if bool(p.get("core")) == core and p["result"] == want:
+                    return p
     return None
 
 

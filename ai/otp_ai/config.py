@@ -145,7 +145,8 @@ class Settings:
 
 settings = Settings()
 
-PASS_THRESHOLD = {"flow": 50, "explain": 70, "exam": 85}           # 학습 목표별 통과 점수
+PASS_THRESHOLD = {"flow": 50, "explain": 65, "exam": 80}           # 학습 목표별 통과 점수
 GOAL_LABEL = {"flow": "흐름만 이해", "explain": "설명할 수 있게", "exam": "시험 대비"}
 SCOPE_LABEL = {"solve": "과제 해결에 필요한 것만", "full": "파일 전체"}
 HINT_PENALTY = 10                                                  # 힌트 1회당 감점
+CORE_SHARE = 0.9                                                   # 설명 점수에서 핵심(core) 묶음의 비중, 나머지는 디테일 묶음 (ai_patch 실험: 0.875~0.975가 최적)

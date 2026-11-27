@@ -429,6 +429,31 @@ def normalize_lesson(obj: Any, concept: dict, n_lines: int, level: str, v: Verdi
     return {"concept_id": concept["id"], "title": title, "blocks": blocks}
 
 
+def _is_core(x: Any) -> bool:
+    return x is True or _txt(x).lower() in ("true", "yes", "1", "core", "핵심")
+
+
+def max_core(n: int) -> int:
+    """핵심(core) 포인트 상한: 1~2개, 전체의 절반 이하 (포인트 3개면 1개)."""
+    return min(2, max(1, n // 2))
+
+
+def fix_core(points: list[dict], absorbed: list[str]) -> None:
+    """core 표시 정리 (반려하지 않고 흡수): 없으면 첫 포인트(= 무엇을 하는지), 상한을 넘으면 앞에서부터 상한까지만."""
+    if not points:
+        return
+    flagged = [p for p in points if p.get("core")]
+    if not flagged:
+        points[0]["core"] = True
+        absorbed.append("default_core")
+    elif len(flagged) > max_core(len(points)):
+        for p in flagged[max_core(len(points)):]:
+            p["core"] = False
+        absorbed.append(f"trim_core:{len(flagged)}")
+    for p in points:
+        p["core"] = bool(p.get("core"))
+
+
 def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level: str, v: Verdict,
                      extra_allowed: list[tuple[int, int]] | None = None, mode: str = "default") -> dict:
     if not isinstance(obj, dict):
@@ -461,6 +486,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
         if question and (_txt(p.get("basis")).lower() == "general" or r is None):
             # 2단계: 원문 밖 일반 지식. 줄은 문제 진술(개념 첫 범위)에 묶어 두고 basis로 구분한다
             pt = {"text": text, "lines": list(concept["ranges"][0]), "basis": "general"}
+            pt["core"] = _is_core(p.get("core"))
             cat = _cat(p.get("category") or p.get("type"), concept)
             if cat:
                 pt["category"] = cat
@@ -487,6 +513,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.failed_parts.add("rubric")
             continue
         pt = {"text": text, "lines": list(c)}
+        pt["core"] = _is_core(p.get("core"))
         if question:
             pt["basis"] = "source"
         cat = _cat(p.get("category") or p.get("type"), concept)
@@ -531,6 +558,7 @@ def normalize_rubric(obj: Any, concept: dict, lesson: dict, n_lines: int, level:
             v.failed_parts.add("rubric")
     for i, p in enumerate(points, 1):
         p["id"] = f"p{i}"
+    fix_core(points, v.absorbed)
     mis = obj.get("misconceptions") or []
     if not isinstance(mis, list):
         mis = [mis]
@@ -824,7 +852,11 @@ def normalize_grade(obj: Any, rubric: dict) -> tuple[list[dict] | None, list[str
         notes.append(f"default_missing:{pid}")
     mis = obj.get("misconceptions_hit") or []
     mis = [t for m in (mis if isinstance(mis, list) else [mis]) if (t := _txt(m))][:3]
-    return [by_id[pid] for pid in ids], notes, mis
+    out = [by_id[pid] for pid in ids]
+    if any("core" in p for p in rubric["points"]):   # 핵심/디테일 배점용 (core 없는 예전 루브릭은 표시 없음 → 동등 배점)
+        core = {p["id"]: bool(p.get("core")) for p in rubric["points"]}
+        out = [{**p, "core": core[p["id"]]} for p in out]
+    return out, notes, mis
 
 
 ANSWER_LEAK_SIM = 0.72

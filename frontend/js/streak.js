@@ -7,6 +7,7 @@
  *   Streak.count()        오늘(또는 어제)까지 이어진 연속 출석 일수
  *   Streak.best()         지금까지 가장 길었던 연속 일수
  *   Streak.week(offset)   이번 주(월~일) 기준 offset주 전후의 7일 [{date, key, on, frozen, today, future}]
+ *   Streak.flameButton(lit) 누르면 불씨 · 불똥이 우수수 튀는 불꽃 버튼 (연달아 누를수록 더 많이) — 홈 스트릭 카드 · 오른쪽 패널
  */
 (function () {
   const pad = (n) => String(n).padStart(2, "0");
@@ -55,6 +56,59 @@
     return el;
   }
 
+  const reduce = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /**
+   * 누르면: 불꽃은 살짝 일렁이기만 하고, 불씨(작고 밝은 점) · 불똥(길게 튀는 조각)이 위로 우수수 흩어진다.
+   * 1.2초 안에 연달아 누르면 한 번에 튀는 양이 늘어난다 (최대 3배). 꺼진 불꽃도 잠깐 붙는다
+   */
+  function ignite(host) {
+    const f = host.querySelector(".flame");
+    if (!f) return;
+    f.classList.remove("is-whoosh");
+    void f.offsetWidth;   // 연달아 눌러도 처음부터 다시
+    f.classList.add("is-whoosh");
+    clearTimeout(host._whoosh);
+    host._whoosh = setTimeout(() => f.classList.remove("is-whoosh"), 1000);
+    if (navigator.vibrate) try { navigator.vibrate(15); } catch { /* 지원 안 함 */ }
+    if (reduce()) return;
+    const now = Date.now();
+    host._combo = now - (host._last || 0) < 1200 ? Math.min(3, (host._combo || 1) + 0.5) : 1;
+    host._last = now;
+    const glow = document.createElement("span");
+    glow.className = "flame-glow";
+    host.append(glow);
+    setTimeout(() => glow.remove(), 700);
+    const n = Math.round(24 * host._combo);
+    for (let i = 0; i < n; i++) {
+      const streak = Math.random() < 0.3;   // 30%는 길게 튀는 불똥, 나머지는 작은 불씨
+      const e = document.createElement("span");
+      e.className = streak ? "flame-ember flame-ember--streak" : "flame-ember";
+      const a = (-90 + (Math.random() - 0.5) * 150) * (Math.PI / 180);   // 위쪽 넓은 부채꼴
+      const d = (streak ? 60 : 28) + Math.random() * (streak ? 70 : 60);
+      const dx = Math.cos(a) * d, dy = Math.sin(a) * d;
+      e.style.setProperty("--dx", dx.toFixed(1) + "px");
+      e.style.setProperty("--dy", dy.toFixed(1) + "px");
+      e.style.setProperty("--fall", (10 + Math.random() * 24).toFixed(1) + "px");   // 끝에서 살짝 떨어짐
+      e.style.setProperty("--rot", (Math.atan2(dy, dx) * 180 / Math.PI + 90).toFixed(0) + "deg");
+      e.style.setProperty("--s", (streak ? 2.5 + Math.random() * 1.5 : 2.5 + Math.random() * 4.5).toFixed(1) + "px");
+      e.style.setProperty("--t", (0.7 + Math.random() * 0.6).toFixed(2) + "s");
+      e.style.left = 50 + (Math.random() - 0.5) * 30 + "%";
+      e.style.animationDelay = (Math.random() * 0.18).toFixed(2) + "s";
+      host.append(e);
+      setTimeout(() => e.remove(), 1600);
+    }
+  }
+  function flameButton(lit = true, label = "불꽃 키우기") {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "flame-btn";
+    b.setAttribute("aria-label", label);
+    b.append(flame(lit));
+    b.addEventListener("click", (e) => { e.stopPropagation(); ignite(b); });
+    return b;
+  }
+
   /** 연속 일수에 맞춘 응원 한마디. short = 모바일 홈 스트릭 카드 제목 옆 한 줄용 (10자 안팎) */
   function cheer(n, short) {
     if (short) {
@@ -73,5 +127,42 @@
     return "꺼지지 않는 불꽃이에요. 정말 대단해요!";
   }
 
-  window.Streak = { touch, count, best, week, WEEKDAY, flame, cheer };
+  /**
+   * 출석 잔디 카드 (홈 · 프로필, 모바일 · 데스크탑 공용). 진하기 = 그날 통과한 개념 수 (js/progress.js)
+   *   weeks   보일 주 수 (기본: 모바일 15주, 데스크탑 26주 ≈ 반년)
+   *   title   카드 제목 · summary true면 연속 · 최고 기록 · 출석한 날 줄을 붙임 (프로필)
+   */
+  function grassCard({ weeks, title = "출석 잔디", summary = false } = {}) {
+    const { h, icon } = UI;
+    const n = weeks || (UI.desk && UI.desk.matches ? 26 : 15);
+    const cols = Progress.grass(n);
+    const months = cols.map((col, i) => {
+      const first = col.find((c) => c.day.endsWith("-01") || (i === 0 && c === col[0]));
+      return h("span.grass__m", first ? Number(first.day.slice(5, 7)) + "월" : "");
+    });
+    const cell = (c) => h("span.grass__c" + (c.future ? ".is-future" : c.frozen ? ".is-frozen" : ".l" + c.level), {
+      title: c.future ? "" : `${c.day} · ${c.frozen ? "정지권으로 쉼" : c.active ? `출석 · 통과 ${c.passed}개` : "쉼"}`,
+    });
+    const active = cols.flat().filter((c) => c.active).length;
+    const st = count();
+    return h("section.card.grass-card", { "aria-label": "출석 잔디", style: { "--weeks": String(n) } },
+      h("div.grass-card__head",
+        h("div.grass-streak", h("p", h("strong", title)),
+          Progress.freezes ? h("span.chip.chip--freeze", { title: "스트릭 정지권" }, "❄ " + Progress.freezes) : null),
+        h("a.points", { href: "#/shop", "aria-label": "상점 가기" }, h("strong", Progress.points.toLocaleString()), h("span", "P"), icon("arrow", 16))),
+      summary ? h("div.grass-sum",
+        h("span", "연속 ", h("b", st), "일"), h("span", "최고 ", h("b", Math.max(best(), st)), "일"),
+        h("span", `최근 ${n}주 출석 `, h("b", active), "일")) : null,
+      h("div.grass", { role: "img", "aria-label": `최근 ${n}주 출석 ${active}일` },
+        h("div.grass__dow", WEEKDAY.map((d, i) => h("span", i % 2 ? d : ""))),
+        h("div.grass__body",
+          h("div.grass__months", months),
+          h("div.grass__cols", cols.map((col) => h("div.grass__col", col.map(cell)))))),
+      h("div.grass-card__foot",
+        h("span.grass__legend", "적음", [1, 2, 3, 4].map((l) => h("span.grass__c.l" + l)), "많음",
+          h("span.grass__c.is-frozen", { style: { marginLeft: "10px" } }), "정지권"),
+        h("span.form-hint", byExplain() ? "설명을 제출한 날이 출석이에요" : "앱을 연 날이 출석이에요")));
+  }
+
+  window.Streak = { touch, count, best, week, WEEKDAY, flame, flameButton, ignite, cheer, grassCard };
 })();

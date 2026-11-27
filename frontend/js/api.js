@@ -7,17 +7,19 @@
  *   API.onAuthRequired = fn                   로그인한 채로 쓰다가 401 E_AUTH_REQUIRED(세션 만료 등)를 받으면 불린다 (app.js)
  *
  * 서버 없이 보기: file:// 로 열거나 주소에 ?mock=1 을 붙이면 mock.js 의 가짜 서버(window.MockServer)를 쓴다.
- * 오류는 ApiError {status, code, message} 로 던진다. message는 서버가 준 한국어 안내.
+ * 오류는 ApiError {status, code, message, field} 로 던진다. message는 서버가 준 한국어 안내,
+ * field는 문제가 된 입력칸 이름 (username · password · file · code · instructions · text …, 없으면 null).
  */
 (function () {
   const params = new URLSearchParams(location.search);
   const MOCK = location.protocol === "file:" || params.get("mock") === "1";
 
   class ApiError extends Error {
-    constructor(status, code, message) {
+    constructor(status, code, message, field) {
       super(message || "요청에 실패했어요.");
       this.status = status;
       this.code = code || "E_UNKNOWN";
+      this.field = field || null;
     }
   }
 
@@ -40,7 +42,11 @@
     const data = await res.json().catch(() => null);
     if (!res.ok) {
       const e = data && data.error;
-      throw new ApiError(res.status, e && e.code, e ? e.message : `요청에 실패했어요 (${res.status})`);
+      // 서버 앞단(프록시)이 JSON이 아닌 오류를 줄 때: 413 = 요청이 너무 큼, 502~504 = 서버가 잠시 응답 없음
+      const fallback = res.status === 413 ? "파일이 너무 커요."
+        : res.status >= 502 && res.status <= 504 ? "서버가 잠시 응답하지 않아요. 조금 뒤 다시 시도해 주세요."
+        : `요청에 실패했어요 (${res.status})`;
+      throw new ApiError(res.status, e && e.code, e ? e.message : fallback, e && e.field);
     }
     return data;
   }
@@ -84,6 +90,8 @@
         await send("POST", "/api/auth/logout", {}).catch(() => {});
       },
       setPet: (petId) => request("PATCH", "/api/auth/me", { pet_id: petId }),
+      /** 비밀번호 재설정 (프로필). 오류 field: current_password | new_password */
+      changePassword: (current, next) => request("POST", "/api/auth/password", { current_password: current, new_password: next }),
     },
 
     health: () => get("/api/health"),

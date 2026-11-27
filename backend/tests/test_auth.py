@@ -46,6 +46,40 @@ def test_signup_login_logout(anon):
     assert c.get("/api/auth/me").json()["username"] == "alice"
 
 
+def test_change_password(anon):
+    """프로필 비밀번호 재설정: 지금 비밀번호 확인 · 규칙 · 같은 비밀번호 거절, 바꾸면 다른 기기 로그인은 끊김."""
+    # 앱(lifespan)은 프로세스에 하나라 TestClient를 둘 띄우면 DB 풀이 다른 이벤트 루프에 묶인다.
+    # 클라이언트 하나에서 쿠키만 바꿔 "기기 A / 기기 B"를 흉내 낸다
+    c = anon
+    c.post("/api/auth/signup", json={"username": "paula", "password": PASSWORD})
+    dev_a = c.cookies.get("otp_session")
+    c.cookies.clear()
+    c.post("/api/auth/login", json={"username": "paula", "password": PASSWORD})     # 다른 기기
+    dev_b = c.cookies.get("otp_session")
+    assert dev_a and dev_b and dev_a != dev_b
+
+    def use(token):
+        c.cookies.clear()
+        c.cookies.set("otp_session", token)
+
+    use(dev_a)
+    url = "/api/auth/password"
+    r = c.post(url, json={"current_password": "wrong-one", "new_password": "brand-new-pw"})
+    assert r.status_code == 400 and r.json()["error"]["field"] == "current_password"
+    r = c.post(url, json={"current_password": PASSWORD, "new_password": "short"})
+    assert r.status_code == 400 and r.json()["error"]["field"] == "new_password"
+    r = c.post(url, json={"current_password": PASSWORD, "new_password": PASSWORD})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "E_SAME_PASSWORD"
+    assert c.post(url, json={"current_password": PASSWORD, "new_password": "brand-new-pw"}).json()["ok"]
+    assert c.get("/api/auth/me").status_code == 200        # 바꾼 기기는 그대로
+
+    use(dev_b)
+    assert c.get("/api/auth/me").status_code == 401        # 다른 기기는 로그아웃
+    c.cookies.clear()
+    assert c.post("/api/auth/login", json={"username": "paula", "password": PASSWORD}).status_code == 401
+    assert c.post("/api/auth/login", json={"username": "paula", "password": "brand-new-pw"}).status_code == 200
+
+
 def test_password_is_hashed_and_session_token_not_stored(anon):
     anon.post("/api/auth/signup", json={"username": "bob", "password": PASSWORD})
     u = _query("SELECT password_hash FROM users WHERE username='bob'")[0]
@@ -63,12 +97,40 @@ def test_password_is_hashed_and_session_token_not_stored(anon):
 def test_signup_validation(anon, body, code):
     r = anon.post("/api/auth/signup", json=body)
     assert r.status_code == 400 and r.json()["error"]["code"] == code
+    assert r.json()["error"]["field"] == ("username" if code == "E_BAD_USERNAME" else "password")
+
+
+@pytest.mark.parametrize("username,msg", [
+    ("", "아이디를 입력해 주세요."),
+    ("한글아이디", "영문 소문자, 숫자, _ . - 만 쓸 수 있어요."),
+    ("ab", "아이디는 3~32자로 입력해 주세요."),
+    ("a" * 33, "아이디는 3~32자로 입력해 주세요."),
+])
+def test_signup_username_messages(username, msg):
+    """규칙마다 다른 문구 (frontend/js/views/login.js · mock.js 와 같아야 함). DB 없이 도는 단위 검사."""
+    from app.auth import USERNAME_RE, username_problem
+    assert username_problem(username) == msg and not USERNAME_RE.match(username)
+    assert username_problem("ok_name.1-2") is None
+
+
+def test_signup_password_messages():
+    from app.auth import password_problem
+    assert password_problem("") == "비밀번호를 입력해 주세요."
+    assert password_problem("short") == "비밀번호는 8자 이상 입력해 주세요."
+    assert password_problem("x" * 129) == "비밀번호는 128자 이하로 입력해 주세요."
+    assert password_problem("x" * 8) is None
+
+
+def test_bad_request_shape(anon):
+    """형식 오류(422)도 {"error": {code, message, field}} 모양."""
+    r = anon.post("/api/auth/signup", json={"username": "zed"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "E_BAD_REQUEST" and r.json()["error"]["field"] == "password"
 
 
 def test_duplicate_username(anon):
     assert anon.post("/api/auth/signup", json={"username": "dave", "password": PASSWORD}).status_code == 201
     r = anon.post("/api/auth/signup", json={"username": "DAVE", "password": PASSWORD})
-    assert r.status_code == 409 and r.json()["error"]["code"] == "E_USERNAME_TAKEN"
+    assert r.status_code == 409 and r.json()["error"]["code"] == "E_USERNAME_TAKEN" and r.json()["error"]["field"] == "username"
 
 
 def test_expired_session_is_rejected(anon):
@@ -172,7 +234,8 @@ def test_daily_job_quota(client, monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "max_jobs_per_day", 2)
     upload(client, VAL / "08_tiny.py")
-    upload(client, VAL / "08_tiny.py")
+    jid = upload(client, VAL / "08_tiny.py")
+    assert client.delete(f"/api/jobs/{jid}").status_code == 200        # 지워도 한도는 돌아오지 않는다
     r = client.post("/api/jobs", files={"file": ("08_tiny.py", (VAL / "08_tiny.py").read_bytes())})
     assert r.status_code == 429 and r.json()["error"]["code"] == "E_QUOTA"
 

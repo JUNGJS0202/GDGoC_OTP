@@ -38,10 +38,36 @@ _N, _R, _P = 2 ** 14, 8, 1
 
 
 class AuthError(Exception):
-    """main.py의 APIError와 같은 모양으로 응답한다 ({"error": {"code", "message"}})."""
+    """main.py의 APIError와 같은 모양으로 응답한다 ({"error": {"code", "message", "field"?}}).
+    field = 문제가 된 입력칸 (username | password). 프론트가 그 칸에 빨간 테두리와 문구를 단다."""
 
-    def __init__(self, status: int, code: str, message: str):
-        self.status, self.code, self.message = status, code, message
+    def __init__(self, status: int, code: str, message: str, field: str | None = None):
+        self.status, self.code, self.message, self.field = status, code, message, field
+
+
+# 가입 규칙마다 다른 문구 (frontend/js/views/login.js · mock.js 도 같은 문구를 쓴다)
+_USERNAME_CHARS_RE = re.compile(r"^[a-z0-9_.-]*$")
+
+
+def username_problem(username: str) -> str | None:
+    """아이디가 USERNAME_RE를 어긴 이유 한 문장. 문제없으면 None."""
+    if not username:
+        return "아이디를 입력해 주세요."
+    if not _USERNAME_CHARS_RE.match(username):
+        return "영문 소문자, 숫자, _ . - 만 쓸 수 있어요."
+    if not 3 <= len(username) <= 32:
+        return "아이디는 3~32자로 입력해 주세요."
+    return None
+
+
+def password_problem(password: str) -> str | None:
+    if not password:
+        return "비밀번호를 입력해 주세요."
+    if len(password) < PASSWORD_MIN:
+        return f"비밀번호는 {PASSWORD_MIN}자 이상 입력해 주세요."
+    if len(password) > PASSWORD_MAX:
+        return f"비밀번호는 {PASSWORD_MAX}자 이하로 입력해 주세요."
+    return None
 
 
 # ------------------------------------------------------------------ 비밀번호 해시
@@ -153,13 +179,20 @@ class MeIn(BaseModel):
     pet_id: str
 
 
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
 @router.post("/signup", status_code=201)
 async def signup(body: SignupIn, request: Request, response: Response):
     username = body.username.strip().lower()
-    if not USERNAME_RE.match(username):
-        raise AuthError(400, "E_BAD_USERNAME", "아이디는 영문 소문자·숫자·_ . - 로 3~32자예요.")
-    if not PASSWORD_MIN <= len(body.password) <= PASSWORD_MAX:
-        raise AuthError(400, "E_BAD_PASSWORD", f"비밀번호는 {PASSWORD_MIN}~{PASSWORD_MAX}자예요.")
+    if msg := username_problem(username):
+        raise AuthError(400, "E_BAD_USERNAME", msg, "username")
+    if not USERNAME_RE.match(username):   # username_problem과 같은 규칙이지만, 둘이 어긋나도 규칙은 지킨다
+        raise AuthError(400, "E_BAD_USERNAME", "영문 소문자, 숫자, _ . - 로 3~32자를 입력해 주세요.", "username")
+    if msg := password_problem(body.password):
+        raise AuthError(400, "E_BAD_PASSWORD", msg, "password")
     if _recent(_signups, 3600) >= settings.max_signups_per_hour:
         raise AuthError(429, "E_RATE_LIMIT", "지금은 가입이 많아요. 잠시 뒤에 다시 시도해 주세요.")
     if body.pet_id is not None:
@@ -170,7 +203,7 @@ async def signup(body: SignupIn, request: Request, response: Response):
         "INSERT INTO users (username, password_hash, pet_id, created_at) VALUES ($1,$2,$3,$4)"
         " ON CONFLICT (username) DO NOTHING RETURNING id", username, pw_hash, body.pet_id, now())
     if uid is None:
-        raise AuthError(409, "E_USERNAME_TAKEN", "이미 쓰고 있는 아이디예요.")
+        raise AuthError(409, "E_USERNAME_TAKEN", "이미 가입된 아이디라 쓸 수 없어요.", "username")
     _signups.append(time.time())
     await db.execute("INSERT INTO events (user_id, type, payload, created_at) VALUES ($1,$2,$3,$4)",
                      uid, "signup", {"pet_id": body.pet_id}, now())
@@ -181,14 +214,19 @@ async def signup(body: SignupIn, request: Request, response: Response):
 @router.post("/login")
 async def login(body: LoginIn, request: Request, response: Response):
     username = body.username.strip().lower()
-    if _recent(_failures[username], FAIL_WINDOW) >= settings.max_login_failures:
+    if not username:
+        raise AuthError(400, "E_BAD_USERNAME", "아이디를 입력해 주세요.", "username")
+    if not body.password:
+        raise AuthError(400, "E_BAD_PASSWORD", "비밀번호를 입력해 주세요.", "password")
+    # .get: 실패한 적 없는 아이디로 물어볼 때마다 빈 기록이 쌓이지 않게
+    if _recent(_failures.get(username, deque()), FAIL_WINDOW) >= settings.max_login_failures:
         raise AuthError(429, "E_RATE_LIMIT", "로그인 실패가 많아요. 15분 뒤에 다시 시도해 주세요.")
     db = request.app.state.db
     u = await db.fetchrow("SELECT * FROM users WHERE username=$1", username)
     ok = await asyncio.to_thread(verify_password, body.password, u["password_hash"] if u else _DUMMY_HASH)
     if not (u and ok):
         _failures[username].append(time.time())
-        raise AuthError(401, "E_LOGIN_FAILED", "아이디 또는 비밀번호가 맞지 않아요.")
+        raise AuthError(401, "E_LOGIN_FAILED", "아이디 또는 비밀번호가 맞지 않아요.", "password")
     _failures.pop(username, None)
     await db.execute("UPDATE users SET last_login_at=$2 WHERE id=$1", u["id"], now())
     await _create_session(request, response, u["id"])
@@ -207,6 +245,35 @@ async def logout(request: Request, response: Response):
 @router.get("/me")
 async def me(user: dict = Depends(current_user)):
     return _user_view(user)
+
+
+@router.post("/password")
+async def change_password(body: PasswordIn, request: Request, user: dict = Depends(current_user)):
+    """비밀번호 재설정 (프로필). 지금 비밀번호를 확인하고 바꾼 뒤, 이 기기 말고 다른 곳의 로그인은 모두 끊는다.
+    지금 비밀번호 실패는 로그인 실패와 같은 한도로 센다 (세션을 훔친 사람이 비밀번호를 알아내지 못하게)."""
+    key = user["username"]
+    if _recent(_failures.get(key, deque()), FAIL_WINDOW) >= settings.max_login_failures:
+        raise AuthError(429, "E_RATE_LIMIT", "비밀번호를 여러 번 틀렸어요. 15분 뒤에 다시 시도해 주세요.")
+    if not body.current_password:
+        raise AuthError(400, "E_BAD_PASSWORD", "지금 비밀번호를 입력해 주세요.", "current_password")
+    db = request.app.state.db
+    stored = await db.fetchval("SELECT password_hash FROM users WHERE id=$1", user["id"])
+    if not await asyncio.to_thread(verify_password, body.current_password, stored or _DUMMY_HASH):
+        _failures[key].append(time.time())
+        raise AuthError(400, "E_WRONG_PASSWORD", "지금 비밀번호가 맞지 않아요.", "current_password")
+    _failures.pop(key, None)
+    if msg := password_problem(body.new_password):
+        raise AuthError(400, "E_BAD_PASSWORD", msg, "new_password")
+    if body.new_password == body.current_password:
+        raise AuthError(400, "E_SAME_PASSWORD", "지금 비밀번호와 다른 비밀번호를 입력해 주세요.", "new_password")
+    pw_hash = await asyncio.to_thread(hash_password, body.new_password)
+    token = request.cookies.get(COOKIE) or ""
+    async with db.transaction() as c:
+        await c.execute("UPDATE users SET password_hash=$2 WHERE id=$1", user["id"], pw_hash)
+        await c.execute("DELETE FROM auth_sessions WHERE user_id=$1 AND token_hash <> $2", user["id"], _token_hash(token))
+    await db.execute("INSERT INTO events (user_id, type, payload, created_at) VALUES ($1,$2,$3,$4)",
+                     user["id"], "password_change", {}, now())
+    return {"ok": True}
 
 
 @router.patch("/me")

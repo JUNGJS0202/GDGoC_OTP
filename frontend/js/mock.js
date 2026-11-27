@@ -121,7 +121,7 @@
   }
   makeJob({ id: "demo00000001", filename: "hw1_fact.py", lines: SAMPLE, goal: "explain", scope: "full", user_id: 1, instant: true }); // 미리보기 계정 demo 의 과제
 
-  const err = (status, code, message) => Object.assign(new Error(message), { status, code });
+  const err = (status, code, message, field) => Object.assign(new Error(message), { status, code, field });
   const key = (j, c) => j + "/" + c;
   const status = (j) => STAGES[j.stageIdx];
 
@@ -194,19 +194,38 @@
       return userView(me);
     }
     if (what === "logout") { auth.me = null; saveAuth(); return { ok: true }; }
+    if (what === "password") {   // backend auth.change_password 흉내
+      if (!me) throw err(401, "E_AUTH_REQUIRED", "로그인이 필요해요.");
+      const cur = String(body.current_password || ""), nw = String(body.new_password || "");
+      if (!cur) throw err(400, "E_BAD_PASSWORD", "지금 비밀번호를 입력해 주세요.", "current_password");
+      if (cur !== me.password) throw err(400, "E_WRONG_PASSWORD", "지금 비밀번호가 맞지 않아요.", "current_password");
+      const bad = !nw ? "비밀번호를 입력해 주세요." : nw.length < 8 ? "비밀번호는 8자 이상 입력해 주세요." : nw.length > 128 ? "비밀번호는 128자 이하로 입력해 주세요." : "";
+      if (bad) throw err(400, "E_BAD_PASSWORD", bad, "new_password");
+      if (nw === cur) throw err(400, "E_SAME_PASSWORD", "지금 비밀번호와 다른 비밀번호를 입력해 주세요.", "new_password");
+      me.password = nw;
+      saveAuth();
+      return { ok: true };
+    }
     const username = String(body.username || "").trim().toLowerCase();
     const password = String(body.password || "");
     if (what === "login") {
       const u = auth.users.find((x) => x.username === username && x.password === password);
-      if (!u) throw err(401, "E_LOGIN_FAILED", "아이디 또는 비밀번호가 맞지 않아요.");
+      if (!u) throw err(401, "E_LOGIN_FAILED", "아이디 또는 비밀번호가 맞지 않아요.", "password");
       auth.me = u.user_id;
       saveAuth();
       return userView(u);
     }
     if (what === "signup") {
-      if (!/^[a-z0-9_.-]{3,32}$/.test(username)) throw err(400, "E_BAD_USERNAME", "아이디는 영문 소문자·숫자·_ . - 로 3~32자예요.");
-      if (password.length < 8 || password.length > 128) throw err(400, "E_BAD_PASSWORD", "비밀번호는 8~128자예요.");
-      if (auth.users.some((x) => x.username === username)) throw err(409, "E_USERNAME_TAKEN", "이미 쓰고 있는 아이디예요.");
+      // 문구는 backend auth.username_problem · password_problem 과 같다
+      const badName = !username ? "아이디를 입력해 주세요."
+        : !/^[a-z0-9_.-]*$/.test(username) ? "영문 소문자, 숫자, _ . - 만 쓸 수 있어요."
+        : username.length < 3 || username.length > 32 ? "아이디는 3~32자로 입력해 주세요." : "";
+      if (badName) throw err(400, "E_BAD_USERNAME", badName, "username");
+      const badPw = !password ? "비밀번호를 입력해 주세요."
+        : password.length < 8 ? "비밀번호는 8자 이상 입력해 주세요."
+        : password.length > 128 ? "비밀번호는 128자 이하로 입력해 주세요." : "";
+      if (badPw) throw err(400, "E_BAD_PASSWORD", badPw, "password");
+      if (auth.users.some((x) => x.username === username)) throw err(409, "E_USERNAME_TAKEN", "이미 가입된 아이디라 쓸 수 없어요.", "username");
       const u = { user_id: Math.max(...auth.users.map((x) => x.user_id)) + 1, username, password, pet_id: null };
       auth.users.push(u);
       auth.me = u.user_id;
@@ -233,8 +252,9 @@
     if (m("jobs") && method === "POST") {
       const code = body.get("code");
       const file = body.get("file");
-      const text = file ? await file.text() : code || "";
-      if (!text.trim()) throw err(400, "E_EMPTY", "파일을 올리거나 코드를 붙여 넣어 주세요.");
+      const binary = file && window.Formats && Formats.isBinary(file);   // PDF · 문서 · 사진 · 압축은 글자로 읽지 않고 예시 코드로
+      const text = binary ? (file.size ? SAMPLE.join("\n") : "") : file ? await file.text() : code || "";
+      if (!text.trim()) throw err(400, "E_EMPTY", "내용이 비어 있습니다.", file ? "file" : "code");
       const id = Math.random().toString(16).slice(2, 14);
       makeJob({ id, filename: file ? file.name : body.get("filename") || "pasted.py", lines: text.split("\n").length > 3 ? text.split("\n") : SAMPLE,
         goal: body.get("goal"), scope: body.get("scope"), user_id: me.user_id });
@@ -348,6 +368,6 @@
   }
 
   window.MockServer = { handle: (method, path, body) => handle(method, path, body).catch((e) => {
-    throw new window.API.ApiError(e.status || 500, e.code, e.message);
+    throw new window.API.ApiError(e.status || 500, e.code, e.message, e.field);
   }) };
 })();

@@ -217,5 +217,5 @@
     });
   }
 
-  window.Celebrate = { data, show };
+  window.Celebrate = { data, show, confetti };
 })();

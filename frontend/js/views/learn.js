@@ -84,7 +84,7 @@
         return h("div.lb.lb--explain", md(b.text));
       case "pitfall": case "check": case "requirement": case "link": {
         const [ic, label] = CALLOUT[b.type];
-        return h("div.lb.callout.callout--" + b.type, h("div.callout__head", icon(ic, 18), label), md(b.text));
+        return h("div.lb.callout.callout--" + b.type, h("h3.callout__head", icon(ic, 20), label), md(b.text));
       }
       case "code_ref":
         return h("div.lb", codeView(src, b.lines, { note: b.note }));
@@ -92,19 +92,19 @@
         return h("div.lb", UI.math(b.latex, true));
       case "io": {
         const table = (title, rows) => rows && rows.length ? h("div.io",
-          h("p.io__title", title),
+          h("h4.io__title", title),
           h("table",
             h("thead", h("tr", h("th", "이름"), h("th", "타입"), h("th", "모양"), h("th", "설명"))),
             h("tbody", rows.map((r) => h("tr", h("td", h("code", r.name)), h("td", r.type), h("td", r.shape), h("td", r.desc)))))) : null;
-        return h("div.lb.lb--io", h("div.callout__head", icon("code", 18), "입출력"),
+        return h("div.lb.lb--io", h("h3.callout__head", icon("code", 20), "입출력"),
           table("입력", b.inputs), table("출력", b.outputs), b.note ? h("p.io__note", b.note) : null);
       }
       case "tools":
-        return h("div.lb.lb--tools", h("div.callout__head", icon("tool", 18), "쓸 수 있는 도구"),
+        return h("div.lb.lb--tools", h("h3.callout__head", icon("tool", 20), "쓸 수 있는 도구"),
           h("ul.tools", (b.items || []).map((t) => h("li", h("code", t.name), t.why ? h("span", t.why) : null))),
           b.text ? md(b.text) : null);
       case "approach":
-        return h("div.lb.lb--approach", h("div.callout__head", icon("bulb", 18), "풀이 방향"),
+        return h("div.lb.lb--approach", h("h3.callout__head", icon("bulb", 20), "풀이 방향"),
           h("ol.approach", b.steps.map((s) => h("li", s))));
       default:
         return null;
@@ -197,13 +197,14 @@
     const idx = ordered.findIndex((x) => x.id === cid);
     const link = (x) => `#/job/${encodeURIComponent(id)}/c/${encodeURIComponent(x.id)}`;
 
-    // 머리
+    // 머리: 번호 · 종류 + 개념 이름. 한 줄 요약(c.summary)은 레슨 첫 블록(요구하는 것 · 설명)과 겹쳐서
+    // 레슨이 아직 없을 때만 보여 준다
     UI.put(root, h("section.page-head",
       h("div.chips",
         h("span.chip.chip--strong", `${c.order} / ${ordered.length}`),
         c.role ? h("span.chip" + (c.role === "task" ? ".chip--task" : ""), LABEL.role[c.role]) : h("span.chip", LABEL.kind[c.kind])),
       h("h1", c.name),
-      h("p", c.summary)));
+      d.status !== "ok" && c.summary ? h("p", c.summary) : null));
 
     // 아직 준비 안 된 개념
     if (d.status !== "ok") {
@@ -227,9 +228,8 @@
     if (d.used_by && d.used_by.length) rel.push(h("div.rel", h("span.rel__label", "여기에 쓰여요"), d.used_by.map((x) => h("a.chip.chip--link", { href: link(x) }, x.name))));
     if (rel.length) UI.put(root, h("section.rels", rel));
 
-    // 레슨
-    const lesson = h("section.card.lesson", { "aria-label": "레슨" },
-      h("h2.lesson__title", d.lesson.title || c.name),
+    // 레슨 (레슨 제목은 위 개념 이름과 거의 같아서 화면에는 쓰지 않고 읽어 주기용 이름으로만)
+    const lesson = h("section.card.lesson", { "aria-label": "레슨: " + (d.lesson.title || c.name) },
       d.lesson.blocks.map((b) => block(b, src)));
     const hasCodeRef = d.lesson.blocks.some((b) => b.type === "code_ref");
     if (!hasCodeRef && src) {
@@ -280,24 +280,46 @@
       const meta = h("p.explain__meta", `채점 기준 ${d.n_points}개 · ${job.pass_threshold}점 이상이면 통과`);
       send.onclick = async () => {
         const text = area.ta.value.trim();
-        if (!text) return UI.toast("설명을 입력해 주세요.");
+        if (!text) { UI.invalid(area.ta); area.ta.focus(); return UI.toast("설명을 입력해 주세요."); }
         if (ctx.pet) { Pet.mood(t.face, "think"); t.setText(Pet.line("learn.listening")); }
         area.ta.disabled = true;
         await UI.busy(send, "채점 중…", async () => {
           try {
             const a = await API.concept.explain(id, cid, text);
             Progress.markActive();   // 출석 (Progress.ATTENDANCE = "explain": 설명을 제출한 날)
+            Badges.check(ctx);       // 연속 학습 뱃지를 새로 받았으면 축하 창 (js/badges.js)
             API.event("explain_submit", { job_id: id, concept_id: cid, payload: { score: a.score, passed: a.passed, len: text.length } });
             showAttempt(a, true);
           } catch (e) {
             UI.showError(e);
+            if (e.field === "text") UI.invalid(area.ta);
             if (ctx.pet) { Pet.mood(t.face, "idle"); t.setText(d.task); }
           }
         });
         area.ta.disabled = false;
       };
       area.ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send.click(); });
-      explainSec.replaceChildren(h("div.card.task-card", t.el, area.el, h("div.task-card__foot", meta, send), hintBox()));
+      explainSec.replaceChildren(h("div.card.task-card", t.el, area.el, starters(area.ta), h("div.task-card__foot", meta, send), hintBox()));
+    }
+
+    /**
+     * 문장 시작 도우미 — 무엇부터 말할지 막힐 때 누르면 설명 칸에 첫마디를 넣어 준다.
+     * 정답을 주지 않고 '설명의 뼈대'(요약 → 이유 → 예시 → 반례 → 코드 연결)만 건네는 스캐폴딩.
+     */
+    function starters(ta) {
+      const STARTERS = ["한마디로 말하면,", "왜냐하면", "예를 들어,", "만약 이게 없다면", "코드에서는"];
+      const put = (s) => {
+        const at = ta.selectionStart ?? ta.value.length;
+        const before = ta.value.slice(0, at);
+        const lead = !before || /\s$/.test(before) ? "" : /[.!?]$/.test(before) ? "\n" : " ";
+        ta.focus();
+        ta.setRangeText(lead + s + " ", at, ta.selectionEnd ?? at, "end");
+        ta.dispatchEvent(new Event("input"));
+        API.event("starter_used", { job_id: id, concept_id: cid, payload: { starter: s } });
+      };
+      return h("div.starters", { role: "group", "aria-label": "문장 시작 도우미" },
+        h("span.starters__label", "막히면 이렇게 시작해 봐요"),
+        STARTERS.map((s) => h("button.starter", { type: "button", onclick: () => put(s) }, s)));
     }
 
     function followupView(a) {
@@ -309,16 +331,18 @@
       skip.onclick = () => card.remove();
       send.onclick = async () => {
         const text = area.ta.value.trim();
-        if (!text) return UI.toast("답변을 입력해 주세요.");
+        if (!text) { UI.invalid(area.ta); area.ta.focus(); return UI.toast("답변을 입력해 주세요."); }
         if (ctx.pet) Pet.mood(t.face, "think");
         await UI.busy(send, "다시 채점 중…", async () => {
           try {
             const a2 = await API.concept.followup(id, cid, text);
             Progress.markActive();
+            Badges.check(ctx);
             API.event("followup_submit", { job_id: id, concept_id: cid, payload: { score: a2.score, passed: a2.passed } });
             showAttempt(a2, true);
           } catch (e) {
             UI.showError(e);
+            if (e.field === "text") UI.invalid(area.ta);
             if (ctx.pet) Pet.mood(t.face, "idle");
           }
         });
@@ -348,8 +372,10 @@
           if (!passedSet.has(id + "/" + cid)) {
             passedSet.add(id + "/" + cid);
             store.set("otp.passed", [...passedSet].slice(-300));
-            window.Bond && Bond.add(3);
-            UI.toast(Pet.line("learn.bond"));
+            // 친밀도 부스터(상점)가 남아 있으면 2배
+            const boosted = Progress.useBoost();
+            window.Bond && Bond.add(boosted ? 6 : 3);
+            UI.toast(boosted ? `💗 부스터 ×2 · 친밀도 +6 (남은 ${Progress.boosts}회)` : Pet.line("learn.bond"));
           }
         }
       }
@@ -395,6 +421,8 @@
           wait.replaceChildren(md(r.answer));
         } catch (err) {
           wait.replaceChildren(h("span.msg__err", err.message));
+          if (!q.value) q.value = text; // 실패하면 질문을 칸에 되돌려 다시 보낼 수 있게
+          if (err.field === "text") UI.invalid(q);
         }
       });
     };
@@ -414,12 +442,12 @@
       };
       const run = h("button.btn.btn--primary", { type: "button" }, "점검하기");
       run.onclick = () => UI.busy(run, "점검 중…", async () => {
-        if (!codeArea.ta.value.trim()) return UI.toast("코드를 붙여 넣어 주세요.");
+        if (!codeArea.ta.value.trim()) { UI.invalid(codeArea.ta); return UI.toast("코드를 붙여 넣어 주세요."); }
         try {
           const r = await API.concept.check(id, cid, codeArea.ta.value);
           out.replaceChildren(checkCard(r));
           API.event("impl_check", { job_id: id, concept_id: cid, payload: { verdict: r.verdict } });
-        } catch (e) { UI.showError(e); }
+        } catch (e) { UI.showError(e); if (e.field === "text") UI.invalid(codeArea.ta); }
       });
       UI.put(root, h("details.card.fold", { open: !!d.last_check },
         h("summary", icon("tool", 18), "구현 점검", h("small", "정답 코드는 알려주지 않아요")),

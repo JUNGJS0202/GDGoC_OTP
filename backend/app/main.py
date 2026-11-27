@@ -4,6 +4,7 @@ AI 출력(개념, 레슨, 루브릭, 채점)은 schemas/ai_backend.py 모양 그
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import secrets
@@ -11,6 +12,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -19,6 +21,8 @@ import otp_ai as AI
 from otp_ai import GOAL_LABEL, HINT_PENALTY, PASS_THRESHOLD, SCOPE_LABEL, GradeError, LLMError
 from otp_ai import settings as ai_settings
 from otp_ai.grading import HINT_LEVELS
+from otp_ai.ingest.archive import is_archive_name
+from otp_ai.ingest.source import validate as validate_input
 
 from .auth import AuthError, current_user
 from .auth import router as auth_router
@@ -79,14 +83,31 @@ async def access_guard(request: Request, call_next):
 # ------------------------------------------------------------------ 오류 응답: {"error": {"code", "message"}}
 
 class APIError(Exception):
-    def __init__(self, status: int, code: str, message: str):
-        self.status, self.code, self.message = status, code, message
+    """field: 문제가 된 입력 (file | code | instructions | goal | scope | text). 프론트가 그 칸에 빨간 테두리를 단다."""
+
+    def __init__(self, status: int, code: str, message: str, field: str | None = None):
+        self.status, self.code, self.message, self.field = status, code, message, field
+
+
+def _error_json(status: int, code: str, message: str, field: str | None = None) -> JSONResponse:
+    err = {"code": code, "message": message}
+    if field:
+        err["field"] = field
+    return JSONResponse({"error": err}, status_code=status)
 
 
 @app.exception_handler(APIError)
 @app.exception_handler(AuthError)
 async def _api_error(_: Request, e: APIError | AuthError):
-    return JSONResponse({"error": {"code": e.code, "message": e.message}}, status_code=e.status)
+    return _error_json(e.status, e.code, e.message, e.field)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_: Request, e: RequestValidationError):
+    """FastAPI 기본 422({"detail": [...]})도 같은 오류 모양으로 (프론트가 message를 그대로 보여 줌)."""
+    loc = (e.errors() or [{}])[0].get("loc", ())
+    field = next((str(x) for x in reversed(loc) if isinstance(x, str) and x not in ("body", "query", "path")), None)
+    return _error_json(422, "E_BAD_REQUEST", "입력 형식이 올바르지 않아요.", field)
 
 
 @app.exception_handler(LLMError)
@@ -150,11 +171,11 @@ async def create_job(file: UploadFile | None = File(None),
                      instructions: str | None = Form(None), goal: str = Form("explain"),
                      scope: str = Form("full"), user: dict = Depends(current_user)):
     if scope not in SCOPE_LABEL:
-        raise APIError(400, "E_BAD_SCOPE", f"범위는 {list(SCOPE_LABEL)} 중 하나여야 합니다.")
+        raise APIError(400, "E_BAD_SCOPE", f"범위는 {list(SCOPE_LABEL)} 중 하나여야 합니다.", "scope")
     if goal not in GOAL_LABEL:
-        raise APIError(400, "E_BAD_GOAL", f"학습 목표는 {list(GOAL_LABEL)} 중 하나여야 합니다.")
+        raise APIError(400, "E_BAD_GOAL", f"학습 목표는 {list(GOAL_LABEL)} 중 하나여야 합니다.", "goal")
     if instructions and len(instructions) > ai_settings.max_instructions_chars:
-        raise APIError(400, "E_TOO_LARGE", f"안내문은 {ai_settings.max_instructions_chars:,}자까지입니다.")
+        raise APIError(400, "E_TOO_LARGE", f"안내문은 {ai_settings.max_instructions_chars:,}자까지입니다.", "instructions")
     if file is not None and file.filename:
         raw = await file.read(ai_settings.max_ipynb_bytes + 1)     # 크기 검사는 ingest가 한다 (E_TOO_LARGE)
         fname, pasted = file.filename, False
@@ -162,8 +183,18 @@ async def create_job(file: UploadFile | None = File(None),
         raw = code.encode("utf-8")
         fname, pasted = (filename or None), True
     else:
-        raise APIError(400, "E_EMPTY", "파일을 올리거나 코드를 붙여 넣어 주세요.")
-    n_today = await rt.db.fetchval("SELECT COUNT(*) FROM jobs WHERE user_id=$1 AND created_at > $2", user["id"], now() - 86400)
+        raise APIError(400, "E_EMPTY", "파일을 올리거나 코드를 붙여 넣어 주세요.", "file")
+    field = "code" if pasted else "file"
+    # 형식 · 크기 · 빈 내용 · 인코딩은 여기서 먼저 본다 (AI ingest와 같은 함수). 잘못된 파일이 job이 되어
+    # 하루 한도를 깎고 나서야 '실패'로 보이는 일을 막는다. 압축은 풀어 봐야 알아서 워커(ingest_many)에 맡긴다
+    if not is_archive_name(fname):
+        try:
+            await asyncio.to_thread(validate_input, raw, fname, pasted)
+        except AI.IngestError as e:
+            raise APIError(400, e.code, e.message, field) from None
+    # jobs가 아니라 events(job_created)로 센다: 과제를 지워도 한도가 돌아오지 않게 (올리기 → 생성 → 삭제 반복으로 LLM 비용을 쓰지 못하게)
+    n_today = await rt.db.fetchval("SELECT COUNT(*) FROM events WHERE user_id=$1 AND type='job_created' AND created_at > $2",
+                                   user["id"], now() - 86400)
     if n_today >= settings.max_jobs_per_day:
         raise APIError(429, "E_QUOTA", f"하루에 과제는 {settings.max_jobs_per_day}개까지 올릴 수 있어요.")
     job_id = uuid.uuid4().hex[:12]
@@ -339,9 +370,9 @@ async def ask(job_id: str, cid: str, body: TextIn, user: dict = Depends(current_
     _, c, b, src = await _ctx(job_id, cid, user)
     q = body.text.strip()
     if not q:
-        raise APIError(400, "E_EMPTY", "질문을 입력해 주세요.")
+        raise APIError(400, "E_EMPTY", "질문을 입력해 주세요.", "text")
     if len(q) > ai_settings.max_question_chars:
-        raise APIError(400, "E_TOO_LARGE", f"질문은 {ai_settings.max_question_chars:,}자까지입니다.")
+        raise APIError(400, "E_TOO_LARGE", f"질문은 {ai_settings.max_question_chars:,}자까지입니다.", "text")
     return {"answer": await AI.ask(rt.llm, src, c, b["lesson"], q, job_id=job_id)}
 
 
@@ -350,9 +381,9 @@ async def submit(job_id: str, cid: str, body: TextIn, user: dict = Depends(curre
     _, c, b, src = await _ctx(job_id, cid, user)
     t = body.text.strip()
     if not t:
-        raise APIError(400, "E_EMPTY", "제출할 내용을 입력해 주세요.")
+        raise APIError(400, "E_EMPTY", "제출할 내용을 입력해 주세요.", "text")
     if len(t) > settings.max_submit_chars:
-        raise APIError(400, "E_TOO_LARGE", f"{settings.max_submit_chars:,}자까지입니다.")
+        raise APIError(400, "E_TOO_LARGE", f"{settings.max_submit_chars:,}자까지입니다.", "text")
     return {"feedback": await AI.submit_feedback(rt.llm, src, c, b["rubric"], t, job_id=job_id)}
 
 
@@ -362,9 +393,9 @@ async def check(job_id: str, cid: str, body: TextIn, user: dict = Depends(curren
     _, c, b, src = await _ctx(job_id, cid, user)
     code = body.text.strip("\n")
     if not code.strip():
-        raise APIError(400, "E_EMPTY", "점검할 코드를 붙여 넣어 주세요.")
+        raise APIError(400, "E_EMPTY", "점검할 코드를 붙여 넣어 주세요.", "text")
     if len(code) > ai_settings.max_code_check_chars:
-        raise APIError(400, "E_TOO_LARGE", f"코드는 {ai_settings.max_code_check_chars:,}자까지입니다.")
+        raise APIError(400, "E_TOO_LARGE", f"코드는 {ai_settings.max_code_check_chars:,}자까지입니다.", "text")
     res = await AI.check_implementation(rt.llm, src, c, b["rubric"], code, job_id=job_id)
     await rt.db.execute("INSERT INTO impl_checks (job_id, concept_id, user_id, code, result, verdict, created_at)"
                         " VALUES ($1,$2,$3,$4,$5,$6,$7)", job_id, cid, user["id"], code, res, res["verdict"], now())
@@ -393,9 +424,9 @@ def _attempt_view(a: dict, rubric: dict, goal: str) -> dict:
 def _check_text(text: str, what: str) -> str:
     text = text.strip()
     if not text:
-        raise APIError(400, "E_EMPTY", f"{what}을 입력해 주세요.")
+        raise APIError(400, "E_EMPTY", f"{what}을 입력해 주세요.", "text")
     if len(text) > ai_settings.max_explain_chars:
-        raise APIError(400, "E_TOO_LARGE", f"{what}은 {ai_settings.max_explain_chars:,}자까지입니다.")
+        raise APIError(400, "E_TOO_LARGE", f"{what}은 {ai_settings.max_explain_chars:,}자까지입니다.", "text")
     return text
 
 

@@ -25,6 +25,8 @@
   const ITEMS = {
     // 스트릭 정지권: 하루 빠져도 스트릭이 이어진다. 최대 보유 2개
     freeze: { id: "freeze", kind: "consumable", name: "스트릭 정지권", price: 1500, max: 2, desc: "하루 쉬어도 연속 출석이 이어져요. 최대 2개." },
+    // 친밀도 부스터: 사면 다음 개념 통과 3번 동안 친밀도가 2배(+3 → +6). 남은 횟수가 있으면 더 못 삼
+    booster: { id: "booster", kind: "consumable", name: "친밀도 부스터", price: 1200, charges: 3, desc: "다음 개념 통과 3번 동안 친밀도가 2배로 올라요." },
     // 메이트 전용 액세서리 (2026-11-26): 그 메이트에게만 입혀진다. 그림은 pet.js ACCESSORIES
     cap: { id: "cap", kind: "accessory", mate: "oti", slot: "head", name: "학사모", price: 2000, desc: "열정 넘치는 새싹의 졸업 예약." },
     pixel_shades: { id: "pixel_shades", kind: "accessory", mate: "silpi", slot: "face", name: "8비트 선글라스", price: 2500, desc: "말랑하지만 오늘은 좀 멋있게." },
@@ -38,7 +40,7 @@
   };
 
   function empty() {
-    return { v: 1, points: 0, ledger: [], rewarded: {}, completed: {}, days: {}, freezes: 0, inventory: {}, equipped: {}, mate: null, avatar: null };
+    return { v: 1, points: 0, ledger: [], rewarded: {}, completed: {}, days: {}, freezes: 0, boosts: 0, inventory: {}, equipped: {}, mate: null, avatar: null };
   }
 
   function createProgress(store, { key = "otp.progress", cfg = R.CONFIG, now = () => new Date() } = {}) {
@@ -141,11 +143,13 @@
     function buy(id) {
       const it = ITEMS[id];
       if (!it) return { ok: false, reason: "없는 상품이에요." };
-      if (it.kind === "consumable" && state.freezes >= it.max) return { ok: false, reason: `최대 ${it.max}개까지 가질 수 있어요.` };
+      if (id === "freeze" && state.freezes >= it.max) return { ok: false, reason: `최대 ${it.max}개까지 가질 수 있어요.` };
+      if (id === "booster" && state.boosts > 0) return { ok: false, reason: `아직 부스터가 ${state.boosts}회 남았어요.` };
       if ((it.kind === "accessory" || it.kind === "avatar") && state.inventory[id]) return { ok: false, reason: "이미 가지고 있어요." };
       if (state.points < it.price) return { ok: false, reason: `포인트가 ${(it.price - state.points).toLocaleString()}P 모자라요.` };
       state.points -= it.price;
       if (id === "freeze") state.freezes += 1;
+      else if (id === "booster") state.boosts += it.charges;
       else state.inventory[id] = true;
       log({ type: "purchase", item: id, points: -it.price });
       save();
@@ -211,6 +215,14 @@
         completion: es.filter((e) => e.type === "completion").reduce((a, e) => a + (e.points || 0), 0),
       };
     }
+    /** 친밀도 부스터 한 번 쓰기 (개념을 처음 통과했을 때 learn.js가 부른다) → 썼으면 true */
+    function useBoost() {
+      if (!(state.boosts > 0)) return false;
+      state.boosts -= 1;
+      log({ type: "boost_used", points: 0 });
+      save();
+      return true;
+    }
     /** 날짜 하나의 기록 {active, frozen, passed} */
     const dayInfo = (d) => ({ active: false, frozen: false, passed: 0, ...(state.days[d] || {}) });
 
@@ -223,12 +235,13 @@
     }
 
     return {
-      ITEMS, ATTENDANCE, today, markActive, streak, best, dayInfo, jobSummary, settle, grantBundle, grantReport, buy, equip, grass, setAvatar,
+      ITEMS, ATTENDANCE, today, markActive, streak, best, dayInfo, jobSummary, settle, grantBundle, grantReport, buy, equip, grass, setAvatar, useBoost,
       /** 로그인 사용자가 바뀐 뒤 (store 범위가 바뀜) 그 사용자의 기록을 다시 읽는다 */
       reload() { load(); return this; },
       get avatar() { return state.avatar; },
       get points() { return state.points; },
       get freezes() { return state.freezes; },
+      get boosts() { return state.boosts || 0; },
       get inventory() { return { ...state.inventory }; },
       get equipped() { return { ...state.equipped }; },
       get ledger() { return state.ledger.slice(); },
@@ -266,7 +279,7 @@
     /** 미리보기(가짜 서버) 전용: 이 사용자의 보상 · 출석 · 상점 기록과 친밀도 · 통과 기록을 지우고 처음 예시 기록으로 */
     p.resetMock = function () {
       if (!mock) return false;
-      ["otp.mock.progress", "otp.passed", "otp.bond"].forEach((k) => store.del(k));
+      ["otp.mock.progress", "otp.passed", "otp.bond", "otp.badges.seen"].forEach((k) => store.del(k));
       p.reload();
       return true;
     };

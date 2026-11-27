@@ -127,10 +127,23 @@ def test_paste_and_ipynb(client):
 # ------------------------------------------------------------------ 실패 · 잘못된 요청
 
 @pytest.mark.parametrize("name,code", [("binary.py", "E_BINARY"), ("wrong_ext.rtf", "E_UNSUPPORTED_TYPE"),
-                                       ("broken.ipynb", "E_IPYNB_INVALID"), ("empty.py", "E_EMPTY")])
-def test_ingest_failures(client, name, code):
-    st = wait_job(client, upload(client, EDGE / name))
-    assert st["status"] == "failed" and st["error"]["code"] == code and st["stage"] == "validating"
+                                       ("empty.py", "E_EMPTY")])
+def test_bad_file_rejected_at_upload(client, name, code):
+    """형식·빈 내용·바이너리는 올리는 순간 400 (job을 만들지 않아 하루 한도도 그대로)."""
+    r = client.post("/api/jobs", files={"file": (name, (EDGE / name).read_bytes())})
+    assert r.status_code == 400 and r.json()["error"] == {"code": code, "message": r.json()["error"]["message"], "field": "file"}
+    assert client.get("/api/jobs").json() == []
+
+
+def test_bad_paste_rejected_at_upload(client):
+    r = client.post("/api/jobs", data={"code": "   \n"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "E_EMPTY" and r.json()["error"]["field"] == "code"
+
+
+def test_ingest_failures(client):
+    """올릴 때 검사를 통과해도 읽다가 실패하면 job이 '실패'로 남는다 (노트북 JSON이 깨진 경우)."""
+    st = wait_job(client, upload(client, EDGE / "broken.ipynb"))
+    assert st["status"] == "failed" and st["error"]["code"] == "E_IPYNB_INVALID" and st["stage"] == "validating"
     assert [x["state"] for x in st["progress"]["stages"]][:2] == ["done", "failed"]
     assert client.get(f"/api/jobs/{st['job_id']}/source").status_code == 409
 

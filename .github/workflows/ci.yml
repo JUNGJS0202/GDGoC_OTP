@@ -24,6 +24,16 @@ env:
   OTP_LLM_PROVIDER: fake
 
 jobs:
+  frontend:
+    name: 프런트엔드 테스트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test frontend/tests/*.test.js
+
   ai:
     name: AI 테스트 (가짜 LLM)
     runs-on: ubuntu-latest

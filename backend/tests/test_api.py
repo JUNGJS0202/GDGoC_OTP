@@ -95,8 +95,10 @@ def test_solve_flow_and_impl_check(client):
     assert roles.count("task") >= 5
     task = next(x for x in st["concepts"] if x["role"] == "task")
     g = c.get(f"/api/jobs/{jid}/concepts/{task['id']}").json()
+    assert g["issued_hints"] == []
     assert g["lesson"]["blocks"][0]["type"] == "requirement" and g["hint_levels"] == ["방향", "도구", "의사코드"]
-    assert c.post(f"/api/jobs/{jid}/concepts/{task['id']}/hint", json={}).json()["hint"].startswith("[방향]")
+    issued_hint = c.post(f"/api/jobs/{jid}/concepts/{task['id']}/hint", json={}).json()["hint"]
+    assert issued_hint.startswith("[방향]")
     chk = c.post(f"/api/jobs/{jid}/concepts/{task['id']}/check",
                  json={"text": "def forward(self, x)\n    pass"}).json()
     S.ImplCheck.model_validate(chk)
@@ -106,6 +108,7 @@ def test_solve_flow_and_impl_check(client):
     assert chk["syntax_ok"] and chk["verdict"] == "looks_correct"
     g = c.get(f"/api/jobs/{jid}/concepts/{task['id']}").json()
     assert g["last_check"]["verdict"] == "looks_correct" and g["hints_used"] == 1
+    assert g["issued_hints"] == [issued_hint]
     r = c.get(f"/api/jobs/{jid}/results").json()
     assert r["scope"] == "solve" and r["solve"]["checked_ok"] == 1
     # TODO 없는 파일은 자동으로 전체 범위

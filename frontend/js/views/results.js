@@ -56,10 +56,10 @@
         toggle.onclick = () => {
           const open = review.hidden;
           if (open && !review.childNodes.length) {
-            review.append(h("ul.review__list", c.review.map((p) => h("li.rv.rv--" + p.result + (p.mode === "compressed" ? ".is-compact" : ""),
+            review.append(h("ul.review__list", [...c.review].sort((a, b) => Number(b.core === true && b.result !== "met") - Number(a.core === true && a.result !== "met")).map((p) => h("li.rv.rv--" + p.result + (p.mode === "compressed" ? ".is-compact" : ""),
               h("span.rv__mark", icon(p.result === "met" ? "check" : p.result === "partial" ? "half" : "x", 12)),
               h("div",
-                h("p", p.text),
+                h("p", p.core === true ? h("span.tag", "핵심") : null, p.text),
                 p.mode === "full" && src ? h("pre.rv__code", src.lines.slice(p.lines[0] - 1, p.lines[1]).join("\n")) : null,
                 h("small", fmtLines(p.lines)))))));
           }

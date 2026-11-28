@@ -10,7 +10,7 @@
  *   구현 점검   role=task 또는 kind=todo일 때. POST check → ImplCheck (정답 코드는 주지 않음)
  */
 (function () {
-  const { h, icon, md, LABEL, BUNDLE_BUSY, fmtLines, store } = UI;
+  const { h, icon, md, LABEL, BUNDLE_BUSY, fmtLines } = UI;
   const MAX_EXPLAIN = 2000;
   const MAX_CODE = 20000;
 
@@ -129,7 +129,8 @@
   // ── 채점 결과 카드 ──
   function resultCard(a, src, goalThreshold) {
     const icons = { met: "check", partial: "half", missing: "x" };
-    const pts = a.points.map((p) => {
+    const priority = (p) => p.core === true ? (p.result === "met" ? 1 : 0) : 2;
+    const pts = [...a.points].sort((x, y) => priority(x) - priority(y)).map((p) => {
       const lines = h("button.lines-btn", { type: "button", "aria-expanded": "false" }, fmtLines(p.lines));
       const wrap = h("div.pt__code", { hidden: true });
       lines.onclick = () => {
@@ -141,7 +142,7 @@
       return h("li.pt.pt--" + p.result,
         h("span.pt__icon", icon(icons[p.result], 14)),
         h("div.pt__body",
-          h("p.pt__text", p.category ? h("span.tag", LABEL.category[p.category]) : null, p.text),
+          h("p.pt__text", p.core === true ? h("span.tag", "핵심") : null, p.category ? h("span.tag", LABEL.category[p.category]) : null, p.text),
           h("p.pt__reason", h("b", LABEL.result[p.result]), " · ", p.reason),
           lines, wrap));
     });
@@ -242,8 +243,7 @@
     const explainSec = h("section.explain", { id: "explain", "aria-label": "설명하기" });
     UI.put(root, explainSec);
     let hintsUsed = d.hints_used || 0;
-    const hintKey = `otp.hints.${id}.${cid}`;
-    const hintTexts = store.get(hintKey, []);
+    const hintTexts = [...(d.issued_hints || [])];
 
     function hintBox() {
       if (!d.n_hints) return null;
@@ -252,7 +252,6 @@
         list.replaceChildren(...hintTexts.map((t, i) => h("li.hint",
           h("span.hint__lv", d.hint_levels && d.hint_levels[i] ? d.hint_levels[i] : `힌트 ${i + 1}`),
           md(t))));
-        if (hintsUsed > hintTexts.length) list.append(h("li.hint.hint--lost", `앞에서 받은 힌트 ${hintsUsed - hintTexts.length}개는 이 브라우저에 없어요.`));
       };
       const btn = h("button.btn.btn--hint", { type: "button" });
       const label = () => {
@@ -263,9 +262,15 @@
       btn.onclick = () => UI.busy(btn, "힌트 꺼내는 중…", async () => {
         try {
           const r = await API.concept.hint(id, cid);
-          if (r.hint) { hintTexts.push(r.hint); store.set(hintKey, hintTexts); }
-          else UI.toast(r.message || "더 줄 힌트가 없어요.");
-          hintsUsed = r.hints_used;
+          if (!r.hint) UI.toast(r.message || "더 줄 힌트가 없어요.");
+          if (r.hint && r.hints_used === hintTexts.length + 1) {
+            hintTexts.push(r.hint);
+            hintsUsed = r.hints_used;
+          } else if (r.hints_used !== hintTexts.length) {
+            const updated = await API.concept.get(id, cid);
+            hintTexts.splice(0, hintTexts.length, ...updated.issued_hints);
+            hintsUsed = updated.hints_used;
+          }
         } catch (e) { UI.showError(e); }
       }).then(() => { label(); render(); });
       label();
@@ -377,8 +382,9 @@
         if (g.completion) setTimeout(() => Celebrate.show(Celebrate.data(job, g, ctx)), ctx.pet ? 1200 : 400);
       }
       nodes.push(resultCard(a, src, job.pass_threshold));
-      if (a.followup && a.round === 1) nodes.push(followupView(a));
-      const again = h("button.btn.btn--ghost", { type: "button" }, icon("refresh", 18), "다시 설명하기");
+      const pending = a.followup && a.round === 1;
+      if (pending) nodes.push(followupView(a));
+      const again = h(a.passed || pending ? "button.btn.btn--ghost" : "button.btn.btn--primary", { type: "button" }, icon("refresh", 18), "다시 설명하기");
       again.onclick = () => { writeView(); explainSec.scrollIntoView({ behavior: "smooth", block: "start" }); };
       const next = ordered.slice(idx + 1).find((x) => x.status === "ok");
       nodes.push(h("div.row-btns", again,

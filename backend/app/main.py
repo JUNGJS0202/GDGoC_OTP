@@ -338,10 +338,12 @@ async def get_concept(job_id: str, cid: str, user: dict = Depends(current_user))
         n_hints = len(b["hints"] or []) if c["kind"] == "todo" else 0
         lc = await _last_check(job_id, cid)
         last = await _last_attempt(job_id, cid)
+        issued_hints = await rt.db.fetch(f"SELECT hint FROM hints WHERE {SAME_CONCEPT} ORDER BY id", job_id, cid)
         out.update(
             lesson=b["lesson"], task=b["rubric"]["task"], n_points=len(b["rubric"]["points"]),
             n_hints=n_hints, hint_levels=HINT_LEVELS[:n_hints] if c.get("role") == "task" else [],
-            hints_used=await _hints_used(job_id, cid), penalty_per_hint=HINT_PENALTY,
+            hints_used=len(issued_hints), issued_hints=[row["hint"] for row in issued_hints],
+            penalty_per_hint=HINT_PENALTY,
             needs=[{"id": i, "name": names.get(i, i)} for i in c.get("needs") or []],
             used_by=[{"id": i, "name": names.get(i, i)} for i in c.get("used_by") or []],
             last_check=lc["result"] if lc else None,
@@ -521,6 +523,7 @@ async def results(job_id: str, user: dict = Depends(current_user)):
                 item["missing"] = [p for p in v["points"] if p["result"] != "met"]
                 # 복습용 (규칙 기반): 첫 설명에서 met → 한 줄로 압축, 그 외 → 원문 그대로
                 item["review"] = [{"point_id": p["id"], "text": p["text"], "lines": p["lines"], "result": p["result"],
+                                   "core": p.get("core"),
                                    "mode": "compressed" if r1.get(p["id"]) == "met" else "full"} for p in v["points"]]
                 scores.append(v["score"])
         out.append(item)

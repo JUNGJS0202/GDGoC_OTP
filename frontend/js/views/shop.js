@@ -204,7 +204,11 @@
       sec(sections[0]),
       h("div.shop-grid", freezeCard(rerender), boosterCard(ctx, rerender)),
       sec(sections[1]),
-      h("div.shop-grid", ["cap", "pixel_shades", "propeller", "ribbon"].map((id) => accessoryCard(id, ctx, rerender))),
+      h("div.shop-grid", [
+        "cap", "pixel_shades", "ribbon", "propeller",
+        "santa_hat", "winter_earmuffs", "winter_scarf", "reindeer_band",
+        "sprout_beanie", "flower_headband", "bandage", "fish_pin"
+      ].map((id) => accessoryCard(id, ctx, rerender))),
       sec(sections[2]),
       h("div.shop-grid", ["avatar_oti", "avatar_silpi", "avatar_popo", "avatar_bokchi"].map((id) => avatarCard(id, ctx, rerender))),
       sec(sections[3]),

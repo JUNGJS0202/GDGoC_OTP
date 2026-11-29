@@ -150,12 +150,21 @@
       });
     });
 
+    const demo = API.MOCK ? h("button.btn.btn--ghost.btn--block", { type: "button" },
+      icon("sparkle", 18), "예시 과제로 체험하기") : null;
+    if (demo) demo.onclick = () => UI.busy(demo, "예시 과제 여는 중…", async () => {
+      try {
+        const u = await API.auth.login("demo", "demo1234");
+        App.signedIn(u, "#/job/demo00000001");
+      } catch (e) { UI.showError(e); }
+    });
+
     UI.put(root, h("section.auth",
       h("div.auth__hero", face, h("div.page-head.auth__head", title, sub)),
       h("div.card.auth__card",
         h("div.seg-switch", segLogin, segSignup),
         form,
-        API.MOCK ? h("p.auth__demo", icon("sparkle", 16), "미리보기 계정: ", h("code", "demo"), " / ", h("code", "demo1234")) : null)));
+        demo ? h("div.auth__preview", demo, h("p.auth__demo", "미리보기에서는 예시 과제와 모의 채점을 체험할 수 있어요.")) : null)));
     setTimeout(() => user.focus(), 50);
   };
 })();

@@ -70,7 +70,7 @@
       rubric: {
         concept_id: c.id,
         task: { c1: "fact(0)은 왜 바로 1을 돌려줄까?", c2: "fact(3)이 어떻게 끝나는지 설명해 줄래?", c3: "fib를 memo로 어떻게 완성할지 설명해 줄래?" }[c.id] || `${c.name}을 설명해 줘`,
-        points: pts.map((t, i) => ({ id: "p" + (i + 1), text: t, lines: c.ranges[0], category: c.role === "task" ? ["requirement", "steps", "io"][i % 3] : null })),
+        points: pts.map((t, i) => ({ id: "p" + (i + 1), text: t, core: i === 0, lines: c.ranges[0], category: c.role === "task" ? ["requirement", "steps", "io"][i % 3] : null })),
         misconceptions: [],
       },
       hints: c.kind === "todo" ? ["memo를 먼저 확인하세요", "dict의 in 연산자를 써 보세요", "if n in memo: return memo[n] → 계산 → memo[n] = 값"] : [],
@@ -160,10 +160,16 @@
       const words = p.text.split(/\s+/).filter((w) => w.length > 1);
       const hit = words.filter((w) => text.includes(w.replace(/[을를이가은는에의로]$/, ""))).length / words.length;
       const result = hit > 0.45 ? "met" : hit > 0.2 ? "partial" : "missing";
-      return { id: p.id, result, reason: result === "met" ? "핵심을 정확히 말했어요." : result === "partial" ? "방향은 맞지만 조금 더 구체적이면 좋아요." : "이 부분은 설명에 없었어요." };
+      return { id: p.id, core: p.core, result, reason: result === "met" ? "핵심을 정확히 말했어요." : result === "partial" ? "방향은 맞지만 조금 더 구체적이면 좋아요." : "이 부분은 설명에 없었어요." };
     });
   }
-  const scoreOf = (pts, hints) => Math.max(0, Math.round((pts.reduce((s, p) => s + ({ met: 1, partial: 0.5, missing: 0 })[p.result], 0) / pts.length) * 1000) / 10 - hints * 10);
+  function scoreOf(pts, hints) {
+    const mean = (group) => group.reduce((sum, p) => sum + ({ met: 1, partial: 0.5, missing: 0 })[p.result], 0) / group.length;
+    const core = pts.filter((p) => p.core);
+    const details = pts.filter((p) => !p.core);
+    const base = core.length && details.length ? 0.9 * mean(core) + 0.1 * mean(details) : mean(pts);
+    return Math.max(0, Math.round((base * 100 - hints * 10) * 10) / 10);
+  }
   function feedbackOf(pts, ok) {
     const met = pts.filter((p) => p.result === "met").length;
     return ok ? `${met}개를 잘 짚었어! 통과야.` : `${met}개는 잘 짚었어. 빠진 부분을 조금만 더 채워 볼까?`;
@@ -414,7 +420,7 @@
           const r1 = Object.fromEntries(v.round1_points.map((x) => [x.id, x.result]));
           Object.assign(item, { score: v.score, passed: v.passed, try_no: v.try_no, feedback: v.feedback });
           item.missing = v.points.filter((x) => x.result !== "met");
-          item.review = v.points.map((x) => ({ point_id: x.id, text: x.text, lines: x.lines, result: x.result, mode: r1[x.id] === "met" ? "compressed" : "full" }));
+          item.review = v.points.map((x) => ({ point_id: x.id, core: x.core, text: x.text, lines: x.lines, result: x.result, mode: r1[x.id] === "met" ? "compressed" : "full" }));
         }
         return item;
       });
@@ -439,7 +445,7 @@
         const as = db.attempts[k] || [];
         Object.assign(out, {
           lesson: b.lesson, task: b.rubric.task, n_points: b.rubric.points.length, n_hints: c.kind === "todo" ? b.hints.length : 0,
-          hint_levels: c.role === "task" ? ["방향", "도구", "의사코드"] : [], hints_used: (db.hints[k] || []).length, penalty_per_hint: 10,
+          issued_hints: [...(db.hints[k] || [])], hint_levels: c.role === "task" ? ["방향", "도구", "의사코드"] : [], hints_used: (db.hints[k] || []).length, penalty_per_hint: 10,
           needs: c.needs.map((i) => ({ id: i, name: names[i] })), used_by: c.used_by.map((i) => ({ id: i, name: names[i] })),
           last_check: (db.checks[k] || null), last_attempt: as.length ? attemptView(as[as.length - 1], b.rubric, j.goal) : null,
         });
@@ -463,7 +469,7 @@
       const hints = (db.hints[k] || []).length;
       const score = scoreOf(pts, hints);
       const ok = score >= THRESHOLD[j.goal];
-      const miss = pts.find((x) => x.result !== "met");
+      const miss = [true, false].flatMap((core) => ["missing", "partial"].map((result) => pts.find((p) => p.core === core && p.result === result))).find(Boolean);
       const as = (db.attempts[k] = db.attempts[k] || []);
       const a = { id: Date.now(), try_no: as.length + 1, round1_text: text, round1: pts, round2: null, hints_used: hints, score, passed: ok, feedback: feedbackOf(pts, ok),
         followup: miss ? { point_id: miss.id, question: `그럼 "${b.rubric.points.find((x) => x.id === miss.id).text.split(" ").slice(0, 3).join(" ")}…" 부분은 어떻게 돼?` } : null };

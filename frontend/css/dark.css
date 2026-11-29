@@ -57,7 +57,7 @@
 [data-theme="dark"] :is(.callout--requirement, .callout--link, .lb--io, .lb--tools, .lb--approach) .callout__head,
 [data-theme="dark"] :is(.seg-btn.is-on, .dh-ftab.is-on, .starter, .src-toggle summary, .choice__th,
   .clist__head h2, .score-chip, .go, .cp__logo, .drop__icon, .lines-btn, .chip--link, .bond__lv, .cele__kicker, .modal__title svg,
-  .side-tab.is-on, .auth__demo svg, .md a, .form-hint a, .kv a) { color: var(--c-primary-text); }
+  .side-tab.is-on, .md a, .form-hint a, .kv a) { color: var(--c-primary-text); }
 [data-theme="dark"] .starter { border-color: rgba(147, 168, 255, .45); }
 [data-theme="dark"] .form-more summary::after { color: var(--c-primary-text); }
 

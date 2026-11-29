@@ -10,7 +10,7 @@
  *   구현 점검   role=task 또는 kind=todo일 때. POST check → ImplCheck (정답 코드는 주지 않음)
  */
 (function () {
-  const { h, icon, md, LABEL, BUNDLE_BUSY, fmtLines, store } = UI;
+  const { h, icon, md, LABEL, BUNDLE_BUSY, fmtLines } = UI;
   const MAX_EXPLAIN = 2000;
   const MAX_CODE = 20000;
 
@@ -127,9 +127,25 @@
   }
 
   // ── 채점 결과 카드 ──
+  function followupChanges(attempt) {
+    if (attempt.round !== 2 || !attempt.round1_points?.length) return null;
+    const before = new Map(attempt.round1_points.map((p) => [p.id, p.result]));
+    const rank = { missing: 0, partial: 1, met: 2 };
+    const improved = attempt.points.filter((p) => rank[p.result] > rank[before.get(p.id)]);
+    return h("section.followup-changes",
+      h("h3", icon(improved.length ? "check" : "target", 18),
+        improved.length ? `추가 답변으로 ${improved.length}개 항목을 보완했어요` : "추가 답변을 반영했어요"),
+      improved.length ? h("ul", improved.map((p) => h("li",
+        h("span.followup-changes__point", p.core === true ? h("span.tag", "핵심") : null, p.text),
+        h("span.followup-changes__change",
+          LABEL.result[before.get(p.id)], " → ", h("strong", LABEL.result[p.result])))))
+        : h("p", "채점 항목의 판정은 같아요. 아래 피드백에서 보완할 내용을 확인해 보세요."));
+  }
+
   function resultCard(a, src, goalThreshold) {
     const icons = { met: "check", partial: "half", missing: "x" };
-    const pts = a.points.map((p) => {
+    const priority = (p) => p.core === true ? (p.result === "met" ? 1 : 0) : 2;
+    const pts = [...a.points].sort((x, y) => priority(x) - priority(y)).map((p) => {
       const lines = h("button.lines-btn", { type: "button", "aria-expanded": "false" }, fmtLines(p.lines));
       const wrap = h("div.pt__code", { hidden: true });
       lines.onclick = () => {
@@ -141,7 +157,7 @@
       return h("li.pt.pt--" + p.result,
         h("span.pt__icon", icon(icons[p.result], 14)),
         h("div.pt__body",
-          h("p.pt__text", p.category ? h("span.tag", LABEL.category[p.category]) : null, p.text),
+          h("p.pt__text", p.core === true ? h("span.tag", "핵심") : null, p.category ? h("span.tag", LABEL.category[p.category]) : null, p.text),
           h("p.pt__reason", h("b", LABEL.result[p.result]), " · ", p.reason),
           lines, wrap));
     });
@@ -158,6 +174,7 @@
           h("p.result__meta", `${a.try_no}번째 시도`, a.round === 2 ? " · 추가 답변 반영" : "",
             a.hints_used ? ` · 힌트 ${a.hints_used}개 (−${a.hints_used * 10}점)` : ""),
           h("p.result__fb", a.feedback || ""))),
+      followupChanges(a),
       h("ul.pts", pts),
       a.misconceptions && a.misconceptions.length
         ? h("div.callout.callout--pitfall", h("div.callout__head", icon("warn", 18), "이런 오해가 보였어요"),
@@ -242,17 +259,19 @@
     const explainSec = h("section.explain", { id: "explain", "aria-label": "설명하기" });
     UI.put(root, explainSec);
     let hintsUsed = d.hints_used || 0;
-    const hintKey = `otp.hints.${id}.${cid}`;
-    const hintTexts = store.get(hintKey, []);
+    const hintTexts = [...(d.issued_hints || [])];
+
+    function hintItems() {
+      return hintTexts.map((text, i) => h("li.hint",
+        h("span.hint__lv", d.hint_levels?.[i] || `힌트 ${i + 1}`),
+        md(text)));
+    }
 
     function hintBox() {
       if (!d.n_hints) return null;
       const list = h("ol.hints");
       const render = () => {
-        list.replaceChildren(...hintTexts.map((t, i) => h("li.hint",
-          h("span.hint__lv", d.hint_levels && d.hint_levels[i] ? d.hint_levels[i] : `힌트 ${i + 1}`),
-          md(t))));
-        if (hintsUsed > hintTexts.length) list.append(h("li.hint.hint--lost", `앞에서 받은 힌트 ${hintsUsed - hintTexts.length}개는 이 브라우저에 없어요.`));
+        list.replaceChildren(...hintItems());
       };
       const btn = h("button.btn.btn--hint", { type: "button" });
       const label = () => {
@@ -263,9 +282,15 @@
       btn.onclick = () => UI.busy(btn, "힌트 꺼내는 중…", async () => {
         try {
           const r = await API.concept.hint(id, cid);
-          if (r.hint) { hintTexts.push(r.hint); store.set(hintKey, hintTexts); }
-          else UI.toast(r.message || "더 줄 힌트가 없어요.");
-          hintsUsed = r.hints_used;
+          if (!r.hint) UI.toast(r.message || "더 줄 힌트가 없어요.");
+          if (r.hint && r.hints_used === hintTexts.length + 1) {
+            hintTexts.push(r.hint);
+            hintsUsed = r.hints_used;
+          } else if (r.hints_used !== hintTexts.length) {
+            const updated = await API.concept.get(id, cid);
+            hintTexts.splice(0, hintTexts.length, ...updated.issued_hints);
+            hintsUsed = updated.hints_used;
+          }
         } catch (e) { UI.showError(e); }
       }).then(() => { label(); render(); });
       label();
@@ -273,7 +298,7 @@
       return h("div.hint-box", list, btn);
     }
 
-    function writeView(prefill = "") {
+    function writeView(prefill = "", focus = false) {
       const t = talk(ctx, ctx.pet ? Pet.line("learn.taskTitle") : "설명 과제", d.task);
       const area = UI.textarea({ placeholder: ctx.pet ? Pet.line("learn.placeholder") : "내 말로 설명해 보세요", max: MAX_EXPLAIN, rows: 5, value: prefill, label: "설명" });
       const send = h("button.btn.btn--primary", { type: "button" }, ctx.pet ? Pet.line("learn.send") : "제출하기", icon("send", 18));
@@ -299,6 +324,10 @@
       };
       area.ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send.click(); });
       explainSec.replaceChildren(h("div.card.task-card", t.el, area.el, starters(area.ta), h("div.task-card__foot", meta, send), hintBox()));
+      if (focus) {
+        area.ta.focus();
+        area.ta.setSelectionRange(prefill.length, prefill.length);
+      }
     }
 
     /**
@@ -321,13 +350,13 @@
         STARTERS.map((s) => h("button.starter", { type: "button", onclick: () => put(s) }, s)));
     }
 
-    function followupView(a) {
+    function followupView(a, onSkip) {
       const t = talk(ctx, ctx.pet ? Pet.line("learn.followTitle") : "추가 질문", a.followup.question);
       const area = UI.textarea({ placeholder: "추가 질문에 답해 주세요", max: MAX_EXPLAIN, rows: 3, label: "추가 답변" });
       const send = h("button.btn.btn--primary", { type: "button" }, "답하기", icon("send", 18));
       const skip = h("button.btn.btn--text", { type: "button" }, "건너뛰기");
       const card = h("div.card.task-card.task-card--follow", t.el, area.el, h("div.task-card__foot", skip, send));
-      skip.onclick = () => card.remove();
+      skip.onclick = () => { card.remove(); onSkip(); };
       send.onclick = async () => {
         const text = area.ta.value.trim();
         if (!text) { UI.invalid(area.ta); area.ta.focus(); return UI.toast("답변을 입력해 주세요."); }
@@ -346,7 +375,7 @@
         });
       };
       area.ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send.click(); });
-      return card;
+      return { card, focus: () => area.ta.focus() };
     }
 
     function rewardCard(g) {
@@ -377,9 +406,27 @@
         if (g.completion) setTimeout(() => Celebrate.show(Celebrate.data(job, g, ctx)), ctx.pet ? 1200 : 400);
       }
       nodes.push(resultCard(a, src, job.pass_threshold));
-      if (a.followup && a.round === 1) nodes.push(followupView(a));
-      const again = h("button.btn.btn--ghost", { type: "button" }, icon("refresh", 18), "다시 설명하기");
-      again.onclick = () => { writeView(); explainSec.scrollIntoView({ behavior: "smooth", block: "start" }); };
+      if (hintTexts.length) {
+        nodes.push(h("details.card.fold",
+          h("summary", icon("bulb", 16), `받은 힌트 보기 (${hintTexts.length}개)`),
+          h("div.fold__body", h("ol.hints", hintItems()))));
+      }
+      const pending = a.followup && a.round === 1;
+      const missingCore = a.points.some((p) => p.core === true && p.result !== "met");
+      const again = h(a.passed || pending ? "button.btn.btn--ghost" : "button.btn.btn--primary", { type: "button" },
+        icon("refresh", 18), missingCore && !pending ? "핵심 보완해서 다시 설명하기" : "다시 설명하기");
+      again.onclick = () => writeView(a.round1_text, true);
+      if (pending) {
+        const go = h("button.btn.btn--primary", { type: "button" }, "추가 질문에 답하기");
+        const followup = followupView(a, () => {
+          go.parentElement.remove();
+          if (missingCore) again.replaceChildren(icon("refresh", 18), "핵심 보완해서 다시 설명하기");   // 아이콘은 남기고 글자만
+          if (!a.passed) again.classList.replace("btn--ghost", "btn--primary");
+          again.focus();
+        });
+        go.onclick = followup.focus;
+        nodes.push(h("div.row-btns", go), followup.card);
+      }
       const next = ordered.slice(idx + 1).find((x) => x.status === "ok");
       nodes.push(h("div.row-btns", again,
         a.passed && next ? h("a.btn.btn--primary", { href: link(next) }, "다음 개념", icon("arrow", 18)) : null,

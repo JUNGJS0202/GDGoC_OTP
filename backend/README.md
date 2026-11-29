@@ -89,7 +89,7 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 | `GET /api/jobs/{id}/source` | 원문 뷰어 | `Source`의 `filename`, `kind`, `lines`, `cells` |
 | `POST /api/jobs/{id}/retry` | 실패한 job·번들 다시 생성 (보여 준 번들은 그대로) | |
 | `DELETE /api/jobs/{id}` | 과제와 관련 기록(LLM 호출 기록 포함) 삭제 | |
-| `GET /api/jobs/{id}/concepts/{cid}` | 학습 화면. **루브릭 포인트는 채점 전 숨김** | `concept`: `Concept`, `lesson`: `Lesson`, `task`: `Rubric.task`, `n_points`, `n_hints`, `hint_levels`, `hints_used`, `needs`/`used_by`, `last_attempt`, `last_check` |
+| `GET /api/jobs/{id}/concepts/{cid}` | 학습 화면. **루브릭 포인트는 채점 전 숨김** | `concept`: `Concept`, `lesson`: `Lesson`, `task`: `Rubric.task`, `n_points`, `n_hints`, `hint_levels`, `hints_used`, `issued_hints`, `needs`/`used_by`, `last_attempt`, `last_check` |
 | `POST …/{cid}/hint` | 다음 힌트 (1회당 −10점) | `{hint, hints_used}` |
 | `POST …/{cid}/ask` `{text}` | 레슨 근거 질문 (채점 안 함) | `{answer}` (마크다운) |
 | `POST …/{cid}/explain` `{text}` | 1차 설명 채점 → 추가 질문 | 아래 "설명 시도" |

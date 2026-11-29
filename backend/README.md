@@ -173,7 +173,7 @@ OTP_TEST_DATABASE_URL=postgresql://otp:otp@localhost:5432/otp_test python -m pyt
 |---|---|
 | `freeze` 정지권 1500P | 최대 2개 (`409 E_FREEZE_FULL`). 빈 날에 자동으로 씀 |
 | `booster` 친밀도 부스터 1200P | 3회. 남아 있으면 못 삼 (`409 E_BOOST_LEFT`). 개념을 처음 통과할 때 1회씩 씀 |
-| `cap` · `pixel_shades` · `propeller` · `ribbon` 액세서리 | 한 번만 (`409 E_OWNED`). 그 메이트에게만 보이고, 메이트 · 자리(head/face)마다 하나 착용 |
+| 액세서리 12종 (메이트마다 3개: 오티 `cap` · `santa_hat` · `sprout_beanie` / 실피 `pixel_shades` · `winter_earmuffs` · `flower_headband` / 포포 `ribbon` · `winter_scarf` · `bandage` / 복치 `propeller` · `reindeer_band` · `fish_pin`) | 한 번만 (`409 E_OWNED`). 그 메이트에게만 보이고, 메이트 · 자리(head/face/neck)마다 하나 착용 |
 | `avatar_oti` · `avatar_silpi` · `avatar_popo` · `avatar_bokchi` 프로필 이미지 | 한 번만 |
 | `shop_oti` · `shop_oti_crossed` 5000P · `shop_bokchi` 8000P 뱃지 | 한 번만. 사면 `user_badges`에도 기록 (뱃지 모음) |
 

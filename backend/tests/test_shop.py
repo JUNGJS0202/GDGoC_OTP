@@ -74,7 +74,7 @@ def test_buy_consumables_and_limits(client):
     _give(client, 10000)
     s = _buy(client, "freeze").json()
     assert s["balance"] == 8500 and s["freezes"] == 1 and _items(s)["freeze"]["count"] == 1
-    s = _buy(client, "freeze").json()docker
+    s = _buy(client, "freeze").json()
     assert s["freezes"] == 2 and _items(s)["freeze"]["can_buy"] is False
     _err(_buy(client, "freeze"), 409, "E_FREEZE_FULL")
     s = _buy(client, "booster").json()

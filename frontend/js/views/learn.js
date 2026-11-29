@@ -420,7 +420,7 @@
         const go = h("button.btn.btn--primary", { type: "button" }, "추가 질문에 답하기");
         const followup = followupView(a, () => {
           go.parentElement.remove();
-          if (missingCore) again.textContent = "핵심 보완해서 다시 설명하기";
+          if (missingCore) again.replaceChildren(icon("refresh", 18), "핵심 보완해서 다시 설명하기");   // 아이콘은 남기고 글자만
           if (!a.passed) again.classList.replace("btn--ghost", "btn--primary");
           again.focus();
         });

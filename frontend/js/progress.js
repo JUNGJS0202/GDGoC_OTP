@@ -80,6 +80,16 @@
     pixel_shades: { id: "pixel_shades", kind: "accessory", mate: "silpi", slot: "face", name: "8비트 선글라스", price: 2500, desc: "말랑하지만 오늘은 좀 멋있게." },
     propeller: { id: "propeller", kind: "accessory", mate: "bokchi", slot: "head", name: "프로펠러 모자", price: 2500, desc: "생각할수록 빨리 도는 너드 모자." },
     ribbon: { id: "ribbon", kind: "accessory", mate: "popo", slot: "head", name: "하트 리본 핀", price: 2000, desc: "…딱히 좋아서 하는 거 아니거든." },
+    // 크리스마스 액세서리
+    santa_hat: { id: "santa_hat", kind: "accessory", mate: "oti", slot: "head", name: "산타 모자", price: 2000, desc: "새싹도 크리스마스를 기다리는 중!" },
+    winter_earmuffs: { id: "winter_earmuffs", kind: "accessory", mate: "silpi", slot: "head", name: "겨울 귀마개", price: 2500, desc: "말랑한 실피의 포근한 겨울나기." },
+    winter_scarf: { id: "winter_scarf", kind: "accessory", mate: "popo", slot: "neck", name: "겨울 목도리", price: 2000, desc: "추워서 두른 거야. 귀여우려고 한 거 아니거든." },
+    reindeer_band: { id: "reindeer_band", kind: "accessory", mate: "bokchi", slot: "head", name: "루돌프 머리띠", price: 2500, desc: "루돌프도 공부할 땐 안경이 필수!" },
+    // 개성 액세서리
+    sprout_beanie: { id: "sprout_beanie", kind: "accessory", mate: "oti", slot: "head", name: "새싹 니트 비니", price: 2000, desc: "오늘도 쑥쑥 자라는 공부 새싹." },
+    flower_headband: { id: "flower_headband", kind: "accessory", mate: "silpi", slot: "head", name: "꽃 니트 머리띠", price: 2500, desc: "말랑말랑, 오늘은 꽃까지 피었어요." },
+    bandage: { id: "bandage", kind: "accessory", mate: "popo", slot: "face", name: "반창고 밴드", price: 2000, desc: "이 정도는 아무렇지도 않거든." },
+    fish_pin: { id: "fish_pin", kind: "accessory", mate: "bokchi", slot: "head", name: "물고기 머리핀", price: 2500, desc: "복치가 직접 고른 물고기 장식." },
     // 프로필 이미지 (오른쪽 위 내 아바타). 그림은 img/avatars/<메이트>.svg (tests/avatars.js로 만듦)
     avatar_oti: { id: "avatar_oti", kind: "avatar", mate: "oti", name: "오티 프로필", price: 1000, img: "img/avatars/oti.svg", desc: "열정 넘치는 새싹" },
     avatar_silpi: { id: "avatar_silpi", kind: "avatar", mate: "silpi", name: "실피 프로필", price: 1000, img: "img/avatars/silpi.svg", desc: "포근한 말랑함" },

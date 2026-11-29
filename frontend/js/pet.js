@@ -170,6 +170,84 @@
       '<path d="M0 0 C6 -10 20 -12 22 -4 C24 4 12 8 0 0 Z" fill="#f59bb8"/>' +
       '<path d="M-3 2 L-8 14 M3 2 L8 14" fill="none" stroke="#e57b9a" stroke-width="3"/>' +
       '<path d="M0 6 C-6 0 -6 -6 -2 -7 C0 -7 0 -5 0 -4 C0 -5 0 -7 2 -7 C6 -6 6 0 0 6 Z" fill="#ff5c8a" stroke-width="2"/></g>' },
+        // ── 크리스마스 액세서리 ──
+    // 맨 앞 rotate/translate는 mates.js(오티는 pet.js)의 슬롯 transform을 상쇄한다 → 안쪽은 캐릭터 SVG 좌표 그대로.
+    // 슬롯 transform을 바꾸면 여기도 같이 바꿔야 한다.
+
+    // 오티: 머리 오른쪽에 눌러쓴 산타 모자
+    santa_hat: { slot: "head", mate: "oti", name: "산타 모자", svg:
+      '<g transform="translate(2 7) rotate(8) scale(1.12)" stroke="var(--pet-line)" stroke-width="2.8" stroke-linejoin="round">' +
+      '<path d="M-25 -7 Q-16 -30 8 -32 Q23 -30 28 -14 L34 -5" fill="#e8544e"/>' +
+      '<path d="M31 -7 Q39 -9 41 -1 Q42 7 34 9 Q26 7 28 0 Z" fill="#fff8ef"/>' +
+      '<path d="M-27 -7 Q-2 -13 25 -8 Q31 -4 27 3 Q0 -1 -27 5 Q-32 0 -27 -7 Z" fill="#fff8ef"/>' +
+      '<path d="M-9 -24 Q-1 -29 9 -27" fill="none" stroke="#ff9990" stroke-width="2"/></g>' },
+
+    // 실피: 머리선에 붙는 복슬복슬한 겨울 귀마개
+    winter_earmuffs: { slot: "head", mate: "silpi", name: "겨울 귀마개", svg:
+      '<g transform="translate(-100 -58)" stroke="var(--pet-line)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M49 122 C55 94 74 55 100 55 C126 55 145 94 151 122" fill="none" stroke-width="9"/>' +
+      '<path d="M49 122 C55 94 74 55 100 55 C126 55 145 94 151 122" fill="none" stroke="#e8767d" stroke-width="4.5"/>' +
+      '<g fill="#f59aa0"><circle cx="60.0" cy="130.0" r="6"/><circle cx="57.7" cy="138.8" r="6"/><circle cx="51.7" cy="144.3" r="6"/><circle cx="44.3" cy="144.3" r="6"/><circle cx="38.3" cy="138.8" r="6"/><circle cx="36.0" cy="130.0" r="6"/><circle cx="38.3" cy="121.2" r="6"/><circle cx="44.3" cy="115.7" r="6"/><circle cx="51.7" cy="115.7" r="6"/><circle cx="57.7" cy="121.2" r="6"/></g>' +
+      '<ellipse cx="48" cy="130" rx="13" ry="16" fill="#f59aa0" stroke="none"/>' +
+      '<g fill="#f59aa0"><circle cx="164.0" cy="130.0" r="6"/><circle cx="161.7" cy="138.8" r="6"/><circle cx="155.7" cy="144.3" r="6"/><circle cx="148.3" cy="144.3" r="6"/><circle cx="142.3" cy="138.8" r="6"/><circle cx="140.0" cy="130.0" r="6"/><circle cx="142.3" cy="121.2" r="6"/><circle cx="148.3" cy="115.7" r="6"/><circle cx="155.7" cy="115.7" r="6"/><circle cx="161.7" cy="121.2" r="6"/></g>' +
+      '<ellipse cx="152" cy="130" rx="13" ry="16" fill="#f59aa0" stroke="none"/>' +
+      '<path d="M43 124 Q47 120 52 123 M148 123 Q153 120 157 124" fill="none" stroke="#ffd3d6" stroke-width="3"/></g>' },
+    
+      // 포포: 입 아래로 몸을 감싸는 겨울 목도리 (몸 기울기 -14도에 맞춤)
+    winter_scarf: { slot: "neck", mate: "popo", name: "겨울 목도리", svg:
+      '<g transform="rotate(14) translate(-108 -150) rotate(-14 104 128)" stroke="var(--pet-line)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">' +
+      '<path d="M42 147 Q104 176 167 153 L160 169 Q104 200 49 167 Z" fill="#d9636b"/>' +
+      '<path d="M62 156 L59 171 M86 163 L85 180 M111 165 L112 182 M151 161 L154 172" fill="none" stroke="#fff0df" stroke-width="2.5"/>' +
+      '<path d="M127 164 L145 160 L152 187 L134 191 Z" fill="#d9636b"/>' +
+      '<path d="M132 178 L149 174" fill="none" stroke="#fff0df" stroke-width="2.5"/>' +
+      '<path d="M136 192 L137 196 M143 190 L144 194 M150 189 L151 193" fill="none" stroke="#d9636b" stroke-width="2.5"/></g>' },
+
+    // 복치: 등지느러미 양옆으로 뿔이 벌어진 루돌프 머리띠
+    reindeer_band: { slot: "head", mate: "bokchi", name: "루돌프 머리띠", svg:
+      '<g transform="rotate(18) translate(-84 -64)" stroke="var(--pet-line)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M56 84 Q101 48 150 80" fill="none" stroke-width="10"/>' +
+      '<path d="M56 84 Q101 48 150 80" fill="none" stroke="#d95c60" stroke-width="5"/>' +
+      '<path d="M71 73 C70 61 66 55 58 50 L45 49 C40 48 41 41 46 42 L54 43 L50 32 C48 27 55 25 57 30 L62 42 L66 34 C68 29 75 32 72 37 L68 47 C76 53 80 61 81 69 Z" fill="#a87046"/>' +
+      '<path d="M131 68 C132 58 136 51 144 46 L140 36 C138 31 145 28 147 33 L151 42 L154 26 C155 21 162 22 161 28 L158 42 L166 39 C171 37 173 44 168 46 L156 51 C147 56 142 63 141 72 Z" fill="#a87046"/></g>' },
+
+    // ── 개성 액세서리 ──
+
+    // 오티: 머리를 덮는 새싹 니트 비니 (원래 새싹이 위로 보임)
+    sprout_beanie: { slot: "head", mate: "oti", name: "새싹 니트 비니", svg:
+      '<g transform="rotate(-14) translate(-128 -54)" stroke="var(--pet-line)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M52 66 C54 43 74 33 100 33 C126 33 146 43 148 66 Z" fill="#a8dba4"/>' +
+      '<path d="M74 49 L72 59 M87 45 L86 57 M100 44 V56 M113 45 L114 57 M126 49 L128 59" fill="none" stroke="#629d5c" stroke-width="2.5"/>' +
+      '<path d="M50 62 Q100 50 150 62 L156 76 Q100 62 44 76 Z" fill="#88c987"/></g>' },
+
+    // 실피: 이마를 가로지르는 꽃 니트 머리띠
+    flower_headband: { slot: "head", mate: "silpi", name: "꽃 니트 머리띠", svg:
+      '<g transform="translate(-100 -58)" stroke="var(--pet-line)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">' +
+      '<path d="M58 94 Q100 76 142 94 L148 105 Q100 87 52 105 Z" fill="#f4a7bf"/>' +
+      '<path d="M63 100 Q100 85 137 100" fill="none" stroke="#ffd7e4" stroke-dasharray="3 6"/>' +
+      '<g transform="translate(124 90) scale(1.15)" stroke-width="2.2">' +
+      '<ellipse cx="0" cy="-7" rx="5" ry="7" fill="#ffbad0"/>' +
+      '<ellipse cx="7" cy="0" rx="7" ry="5" fill="#ffbad0"/>' +
+      '<ellipse cx="0" cy="7" rx="5" ry="7" fill="#ffbad0"/>' +
+      '<ellipse cx="-7" cy="0" rx="7" ry="5" fill="#ffbad0"/>' +
+      '<circle cx="0" cy="0" r="4" fill="#ffd36e"/></g></g>' },
+
+    // 포포: 오른쪽 이마의 반창고
+    bandage: { slot: "face", mate: "popo", name: "반창고 밴드", svg:
+      '<g transform="translate(30 -29) rotate(-22) scale(1.4)" stroke="var(--pet-line)" stroke-width="1.8" stroke-linejoin="round">' +
+      '<rect x="-15" y="-6" width="30" height="12" rx="5" fill="#f6d2b0"/>' +
+      '<rect x="-5" y="-6" width="10" height="12" rx="2" fill="#fff0db" stroke="none"/>' +
+      '<g fill="#bb8d6c" stroke="none">' +
+      '<circle cx="-10" cy="-2" r="1"/><circle cx="-10" cy="2" r="1"/>' +
+      '<circle cx="10" cy="-2" r="1"/><circle cx="10" cy="2" r="1"/></g></g>' },
+
+    // 복치: 이마 오른쪽 위에 꽂은 물고기 머리핀
+    fish_pin: { slot: "head", mate: "bokchi", name: "물고기 머리핀", svg:
+      '<g transform="rotate(18) translate(-84 -64) translate(135 78) rotate(24) scale(0.95)" stroke="var(--pet-line)" stroke-width="2.4" stroke-linejoin="round">' +
+      '<path d="M15 0 L27 -9 L27 9 Z" fill="#75b8e8"/>' +
+      '<path d="M-4 -9 L2 -16 L8 -8" fill="#75b8e8"/>' +
+      '<ellipse cx="-1" cy="0" rx="18" ry="10" fill="#92c9f0"/>' +
+      '<circle cx="-10" cy="-2" r="2.3" fill="#303c52" stroke="none"/>' +
+      '<path d="M-12 4 Q-7 7 -2 4" fill="none" stroke="#5c97c7" stroke-width="1.4"/></g>' },
   };
 
   // 친밀도(Bond)는 views/home.js. 여기서는 레벨(10마다 1)만 읽어 머리 장식 크기에 쓴다

@@ -66,7 +66,7 @@ def test_catalog_matches_frontend():
 def test_shop_initial_state(client):
     s = client.get("/api/shop").json()
     assert s["balance"] == 0 and s["freezes"] == 0 and s["boosts"] == 0 and s["avatar"] is None
-    assert len(s["items"]) == 13 and not any(it["can_buy"] for it in s["items"])
+    assert len(s["items"]) == 21 and not any(it["can_buy"] for it in s["items"])
     assert _items(s)["freeze"]["reason"] == "포인트가 1,500P 모자라요."
 
 

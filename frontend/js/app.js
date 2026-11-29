@@ -75,7 +75,7 @@
   }
 
   /** soft=true: 같은 화면을 데이터만 새로 그림 (스크롤·등장 애니메이션 유지) */
-  async function route(soft) {
+  async function route(soft, refreshFailures = 0) {
     soft = soft === true;
     const r = parse();
     // ── 로그인 확인: 로그인 전 → 로그인 화면, 학습메이트를 아직 안 골랐으면 → 고르기 화면 ──
@@ -89,8 +89,10 @@
     const guest = !user || user.pet_id == null;
     document.body.classList.toggle("is-guest", guest);
 
+    const my = ++routeSeq;
     if (cleanup) { try { cleanup(); } catch { /* 무시 */ } cleanup = null; }
     if (user) await Progress.ready(); // 서버의 포인트 · 출석 · 상점 기록을 받은 뒤에 그린다 (js/progress.js)
+    if (my !== routeSeq || r.path !== parse().path) return;
     if (!soft) Side.render(guest ? null : ctx);
 
     // 탭바 · 헤더
@@ -106,7 +108,6 @@
     if (!render) return;
     // 화면마다 새 칸(.view__page, display: contents)에 그린다. 데이터를 기다리던 이전 화면이 늦게 끝나도
     // 그 칸은 이미 떼어져 있어서 지금 화면을 덮어쓰지 못한다 (예: 홈 로딩 중에 올리기 화면으로 이동).
-    const my = ++routeSeq;
     const page = h("div.view__page");
     if (!soft) {
       view.replaceChildren(page);
@@ -117,7 +118,7 @@
     }
     try {
       const done = (await render(page, r.params, ctx)) || null;
-      if (my !== routeSeq) { if (done) try { done(); } catch { /* 무시 */ } return; } // 이미 다른 화면으로 넘어감
+      if (my !== routeSeq || r.path !== parse().path) { if (done) try { done(); } catch { /* 무시 */ } return; }
       cleanup = done;
       if (soft) {
         const y = window.scrollY;
@@ -125,8 +126,29 @@
         window.scrollTo(0, y);
       }
     } catch (e) {
-      if (soft || my !== routeSeq) return; // 조용한 갱신 실패 · 지나간 화면의 실패는 무시
+      if (my !== routeSeq || r.path !== parse().path) return;
       if (e && e.code === "E_AUTH_REQUIRED") return; // 로그인이 풀림 → onAuthRequired 가 로그인 화면으로 보낸다
+      if (soft) {
+        // 잠깐 끊겨도 마지막 화면을 유지하고 상태 조회를 다시 시도한다.
+        if ((e?.code === "E_NETWORK" || e?.status >= 500) && refreshFailures < 3) {
+          const timer = setTimeout(() => {
+            if (r.path === parse().path) route(true, refreshFailures + 1);
+          }, 2000 * 2 ** refreshFailures);
+          cleanup = () => clearTimeout(timer);
+        } else if (!view.querySelector(".refresh-error")) {
+          const notice = h("section.notice.notice--error.refresh-error", { role: "status" },
+            h("div.notice__icon", icon("warn", 22)),
+            h("div",
+              h("strong", "최신 상태를 불러오지 못했어요"),
+              h("p", "화면에 마지막으로 확인한 상태를 보여 주고 있어요."),
+              h("button.btn.btn--ghost", { type: "button", onclick: (event) =>
+                UI.busy(event.currentTarget, "확인 중…", () => route(true)) }, "상태 다시 확인")));
+          const heading = view.querySelector(".view__page > .page-head");
+          if (heading) heading.after(notice);
+          else view.prepend(notice);
+        }
+        return;
+      }
       UI.showError(e);
       view.replaceChildren(errorState(e));
     }
@@ -304,10 +326,10 @@
     setBell, markSeen, refreshBell,
     ctx: () => ctx,
     /** 로그인 · 가입 성공 뒤 (js/views/login.js). 가려던 화면으로, 학습메이트를 안 골랐으면 고르기 화면으로 */
-    signedIn(u) {
+    signedIn(u, destination) {
       setUser(u);
       refreshBell();
-      const to = afterLogin || "#/";
+      const to = destination || afterLogin || "#/";
       afterLogin = null;
       location.replace(to);
     },

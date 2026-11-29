@@ -72,6 +72,33 @@
       : h("div.crow.is-disabled", { "aria-disabled": "true" }, body);
   }
 
+  function learningPath(id, concepts, { ready, next, results, nextResult }) {
+    if (!ready) return null;
+    const passed = results?.n_passed ?? 0;
+    const failed = concepts.filter((c) => c.status === "failed").length;
+    const waiting = concepts.length - ready - failed;
+    const base = `#/job/${encodeURIComponent(id)}`;
+    const status = [`준비 ${ready}개`, waiting ? `생성 중 ${waiting}개` : null,
+      failed ? `생성 실패 ${failed}개` : null].filter(Boolean).join(" · ");
+    return h("section.card.learning-path", { "aria-label": "학습 진행" },
+      h("div.learning-path__head",
+        h("div",
+          next ? h("span.learning-path__label", "다음 개념") : null,
+          h("h2", next ? next.name : passed === concepts.length ? "모든 개념을 통과했어요" : "준비된 개념을 통과했어요"),
+          h("p", next ? next.summary : status)),
+        h("div.learning-path__symbol", { "aria-hidden": "true" }, icon(next ? "target" : "check", 28))),
+      h("div.learning-path__progress",
+        h("div.learning-path__counts",
+          h("strong", results ? `${passed} / ${concepts.length}개 통과` : `${ready} / ${concepts.length}개 준비`),
+          next && results ? h("span", status) : null),
+        h("div.learning-path__track", { "aria-hidden": "true" },
+          h("span", { style: { width: `${100 * (results ? passed : ready) / concepts.length}%` } }))),
+      next
+        ? h("a.btn.btn--primary.learning-path__action", { href: `${base}/c/${encodeURIComponent(next.id)}` },
+            nextResult?.score != null ? "학습 이어가기" : "레슨 시작하기", icon("arrow", 18))
+        : h("a.btn.btn--primary.learning-path__action", { href: `${base}/results` }, "학습 결과 보기", icon("arrow", 18)));
+  }
+
   window.Views.job = async function (root, [id], ctx) {
     UI.store.set("otp.job", id);
     const job = await API.jobs.get(id);
@@ -80,6 +107,9 @@
     const busy = PROCESSING.includes(job.status);
     const failed = job.status === "failed";
     const someFailed = job.concepts.some((c) => c.status === "failed");
+    const concepts = [...job.concepts].sort((a, b) => a.order - b.order);
+    const ready = concepts.filter((c) => c.status === "ok");
+    const next = ready.find((c) => !byId[c.id]?.passed);
     if (job.status === "ready") App.markSeen(id);
 
     const retry = async () => {
@@ -98,30 +128,29 @@
       });
     };
 
-    const nPass = res ? res.n_passed : 0;
     const head = h("section.page-head",
       h("div.chips",
         h("span.chip", job.goal_label + " · " + job.pass_threshold + "점"),
         h("span.chip", job.scope_label || "")),
-      h("h1", job.title || "제목 만드는 중…"),
-      job.concepts.length ? h("p", `개념 ${job.concepts.length}개 · 통과 ${nPass}개`) : null);
+      h("h1", job.title || "제목 만드는 중…"));
 
     const notes = [job.scope_note, ...(job.notes || [])].filter(Boolean);
     UI.put(root, 
       head,
       busy || failed ? progress(job, ctx) : null,
       failed ? errorCard(job, retry) : null,
+      learningPath(id, concepts, { ready: ready.length, next, results: res, nextResult: next ? byId[next.id] : null }),
       notes.length ? h("section.notice", h("div.notice__icon", icon("bulb", 20)), h("div", notes.map((n) => h("p", n)))) : null);
 
     if (job.concepts.length) {
       const list = h("section.card.clist", { "aria-label": "개념 목록" },
         h("div.clist__head", h("h2", "개념"), h("span", "순서대로 공부하면 좋아요")),
-        [...job.concepts].sort((a, b) => a.order - b.order).map((c) => conceptRow(job, c, byId[c.id])));
+        concepts.map((c) => conceptRow(job, c, byId[c.id])));
       UI.put(root, list);
     }
 
     const actions = h("div.row-btns",
-      res && res.n_attempted ? h("a.btn.btn--primary", { href: `#/job/${encodeURIComponent(id)}/results` }, icon("chart", 18), "결과 보기") : null,
+      res && res.n_attempted && next ? h("a.btn.btn--primary", { href: `#/job/${encodeURIComponent(id)}/results` }, icon("chart", 18), "결과 보기") : null,
       !busy && !failed && someFailed ? h("button.btn.btn--ghost", { type: "button", onclick: (e) => UI.busy(e.currentTarget, "요청 중…", retry) }, icon("refresh", 18), "실패한 개념 다시 만들기") : null);
     if (actions.childNodes.length) UI.put(root, actions);
     UI.put(root, h("div.danger-zone", h("span", "업로드 " + UI.fmtDate(job.created_at)), del));

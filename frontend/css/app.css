@@ -464,6 +464,61 @@ a.crow:active { background: rgba(67, 99, 200, .1); }
 .pager__a--next small::after { content: " →"; }
 
 /* ── 결과 ── */
+.learning-path {
+  display: grid;
+  gap: 18px;
+  padding: clamp(18px, 4vw, 30px);
+  background: linear-gradient(135deg, var(--c-surface) 28%, var(--c-primary-tint));
+  border: 1px solid var(--c-primary-soft);
+}
+.learning-path__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.learning-path__head > div:first-child { min-width: 0; }
+.learning-path__head h2 { font-size: clamp(21px, 3vw, 28px); line-height: 1.25; overflow-wrap: anywhere; }
+.learning-path__head p { margin-top: 6px; color: var(--c-ink-sub); line-height: 1.5; overflow-wrap: anywhere; }
+.learning-path__label { display: block; margin-bottom: 5px; color: var(--c-ink-sub); font-size: var(--fs-meta); font-weight: 700; }
+.learning-path__symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 52px;
+  height: 52px;
+  border-radius: var(--r-md);
+  background: var(--c-primary);
+  color: white;
+}
+.learning-path__counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: var(--fs-meta);
+}
+.learning-path__counts span { color: var(--c-ink-sub); }
+.learning-path__track { margin-top: 8px; height: 8px; overflow: hidden; border-radius: 999px; background: var(--c-bg); }
+.learning-path__track span { display: block; height: 100%; border-radius: inherit; background: var(--c-primary); }
+.learning-path__action { justify-self: start; }
+.followup-changes {
+  padding: 14px 16px;
+  border: 1px solid var(--c-primary-soft);
+  border-radius: var(--r-md);
+  background: var(--c-bg);
+}
+.followup-changes h3 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-heading); }
+.followup-changes h3 svg { flex-shrink: 0; }
+.followup-changes p { margin-top: 8px; color: var(--c-ink-sub); }
+.followup-changes ul { display: grid; gap: 8px; margin-top: 8px; padding: 0; list-style: none; }
+.followup-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--c-primary-soft);
+}
+.followup-changes__point { flex: 1 1 220px; overflow-wrap: anywhere; }
+.followup-changes__change { color: var(--c-ink-sub); font-size: var(--fs-meta); }
+.followup-changes__change strong { color: var(--c-ink); }
 .summary { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 24px 20px; }
 .summary__ring { position: relative; }
 .summary__pet { position: absolute; right: -58px; bottom: -6px; width: 64px; height: 64px; }
@@ -744,9 +799,8 @@ body.is-guest .app { padding-bottom: 48px; }
 .auth__msg { min-height: 1.4em; padding: 0 4px; font-size: 13.5px; font-weight: 600; color: var(--c-invalid); }
 .auth__msg:empty { min-height: 0; }
 .auth__form .btn { margin-top: 4px; }
-.auth__demo { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; color: var(--c-ink-mute); }
-.auth__demo svg { color: var(--c-primary); }
-.auth__demo code { padding: 1px 6px; border-radius: 6px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); font-family: var(--font-mono); font-size: 12.5px; color: var(--c-ink); }
+.auth__preview { display: grid; gap: 8px; }
+.auth__demo { text-align: center; font-size: var(--fs-meta); color: var(--c-ink-sub); }
 
 /* ── 학습메이트 고르기 (js/views/mate.js) ── */
 .mate-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

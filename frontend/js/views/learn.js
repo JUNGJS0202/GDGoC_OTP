@@ -127,6 +127,21 @@
   }
 
   // ── 채점 결과 카드 ──
+  function followupChanges(attempt) {
+    if (attempt.round !== 2 || !attempt.round1_points?.length) return null;
+    const before = new Map(attempt.round1_points.map((p) => [p.id, p.result]));
+    const rank = { missing: 0, partial: 1, met: 2 };
+    const improved = attempt.points.filter((p) => rank[p.result] > rank[before.get(p.id)]);
+    return h("section.followup-changes",
+      h("h3", icon(improved.length ? "check" : "target", 18),
+        improved.length ? `추가 답변으로 ${improved.length}개 항목을 보완했어요` : "추가 답변을 반영했어요"),
+      improved.length ? h("ul", improved.map((p) => h("li",
+        h("span.followup-changes__point", p.core === true ? h("span.tag", "핵심") : null, p.text),
+        h("span.followup-changes__change",
+          LABEL.result[before.get(p.id)], " → ", h("strong", LABEL.result[p.result])))))
+        : h("p", "채점 항목의 판정은 같아요. 아래 피드백에서 보완할 내용을 확인해 보세요."));
+  }
+
   function resultCard(a, src, goalThreshold) {
     const icons = { met: "check", partial: "half", missing: "x" };
     const priority = (p) => p.core === true ? (p.result === "met" ? 1 : 0) : 2;
@@ -159,6 +174,7 @@
           h("p.result__meta", `${a.try_no}번째 시도`, a.round === 2 ? " · 추가 답변 반영" : "",
             a.hints_used ? ` · 힌트 ${a.hints_used}개 (−${a.hints_used * 10}점)` : ""),
           h("p.result__fb", a.feedback || ""))),
+      followupChanges(a),
       h("ul.pts", pts),
       a.misconceptions && a.misconceptions.length
         ? h("div.callout.callout--pitfall", h("div.callout__head", icon("warn", 18), "이런 오해가 보였어요"),

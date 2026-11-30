@@ -170,77 +170,25 @@
   .dh-drop__icon { width: 84px; height: 84px; }
   .dh-drop__title { font-size: 32px; }
   .dh-drop__desc { font-size: 15px; }
+  .dh-drop__chips { flex-direction: row; }
+  .dh-drop__row { display: contents; }
+  .dh-drop__row .chip { height: 28px; padding: 0 12px; font-size: 13px; }
   .dh-paste { gap: 12px; }
   .dh-paste__hint { display: inline; }
   :root { --upload-h: 400px; }
 
-  /* ── 홈: 개념 탭 + 카드 그리드 ── */
+  /* ── 홈: 개념 탭 + 카드 그리드 — 기본 모양은 css/home.css (모바일과 같이 씀), 여기서는 두 줄 배치와 크기만 ── */
   .dh-list { margin-top: 22px; }
-  .dh-list__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .dh-list__title { font-size: 20px; }
-  .dh-tabs { display: flex; gap: 34px; padding-left: 4px; }
-  .dh-tab, .side-tab { position: relative; padding: 8px 0 12px; font-size: 16px; color: var(--c-ink-mute); }
-  .dh-tab.is-on, .side-tab.is-on { color: var(--c-ink); font-weight: 700; }
-  .dh-tab.is-on::after, .side-tab.is-on::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    bottom: 2px;
-    width: 18px;
-    height: 3px;
-    margin-left: -9px;
-    border-radius: 3px;
-    background: var(--c-primary);
-  }
-
-  .dh-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-flow: dense;
-    gap: 22px;
-    margin-top: 14px;
-  }
-  .dh-grid > .assignment {
-    grid-row: span 2;
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 28px 28px 24px;
-  }
+  .dh-tabs { gap: 34px; }
+  .dh-tab, .side-tab { font-size: 16px; }
+  .dh-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; gap: 22px; margin-top: 14px; }
+  .dh-grid > .assignment { grid-row: span 2; padding: 28px 28px 24px; }
   .dh-grid > .assignment h2 { margin-top: 12px; font-size: 30px; }
-  .dh-grid > .assignment .assignment__bottom { margin-top: auto; padding-top: 18px; }
-  .dh-grid > .cta { margin: 0; }
-
-  .assignment__stats { display: flex; gap: 32px; margin-top: 22px; }
-  .mini-stat { display: flex; flex-direction: column; gap: 2px; }
-  .mini-stat strong { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; color: var(--c-primary); }
-  .mini-stat strong small { margin-left: 2px; font-size: 14px; font-weight: 600; color: var(--c-ink-sub); }
-  .mini-stat span { font-size: 13px; color: var(--c-ink-sub); }
-
-  .dh-concept {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-height: 168px;
-    padding: 22px 24px 20px;
-    transition: transform .15s ease;
-  }
+  .assignment__stats { margin-top: 22px; }
+  .mini-stat strong { font-size: 32px; }
+  .dh-concept { min-height: 168px; padding: 22px 24px 20px; }
   .dh-concept:hover { transform: translateY(-2px); }
-  .dh-concept__no { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: var(--c-ink-mute); }
-  .dh-concept h3 { margin: 0; font-size: 20px; font-weight: 700; word-break: keep-all; }
-  .dh-concept__sub {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    font-size: 13.5px;
-    line-height: 1.45;
-    color: var(--c-ink-sub);
-  }
-  .dh-concept__bottom { display: flex; align-items: center; gap: 10px; margin-top: auto; padding-top: 12px; }
-  .dh-concept__meta { font-size: 13px; color: var(--c-ink-mute); }
-  .dh-concept__go { margin-left: auto; color: var(--c-primary); }
-  .dh-none { display: grid; place-items: center; padding: 24px; font-size: 14px; color: var(--c-ink-mute); text-align: center; }
+  .dh-concept h3 { font-size: 20px; }
   .dh-grid > .skeleton { height: 168px; }
   .dh-grid > .dh-skel--big { grid-row: span 2; height: auto; min-height: 358px; }
 
@@ -250,22 +198,32 @@
     top: 0;
     display: flex;
     flex-direction: column;
-    gap: 20px;                 /* 창 높이 안에 다 들어오게 (스크롤바가 생기지 않게) */
+    gap: var(--side-gap);
     height: 100vh;
-    overflow-y: auto;
+    overflow-y: auto;          /* 창이 아주 낮을 때만 스크롤된다. 스크롤바는 언제나 숨김 */
+    scrollbar-width: none;
     padding: 24px 28px 24px;
-    background: #fbfcfe;
+    --side-gap: 20px;
+    --side-bg: #fbfcfe;
+    background: var(--side-bg);
     box-shadow: -1px 0 0 rgba(140, 152, 190, .16);
   }
 
+  .side::-webkit-scrollbar, .side-jobs::-webkit-scrollbar { display: none; }
+
   /* 프로필 (어두운 카드) */
   .side-profile {
+    display: block;
+    flex: none;
     padding: 20px 22px 18px;
     border-radius: var(--r-card);
-    background: linear-gradient(155deg, #2b3040 0%, #12151c 70%);
+    background: var(--profile-bg);
     color: #fff;
     box-shadow: 0 18px 34px rgba(17, 19, 24, .22);
+    transition: transform .2s ease, filter .2s ease;
   }
+  .side-profile:hover { transform: translateY(-2px); filter: brightness(1.12); }
+  .side-profile:active { transform: none; }
   .side-profile__top { display: flex; align-items: center; gap: 14px; }
   .char-slot--sm {
     flex: none;
@@ -281,8 +239,6 @@
   .side-profile__who { flex: 1; min-width: 0; }
   .side-profile__name { font-size: 20px; font-weight: 700; }
   .side-profile__sub { margin-top: 2px; font-size: 13px; color: rgba(255, 255, 255, .55); }
-  .side-profile__more { align-self: flex-start; padding: 4px; border-radius: 10px; color: rgba(255, 255, 255, .7); }
-  .side-profile__more:hover { background: rgba(255, 255, 255, .08); }
   .side-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 18px; }
   .side-stat { display: flex; flex-direction: column; gap: 6px; }
   .side-stat span { font-size: 12px; color: rgba(255, 255, 255, .6); }
@@ -294,11 +250,29 @@
   /* 두 탭은 반씩 같은 너비 */
   .side-tabs { display: grid; grid-template-columns: 1fr 1fr; padding: 0 14px; }
   .side-tab { font-size: 15px; text-align: center; }
-  .side-jobs { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; padding: 6px 4px 10px; }
-  /* 과제 목록은 남는 높이를 다 쓴다 (스트릭 시트를 접으면 그만큼 길어짐) */
-  .side:has(.side-cal.is-collapsed) .side-block--jobs { flex: 1 1 auto; min-height: 0; }
-  .side:has(.side-cal.is-collapsed) .side-block--jobs .side-jobs { flex: 1 1 auto; max-height: none; min-height: 0; }
-  .side-job { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 18px; transition: background .15s ease; }
+  /* 과제 목록은 남는 높이를 다 쓰고(스트릭 시트를 접으면 그만큼 길어짐) 스트릭 카드 뒤로 --tuck 만큼 들어간다.
+   * 넘치는 과제는 카드에 가려지고, 카드와 맞닿는 곳은 흐려진다(.has-more, js/side.js). 휠로는 그대로 넘겨 볼 수 있다 */
+  .side-block--jobs {
+    --tuck: 28px;
+    position: relative;
+    flex: 1 1 0;
+    min-height: 170px;
+    margin-bottom: calc(-1 * (var(--side-gap) + var(--tuck)));
+  }
+  .side-jobs {
+    display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-height: 0;
+    overflow-y: auto; scrollbar-width: none;
+    padding: 6px 4px calc(var(--tuck) + 14px); scroll-padding-bottom: calc(var(--tuck) + 14px);
+  }
+  .side-block--jobs::after {
+    content: ""; position: absolute; inset: auto -8px 0; height: calc(var(--tuck) + 44px); pointer-events: none;
+    background: linear-gradient(transparent, var(--side-bg) 85%);
+    -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+    -webkit-mask-image: linear-gradient(transparent, #000 55%); mask-image: linear-gradient(transparent, #000 55%);
+    opacity: 0; transition: opacity .2s ease;
+  }
+  .side-block--jobs.has-more::after { opacity: 1; }
+  .side-job { flex: none; display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 18px; transition: background .15s ease; }
   .side-job:hover { background: var(--c-bg); }
   .side-job.is-current { background: #fff; box-shadow: var(--nm-raised); }
   .side-job__icon {
@@ -327,6 +301,7 @@
   /* 학습 캘린더 = 스트릭 카드 (불꽃 · 주간 출석) */
   .side-cal {
     position: relative;
+    z-index: 1;                /* 뒤로 들어온 과제 목록을 가린다 */
     flex: none;
     margin-top: auto;
     gap: 12px;

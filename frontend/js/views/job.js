@@ -111,9 +111,10 @@
     const ready = concepts.filter((c) => c.status === "ok");
     const next = ready.find((c) => !byId[c.id]?.passed);
     if (job.status === "ready") App.markSeen(id);
+    if (failed) App.markFailedSeen(id);
 
     const retry = async () => {
-      try { await API.jobs.retry(id); App.setBell("busy"); App.rerender(true); } catch (e) { UI.showError(e); }
+      try { await API.jobs.retry(id); App.retried(id); App.rerender(true); } catch (e) { UI.showError(e); }
     };
     const del = h("button.btn.btn--text.btn--danger", { type: "button" }, icon("trash", 16), "과제 삭제");
     del.onclick = async () => {

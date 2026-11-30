@@ -394,7 +394,7 @@
     /** 미리보기(가짜 서버) 전용: 이 사용자의 보상 · 출석 · 상점 · 친밀도 · 뱃지 기록을 지우고 처음 예시 기록으로 */
     p.resetMock = function () {
       if (!(root.API && root.API.MOCK)) return false;
-      ["otp.mock.progress", "otp.mock.bond", "otp.mock.badges"].forEach((k) => root.UI.store.del(k));
+      ["otp.mock.progress", "otp.mock.bond", "otp.mock.badges", "otp.notice.off", "otp.seen"].forEach((k) => root.UI.store.del(k));   // 알림 예시도 다시 보이게
       return true;
     };
     root.Progress = p;

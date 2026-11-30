@@ -16,15 +16,9 @@
     { id: "exam", name: "시험 대비", desc: "세부까지 꼼꼼하게", th: 80 },
   ];
   const SCOPES = [
-    { id: "full", emoji: "📄", name: "파일 전체", desc: "코드 전체를 개념별로 공부해요" },
-    { id: "solve", svg: "todo", name: "과제 해결에 필요한 것만", desc: "TODO를 푸는 데 필요한 개념만 골라요" },
+    { id: "full", emoji: "📄", name: "파일 전체", desc: "과제 전체를 개념별로 공부해요" },
+    { id: "solve", img: "img/icons/scope-todo.png", name: "과제 해결에 필요한 것만", desc: "과제를 푸는 데 필요한 개념만 골라 TODO로 공부해요" },
   ];
-
-  // 할 일 목록 아이콘 (코드에 고정된 SVG 문자열): 체크박스 3줄 + 줄글, 가운데 줄은 체크됨
-  const TODO_SVG = `<svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <rect x="2.5" y="2.5" width="7" height="7" rx="1.6"/><path d="M14 4.5h15.5M14 8.5h10"/>
-    <rect x="2.5" y="12.5" width="7" height="7" rx="1.6"/><path d="M4.4 15.8l2.3 2.4 5.6-7.4" stroke-width="2.6"/><path d="M14 14.5h13M14 18.5h10"/>
-    <rect x="2.5" y="22.5" width="7" height="7" rx="1.6"/><path d="M14 24.5h13M14 28.5h15.5"/></svg>`;
 
   /** 라디오 카드 묶음 */
   function choice(name, items, value, render) {
@@ -148,12 +142,10 @@
       h("span.choice__name", g.name),
       h("span.choice__desc", g.desc)));
     goals.classList.add("choices--3");
-    // 학습 범위: 좌우 두 칸, 아이콘으로 한눈에 (📄 파일 전체 · 할 일 목록 = TODO만)
-    const scopeIcon = (s) => {
-      const el = h("span.choice__emoji" + (s.svg ? ".choice__emoji--svg" : ""), { "aria-hidden": "true" }, s.svg ? null : s.emoji);
-      if (s.svg === "todo") el.innerHTML = TODO_SVG;
-      return el;
-    };
+    // 학습 범위: 좌우 두 칸, 아이콘으로 한눈에 (📄 파일 전체 · 체크리스트 종이 그림 = TODO만)
+    const scopeIcon = (s) => s.img
+      ? h("img.choice__emoji.choice__emoji--img", { src: s.img, alt: "" })
+      : h("span.choice__emoji", { "aria-hidden": "true" }, s.emoji);
     const scopes = choice("scope", SCOPES, "full", (s) => h("span.choice__body.choice__body--icon",
       scopeIcon(s),
       h("span.choice__name", s.name),
@@ -185,7 +177,7 @@
       // 안내문은 과제(코드)와 짝이라 과제 카드 바로 아래에 둔다
       more,
       h("section.card.form-card",
-        h("h3.form-label", "학습 목표", h("small", "통과 점수")),
+        h("h3.form-label", "학습 목표"),
         goals),
       h("section.card.form-card",
         h("h3.form-label", "학습 범위"),
@@ -207,7 +199,7 @@
             instructions: instr.ta.value.trim() || null,
           });
           UI.store.set("otp.job", r.job_id);
-          App.setBell("busy");
+          App.setBell(true);
           App.go("#/job/" + encodeURIComponent(r.job_id));
         } catch (err) {
           // 칸에 속한 오류는 그 칸에 (빨간 테두리 + 문구), 나머지(한도 · 네트워크 · 로그인)는 토스트

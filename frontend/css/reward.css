@@ -17,27 +17,28 @@
 .points span { font-size: 13px; font-weight: 700; }
 .points:active { box-shadow: var(--nm-inset-sm); }
 
-.grass { display: flex; gap: 6px; --cell: 16px; --gap: 4px; }
-.grass__dow { display: grid; grid-template-rows: 14px repeat(7, var(--cell)); row-gap: var(--gap); font-size: 10px; color: var(--c-ink-mute); }
-.grass__dow span:first-child { margin-top: 18px; }
+/* 칸은 어디서나 정사각형(--cell). 몇 주를 보일지와 --gap은 js/streak.js grassCard가 카드 너비에 맞춰 정한다 */
+.grass-card { --cell: 16px; --gap: 4px; --month-h: 18px; }
+.grass { display: flex; gap: 6px; }
+.grass__dow { display: grid; grid-template-rows: repeat(7, var(--cell)); row-gap: var(--gap); padding-top: var(--month-h); font-size: 10px; color: var(--c-ink-mute); }
 .grass__dow span { line-height: var(--cell); }
-.grass__body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-.grass__months { display: grid; grid-template-columns: repeat(var(--weeks, 15), 1fr); font-size: 10px; color: var(--c-ink-mute); height: 14px; }
+.grass__body { flex: 1 1 0; min-width: 0; }
+.grass__months, .grass__cols { display: grid; grid-auto-flow: column; grid-auto-columns: var(--cell); column-gap: var(--gap); }
+.grass__months { height: var(--month-h); font-size: 10px; color: var(--c-ink-mute); }
 .grass__months span { white-space: nowrap; }
-.grass__cols { display: grid; grid-template-columns: repeat(var(--weeks, 15), 1fr); gap: var(--gap); }
-.grass__col { display: grid; grid-template-rows: repeat(7, var(--cell)); gap: var(--gap); }
-.grass__c { display: inline-block; width: 100%; height: var(--cell); min-width: 10px; border-radius: 4px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); }
+.grass__cols { min-height: calc(7 * var(--cell) + 6 * var(--gap)); }
+.grass__col { display: grid; grid-template-rows: repeat(7, var(--cell)); row-gap: var(--gap); }
+.grass__c { display: inline-block; width: var(--cell); height: var(--cell); border-radius: 4px; background: var(--c-bg); box-shadow: var(--nm-inset-sm); }
 .grass__c.l1 { background: #cfd9f6; box-shadow: none; }
 .grass__c.l2 { background: #9db1ec; box-shadow: none; }
 .grass__c.l3 { background: #6a86dc; box-shadow: none; }
 .grass__c.l4 { background: var(--c-primary); box-shadow: none; }
 .grass__c.is-frozen { background: repeating-linear-gradient(45deg, #d6ebf8 0 3px, #eef7fd 3px 6px); box-shadow: inset 0 0 0 1px #b9dcf2; }
 .grass__c.is-future { background: transparent; box-shadow: none; }
-.grass-sum { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--c-ink-sub); }
-.grass-sum b { font-size: 17px; font-weight: 800; color: var(--c-ink); margin: 0 1px; }
-.grass-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+/* 색 설명: 오른쪽 끝에서 잔디 두 칸만큼 안쪽 */
+.grass-card__foot { display: flex; justify-content: flex-end; padding-right: calc(2 * (var(--cell) + var(--gap))); }
 .grass__legend { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--c-ink-mute); }
-.grass__legend .grass__c { width: 12px; min-width: 12px; height: 12px; border-radius: 3px; }
+.grass__legend .grass__c { width: 12px; height: 12px; border-radius: 3px; }
 
 /* ── 학습: 보상 카드 ── */
 .reward { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; background: linear-gradient(135deg, #fff8e6, var(--c-surface) 60%); }
@@ -188,6 +189,4 @@
 .char-slot.has-avatar img { width: 100%; height: 100%; display: block; }
 @media (min-width: 1024px) {
   .grass-card { max-width: none; }
-  .grass { --cell: 15px; --gap: 4px; }
-  .grass__c { min-width: 8px; }
 }

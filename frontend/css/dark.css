@@ -21,6 +21,8 @@
   --c-stripe-bg: #1c2340;
   --c-black: #2c3347;             /* 고른 탭 · 토스트: 바탕보다 한 단계 밝은 칸 */
 
+  --profile-bg: linear-gradient(155deg, #34405f 0%, #1d2232 75%);
+
   --c-ok: #4cc48f;
   --c-ok-soft: #16392a;
   --c-warn: #e3a944;
@@ -104,6 +106,7 @@
 
 /* 홈 */
 [data-theme="dark"] .dh-ftab { background: #1f2433; }
+[data-theme="dark"] .pet-card { background: radial-gradient(70% 60% at 50% 45%, #252c45 0%, var(--c-surface) 100%); }
 [data-theme="dark"] .pet-stage { background: radial-gradient(70% 60% at 50% 55%, #2a3150 0%, #161a28 100%); }
 [data-theme="dark"] .streak__dot, [data-theme="dark"] .cal-day__dot { background: #262b3a; }
 [data-theme="dark"] .flame__outer { fill: #3a4052; }
@@ -134,12 +137,12 @@
 
 /* 데스크탑 오른쪽 패널 */
 @media (min-width: 1024px) {
-  [data-theme="dark"] .side { background: #141822; box-shadow: -1px 0 0 rgba(255, 255, 255, .05); }
+  [data-theme="dark"] .side { --side-bg: #141822; box-shadow: -1px 0 0 rgba(255, 255, 255, .05); }
   [data-theme="dark"] .side-job.is-current { background: #222838; }
   [data-theme="dark"] .side-job .ring__in, [data-theme="dark"] .side-job.is-current .ring__in { background: var(--c-surface); }
   [data-theme="dark"] .side-cal.is-lit { background: radial-gradient(90% 70% at 18% 10%, var(--c-fire-soft) 0%, var(--c-surface) 75%); }
   /* 프로필 카드는 밝은 모드에서도 어두운 카드라, 다크에서는 바탕보다 한 단계 떠 보이게 */
-  [data-theme="dark"] .side-profile { background: linear-gradient(155deg, #34405f 0%, #1d2232 75%); box-shadow: 0 18px 34px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .06); }
+  [data-theme="dark"] .side-profile { box-shadow: 0 18px 34px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .06); }
 }
 
 /* 다크 모드 스위치 (index.html #themeBtn, role=switch): 밝음 = 손잡이 왼쪽 · 해 · 불씨색 그라데이션 / 다크 = 오른쪽 · 달 · 파란 검푸른 그라데이션 */

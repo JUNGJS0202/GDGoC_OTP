@@ -79,8 +79,9 @@
 
   const db = { jobs: {}, hints: {}, attempts: {}, checks: {} };
 
-  function makeJob({ id, filename, lines, goal, scope, user_id, instant }) {
-    const t = now();
+  /** sample: 알림 예시용 {title, ago(초 전), stage(여기서 멈춤), error} */
+  function makeJob({ id, filename, lines, goal, scope, user_id, instant, sample }) {
+    const t = now() - ((sample && sample.ago) || 0);
     const cs = [
       concept("c1", 1, "종료 조건", "n이 0이면 1을 돌려주고 멈춘다", "done", [[3, 4]]),
       concept("c2", 2, "재귀 호출", "함수가 자기 자신을 더 작은 입력으로 부른다", "done", [[1, 5]]),
@@ -93,49 +94,61 @@
     }
     const job = {
       id, user_id, filename, title: filename, goal, scope, created_at: t, finished_at: null,
-      lines, concepts: cs, bundles: {}, stageIdx: instant ? 6 : 0, stage_times: {}, notes: [],
+      lines, concepts: cs, bundles: {}, stageIdx: instant ? 6 : 0, stage_times: {}, notes: [], error: null,
     };
-    if (instant) {
-      job.title = "팩토리얼과 피보나치";
+    if (sample && sample.stage) {
+      job.title = sample.title;
+      job.stageIdx = STAGES.indexOf(sample.stage);
+      job.error = sample.error || null;
+    } else if (instant) {
+      job.title = (sample && sample.title) || "팩토리얼과 피보나치";
       cs.forEach((c) => (job.bundles[c.id] = bundleFor(c)));
       job.finished_at = t;
-    } else {
-      // 단계가 1.2초마다 넘어가고, generating에서 개념이 하나씩 준비된다
-      const tick = setInterval(() => {
-        job.stage_times[STAGES[job.stageIdx]] = now();
-        if (job.stageIdx < 5) job.stageIdx++;
-        else {
-          job.title = "팩토리얼과 피보나치";
-          const next = cs.find((c) => !job.bundles[c.id] || job.bundles[c.id].status !== "ok");
-          if (next) {
-            const b = job.bundles[next.id];
-            job.bundles[next.id] = b && b.status === "generating" ? bundleFor(next) : { status: "generating", attempts: 1 };
-          } else {
-            job.stageIdx = 6;
-            job.finished_at = now();
-            clearInterval(tick);
-          }
-        }
-      }, 1200);
-    }
+    } else run(job);
     db.jobs[id] = job;
     return job;
   }
-  makeJob({ id: "demo00000001", filename: "hw1_fact.py", lines: SAMPLE, goal: "explain", scope: "full", user_id: 1, instant: true }); // 미리보기 계정 demo 의 과제
+  /** 단계가 1.2초마다 넘어가고, generating에서 개념이 하나씩 준비된다 */
+  function run(job) {
+    const cs = job.concepts;
+    const tick = setInterval(() => {
+      job.stage_times[STAGES[job.stageIdx]] = now();
+      if (job.stageIdx < 5) job.stageIdx++;
+      else {
+        job.title = "팩토리얼과 피보나치";
+        const next = cs.find((c) => !job.bundles[c.id] || job.bundles[c.id].status !== "ok");
+        if (next) {
+          const b = job.bundles[next.id];
+          job.bundles[next.id] = b && b.status === "generating" ? bundleFor(next) : { status: "generating", attempts: 1 };
+        } else {
+          job.stageIdx = 6;
+          job.finished_at = now();
+          clearInterval(tick);
+        }
+      }
+    }, 1200);
+  }
+  // 미리보기 계정 demo 의 과제. 첫 과제가 홈에 보이고, 나머지는 알림 예시 (새 레슨 · 만드는 중 · 실패)
+  const DEMO = { lines: SAMPLE, goal: "explain", scope: "full", user_id: 1 };
+  makeJob({ ...DEMO, id: "demo00000001", filename: "hw1_fact.py", instant: true });
+  makeJob({ ...DEMO, id: "demo00000002", filename: "recursion_review.py", goal: "exam", instant: true, sample: { title: "재귀 함수 복습", ago: 2 * 3600 } });
+  makeJob({ ...DEMO, id: "demo00000003", filename: "kmeans.ipynb", sample: { title: "K-평균 군집화 실습", ago: 5 * 60, stage: "extracting" } });   // 이 단계에 멈춰 있음
+  makeJob({ ...DEMO, id: "demo00000004", filename: "linked_list.py", sample: { title: "연결 리스트 구현", ago: 26 * 3600, stage: "extracting",
+    error: { code: "E_LLM_UNAVAILABLE", message: "AI 서버에 연결하지 못했어요. 다시 시도해 주세요." } } });   // 다시 시도하면 처음부터 만들어짐
 
   const err = (status, code, message, field) => Object.assign(new Error(message), { status, code, field });
   const key = (j, c) => j + "/" + c;
-  const status = (j) => STAGES[j.stageIdx];
+  const status = (j) => (j.error ? "failed" : STAGES[j.stageIdx]);
 
   function jobView(j) {
     const cur = status(j);
     return {
-      job_id: j.id, title: j.title, status: cur, stage: cur, error: null,
+      job_id: j.id, title: j.title, status: cur, stage: STAGES[j.stageIdx], error: j.error,
       goal: j.goal, goal_label: GOAL_LABEL[j.goal], pass_threshold: THRESHOLD[j.goal],
       scope: j.scope, scope_effective: j.scope, scope_label: SCOPE_LABEL[j.scope], scope_note: null,
       n_todo_sites: 1, notes: j.notes, created_at: j.created_at, finished_at: j.finished_at,
-      progress: { stages: STAGES.map((s, i) => ({ id: s, state: i < j.stageIdx || cur === "ready" ? "done" : i === j.stageIdx ? "active" : "todo", started_at: j.stage_times[s] || null })) },
-      queue_position: null, processing: cur !== "ready",
+      progress: { stages: STAGES.map((s, i) => ({ id: s, state: i < j.stageIdx || cur === "ready" ? "done" : i === j.stageIdx ? (j.error ? "failed" : "active") : "todo", started_at: j.stage_times[s] || null })) },
+      queue_position: null, processing: cur !== "ready" && cur !== "failed",
       concepts: j.stageIdx >= 5 ? j.concepts.map((c) => ({ ...c, status: (j.bundles[c.id] || {}).status || "pending", attempts: (j.bundles[c.id] || {}).attempts || 0, ready_at: (j.bundles[c.id] || {}).ready_at || null })) : [],
     };
   }
@@ -406,7 +419,10 @@
     if (m("jobs", "*") && method === "DELETE") { delete db.jobs[j.id]; return { ok: true }; }
     if (m("jobs", "*")) return jobView(j);
     if (m("jobs", "*", "source")) return { filename: j.filename, kind: "py", lines: j.lines, cells: null, syntax_error: false };
-    if (m("jobs", "*", "retry")) return { ok: true };
+    if (m("jobs", "*", "retry")) {
+      if (j.error) { j.error = null; j.stageIdx = 0; run(j); }
+      return { ok: true };
+    }
     if (m("jobs", "*", "results")) {
       const out = j.concepts.map((c) => {
         const b = j.bundles[c.id];

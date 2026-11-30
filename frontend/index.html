@@ -64,10 +64,14 @@
               </span>
             </span>
           </button>
-          <a class="icon-btn" href="#/jobs" aria-label="학습 기록 알림">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
-            <span class="dot" id="bellDot" aria-hidden="true" hidden></span>
-          </a>
+          <!-- 알림: 종을 누르면 알림 목록이 열린다 (js/app.js) -->
+          <div class="bell" id="bell">
+            <button class="icon-btn" id="bellBtn" type="button" aria-label="알림" aria-expanded="false" aria-controls="bellPanel">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+              <span class="dot" id="bellDot" aria-hidden="true" hidden></span>
+            </button>
+            <section class="bell-pop" id="bellPanel" aria-label="알림 목록" tabindex="-1" hidden></section>
+          </div>
           <a class="avatar" id="avatar" href="#/me" aria-label="내 프로필">나</a>
         </div>
       </header>

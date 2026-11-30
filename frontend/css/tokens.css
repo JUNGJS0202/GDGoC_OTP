@@ -21,6 +21,10 @@
   /* 색 — 선택된 탭 */
   --c-black: #111318;
 
+  /* 프로필: 데스크탑 프로필 카드와 모바일 오른쪽 위 아바타가 같이 쓴다 (다크 모드 값은 dark.css) */
+  --profile-bg: linear-gradient(155deg, #2b3040 0%, #12151c 70%);
+  --profile-face: rgba(255, 255, 255, .12);   /* 그 위 글자 동그라미 */
+
   /* 색 — 상태 (채점 결과 met / partial / missing, 구현 점검) */
   --c-ok: #2f9e6e;
   --c-ok-soft: #dcf1e7;

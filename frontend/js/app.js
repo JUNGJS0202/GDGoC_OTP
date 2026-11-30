@@ -93,7 +93,7 @@
     if (cleanup) { try { cleanup(); } catch { /* 무시 */ } cleanup = null; }
     if (user) await Progress.ready(); // 서버의 포인트 · 출석 · 상점 기록을 받은 뒤에 그린다 (js/progress.js)
     if (my !== routeSeq || r.path !== parse().path) return;
-    if (!soft) Side.render(guest ? null : ctx);
+    if (!soft) { openBell(false); Side.render(guest ? null : ctx); }
 
     // 탭바 · 헤더
     document.querySelectorAll(".tab").forEach((t) => {
@@ -167,25 +167,110 @@
 
   window.addEventListener("hashchange", () => route());
 
-  // ── 알림 점: 만드는 중인 과제가 있으면 깜빡, 다 된 과제를 아직 안 봤으면 표시 ──
+  // ── 알림: 과제 목록(GET /api/jobs)으로 만든다 (알림용 서버 기능은 없음) ──
+  //   busy = 레슨을 만드는 중 · ready = 다 됐는데 아직 안 열어 본 레슨 · failed = 만들지 못했는데 아직 안 열어 본 과제
+  //   종의 점: 알림이 하나라도 있으면 보인다 (종류와 상관없이 같은 색, 움직이지 않음)
+  //   종을 누르면 목록이 열리고, 알림을 누르면 학습 기록으로 간다. X로 지운 알림은 이 브라우저에 "과제:상태"로 저장하고
+  //   과제 상태가 바뀌면 기록을 버린다 ("만드는 중"을 지워도 "새 레슨" 알림은 온다)
+  const NOTICE_OFF = "otp.notice.off";
+  const bell = document.getElementById("bell");
+  const bellBtn = document.getElementById("bellBtn");
+  const bellPanel = document.getElementById("bellPanel");
   const dot = document.getElementById("bellDot");
-  function setBell(state) {
-    dot.hidden = !state;
-    dot.classList.toggle("is-pulse", state === "busy");
+  let bellJobs = null;      // 마지막으로 받은 과제 목록 (아직 못 받았으면 null)
+  let bellFailed = false;
+  let bellDrawn = "";       // 그려 둔 내용. 같으면 다시 그리지 않는다 (15초마다 확인해도 포커스가 유지되게)
+  const isBusy = (j) => UI.PROCESSING.includes(j.status);
+  const noticeKey = (j) => j.job_id + ":" + (isBusy(j) ? "busy" : j.status);
+  function notices() {
+    const seen = new Set(store.get("otp.seen", []));
+    const off = new Set(store.get(NOTICE_OFF, []));
+    return (bellJobs || []).filter((j) => (isBusy(j) || j.status === "failed" || (j.status === "ready" && !seen.has(j.job_id))) && !off.has(noticeKey(j)));
+  }
+  function hideNotice(key) {
+    store.set(NOTICE_OFF, [...new Set([...store.get(NOTICE_OFF, []), key])]);
+    syncBell();
+  }
+  /** 실패한 과제를 열어 이유를 봤으면 그 알림을 지운다 (js/views/job.js) */
+  const markFailedSeen = (jobId) => hideNotice(jobId + ":failed");
+  /** 다시 시도하면 지운 기록을 버려, 또 실패했을 때 알림이 새로 오게 한다 (15초 확인 사이에 곧바로 실패해도) */
+  function retried(jobId) {
+    store.set(NOTICE_OFF, store.get(NOTICE_OFF, []).filter((k) => !k.startsWith(jobId + ":")));
+    setBell(true);
+    refreshBell();
+  }
+  function syncBell() {
+    if (bellJobs) setBell(notices().length > 0);
+    if (!bellPanel.hidden) drawBell();
+  }
+  function drawBell() {
+    const list = notices();
+    const now = JSON.stringify([!!bellJobs, bellFailed, list.map((j) => [j.job_id, j.status, j.title])]);
+    if (now === bellDrawn) return;
+    bellDrawn = now;
+    const hadFocus = bellPanel.contains(document.activeElement);
+    UI.replace(bellPanel,
+      h("h2.bell-pop__title", "알림"),
+      !bellJobs ? h("p.bell-pop__empty", bellFailed ? "알림을 불러오지 못했어요." : UI.spinner("불러오는 중…"))
+        : !list.length ? h("p.bell-pop__empty", "새 알림이 없어요.")
+        : h("ul.bell-list", list.map((j) => {
+          const failed = j.status === "failed";
+          const title = j.title || (failed ? "제목 없는 과제" : "제목 만드는 중…");
+          const head = isBusy(j) ? "레슨을 만들고 있어요" : failed ? "레슨을 만들지 못했어요" : "새 레슨이 도착했어요";
+          const sub = isBusy(j) ? UI.LABEL.stage[j.status] + " 중" : failed ? "과제를 열어 이유를 확인해 주세요" : null;
+          return h("li.bell-item" + (failed ? ".is-failed" : ""),
+            h("a.bell-item__link", { href: "#/jobs", onclick: () => openBell(false) },
+              h("span.bell-item__icon", isBusy(j) ? UI.spinner() : icon(failed ? "warn" : "sparkle", 20)),
+              h("span.bell-item__main",
+                h("strong", head),
+                h("span.bell-item__name", title),
+                sub ? h("span.bell-item__sub", sub) : null)),
+            h("button.x-btn.bell-item__x", { type: "button", "aria-label": `알림 지우기: ${head}, ${title}`, title: "알림 지우기", onclick: () => hideNotice(noticeKey(j)) }, icon("x", 16)));
+        })));
+    if (hadFocus) bellPanel.focus({ preventScroll: true });   // 지운 알림과 함께 포커스가 사라지지 않게
+  }
+  function openBell(on) {
+    if (on === !bellPanel.hidden) return;
+    bellPanel.hidden = !on;
+    bellBtn.setAttribute("aria-expanded", String(on));
+    if (on) { syncBell(); refreshBell(); }
+  }
+  bellBtn.addEventListener("click", () => openBell(bellPanel.hidden));
+  // 바깥을 누르거나, Tab으로 벗어나거나, Esc를 누르면 닫는다
+  document.addEventListener("pointerdown", (e) => { if (!bell.contains(e.target)) openBell(false); });
+  bell.addEventListener("focusout", (e) => { if (e.relatedTarget && !bell.contains(e.relatedTarget)) openBell(false); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || bellPanel.hidden) return;
+    openBell(false);
+    bellBtn.focus();
+  });
+  function setBell(on) {
+    dot.hidden = !on;
+    bellBtn.setAttribute("aria-label", on ? "알림 · 새 알림 있음" : "알림");
   }
   function markSeen(jobId) {
     const seen = new Set(store.get("otp.seen", []));
     seen.add(jobId);
     store.set("otp.seen", [...seen].slice(-100));
+    syncBell();
   }
   async function refreshBell() {
-    if (!ctx || !ctx.user) return setBell(false);
+    const id = ctx && ctx.user && ctx.user.user_id;
+    if (!id) return setBell(false);
+    const same = () => ctx && ctx.user && ctx.user.user_id === id;   // 기다리는 사이 로그아웃 · 계정 변경
     try {
       const jobs = await API.jobs.list();
-      const seen = new Set(store.get("otp.seen", []));
-      if (jobs.some((j) => UI.PROCESSING.includes(j.status))) setBell("busy");
-      else setBell(jobs.some((j) => j.status === "ready" && !seen.has(j.job_id)) ? "new" : false);
-    } catch { /* 알림 점은 실패해도 무시 */ }
+      if (!same()) return;
+      bellJobs = jobs;
+      bellFailed = false;
+      const keys = new Set(jobs.map(noticeKey));
+      const off = store.get(NOTICE_OFF, []);
+      if (off.some((k) => !keys.has(k))) store.set(NOTICE_OFF, off.filter((k) => keys.has(k)));
+    } catch {
+      if (!same()) return;
+      bellFailed = true;   // 받아 둔 목록이 있으면 그대로 두고, 없을 때만 열린 목록에 알린다
+    }
+    syncBell();
   }
 
   // ── 사용자: 로그인 · 학습메이트 변경 · 로그아웃 때마다 ctx와 사용자별 저장 공간을 맞춘다 ──
@@ -203,7 +288,7 @@
         if (used.length) setTimeout(() => UI.toast(`스트릭 정지권 ${used.length}개를 써서 연속 학습을 지켰어요 ❄`), 800);
       }).catch((e) => UI.toast(`포인트 · 출석 기록을 불러오지 못했어요. ${e.message}`, "error"));
     }
-    if (!u) setBell(false);
+    if (!u) { bellJobs = null; bellFailed = false; openBell(false); setBell(false); }
   }
   /** 오른쪽 위 아바타: 상점에서 산 프로필 이미지를 쓰고 있으면 그 그림, 아니면 아이디 첫 글자.
    *  오른쪽 아래에 지금까지 받은 가장 높은 연속 학습 뱃지 (js/badges.js) */
@@ -323,7 +408,7 @@
     /** 지금 화면이 놓은 파일을 직접 받을 때 (올리기 화면). null이면 올리기 화면으로 넘긴다 */
     setDropTarget: (fn) => { dropTarget = fn; },
     rerender: (soft) => route(soft === true),
-    setBell, markSeen, refreshBell,
+    setBell, markSeen, markFailedSeen, retried, refreshBell,
     ctx: () => ctx,
     /** 로그인 · 가입 성공 뒤 (js/views/login.js). 가려던 화면으로, 학습메이트를 안 골랐으면 고르기 화면으로 */
     signedIn(u, destination) {

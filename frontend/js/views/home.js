@@ -6,13 +6,12 @@
  *   PetCard        학습메이트 + 말풍선(남은 추가 질문 → 다음 개념 인사) + 친밀도   ※ 학습메이트 없이(pet_id = none) 쓰면 숨김
  *   StreakCard     윗줄: 불꽃 · "N일 연속 학습!" · 작은 응원 한마디 / 아랫줄: 이번 주 월~일 출석 (js/streak.js)
  *   새 과제 올리기   데스크탑과 같은 카드 (폴더 탭: 파일 고르기 | 코드 붙여넣기), 크기만 작게
- *   StatCard ×2    평균 이해도 = results.overall (이미 0~100) / 통과한 개념 = n_passed / n_total
- *   AssignmentCard 과제 제목, 개념 이름, 개념별 막대(통과/시도함/안 함)
- *   ExplainCTA     order순으로 아직 통과 못 한 첫 개념(레슨 준비된 것)의 설명 과제 rubric.task
+ *   그 아래는 데스크탑과 같은 요소를 한 줄로: 출석 잔디 → 개념 탭 → 현재 과제 카드(평균 이해도 · 통과 수) → 개념 카드
  *
  * 데스크탑 (UI.desk, 레퍼런스 대시보드 구조)
  *   Hero           캐릭터 자리(그림은 아직) | 학습메이트 인사 + 제목 + 설명 과제 바(검색창 자리)
  *   새 과제 올리기   왼쪽 위 폴더 탭(파일 고르기 | 코드 붙여넣기) + 큰 끌어다 놓기 칸 / 코드 입력 → App.handoff
+ *   출석 잔디       정사각형 칸, 카드 너비에 들어가는 만큼의 기간 (js/streak.js)
  *   개념 탭        전체 / 남은 개념 / 통과
  *   카드 그리드     큰 카드 = 현재 과제(+ 평균 이해도·통과 수), 작은 카드 = 개념별 점수와 바로가기
  *   오른쪽 패널(프로필·내 과제·학습 캘린더)은 js/side.js
@@ -84,18 +83,6 @@
   /** 출석 잔디 + 포인트 · 정지권 (js/streak.js Streak.grassCard, 프로필과 같은 카드) */
   const grassCard = () => Streak.grassCard();
 
-  function stats(res) {
-    return h("section.stats",
-      h("article.card.stat.stat--blue",
-        h("span.stat__icon.stat__icon--solid", icon("target", 22)),
-        h("p.stat__value", h("strong", res && res.overall != null ? Math.round(res.overall) : "–"), h("span", "%")),
-        h("p.stat__label", "평균 이해도")),
-      h("article.card.stat",
-        h("span.stat__icon", icon("check", 22)),
-        h("p.stat__value", h("strong", res ? res.n_passed : "–"), h("span", res ? "/ " + res.n_total : "")),
-        h("p.stat__label", "통과한 개념")));
-  }
-
   function emptyAssignment() {
     return h("section.card.assignment.assignment--empty", { "aria-label": "과제 없음" },
       h("h2", "아직 과제가 없어요"),
@@ -105,8 +92,7 @@
         h("a.round-btn", { href: "#/upload", "aria-label": "과제 올리기" }, icon("upload", 22))));
   }
 
-  /** opts.stats: 데스크탑 큰 카드처럼 평균 이해도·통과 수를 카드 안에 함께 보여 줌 */
-  function assignment(job, res, opts = {}) {
+  function assignment(job, res) {
     const concepts = [...(job.concepts || [])].sort((a, b) => a.order - b.order);
     const byId = Object.fromEntries((res ? res.concepts : []).map((c) => [c.id, c]));
     const busy = PROCESSING.includes(job.status);
@@ -126,34 +112,23 @@
       h("h2", job.title || "제목 만드는 중…"),
       h("p.assignment__meta", concepts.length ? concepts.map((c) => c.name).join(" · ") : busy ? "개념을 찾고 있어요…" : ""),
       h("div.assignment__concepts", segs),
-      opts.stats ? h("div.assignment__stats",
+      h("div.assignment__stats",
         h("div.mini-stat",
           h("strong", res && res.overall != null ? Math.round(res.overall) : "–", h("small", "%")),
           h("span", "평균 이해도")),
         h("div.mini-stat",
           h("strong", res ? res.n_passed : "–", h("small", res ? " / " + res.n_total : "")),
-          h("span", "통과한 개념"))) : null,
+          h("span", "통과한 개념"))),
       h("div.assignment__bottom",
         h("span.pill.pill--soft" + (busy ? ".is-busy" : ""), busy ? UI.spinner(status) : status),
         h("a.round-btn", { href: "#/job/" + encodeURIComponent(job.job_id), "aria-label": "과제 열기" }, icon("open", 22))));
   }
 
-  function cta(job, next, task, pet) {
-    if (!job) {
-      return h("a.cta", { href: "#/upload", "aria-label": "과제 올리기" },
-        h("h2", "과제", h("br"), "올리기"),
-        h("p.cta__prompt", "파일을 올리거나 코드를 붙여 넣으면 돼요."),
-        h("span.cta__btn", icon("arrow", 22)));
-    }
-    if (!next) {
-      return h("a.cta", { href: `#/job/${encodeURIComponent(job.job_id)}/results` },
-        h("h2", "결과", h("br"), "보기"),
-        h("p.cta__prompt", PROCESSING.includes(job.status) ? "레슨이 준비되면 바로 시작할 수 있어요." : "모든 개념을 통과했어요! 복습 목록을 볼까요?"),
-        h("span.cta__btn", icon("arrow", 22)));
-    }
-    return h("a.cta", { href: `#/job/${encodeURIComponent(job.job_id)}/c/${encodeURIComponent(next.id)}` },
-      h("h2", pet ? "학습메이트에게" : "직접", h("br"), "설명하기"),
-      h("p.cta__prompt", task ? ["“", UI.inline(task), "”"] : next.name),
+  /** 과제가 없을 때 옆에 두는 블루 카드 */
+  function uploadCta() {
+    return h("a.cta", { href: "#/upload", "aria-label": "과제 올리기" },
+      h("h2", "과제", h("br"), "올리기"),
+      h("p.cta__prompt", "파일을 올리거나 코드를 붙여 넣으면 돼요."),
       h("span.cta__btn", icon("arrow", 22)));
   }
 
@@ -201,18 +176,18 @@
     if (pc) pc.say(Pet.line("home.noJob"), true);
     // 과제 올리기 카드는 데스크탑과 같은 것을 스트릭 아래에. 데이터를 받은 뒤에도 같은 요소를 다시 써서 입력 중인 코드가 유지된다
     const up = uploadCard();
-    UI.put(root, hero, pc ? pc.card : null, streakCard(), grassCard(), up, stats(null), h("div.skeleton.skeleton--card"));
+    UI.put(root, hero, pc ? pc.card : null, streakCard(), up, gridSkeleton());
 
     const d = await load();
     hero.lastChild.textContent = heroPill(d);
     if (!d.job) {
-      UI.replace(root, hero, pc ? pc.card : null, streakCard(), grassCard(), up, stats(null), emptyAssignment());
+      UI.replace(root, hero, pc ? pc.card : null, streakCard(), up, grassCard(), learnList(d));
       pc && pc.say(Pet.line("home.empty"), true);
       pc && pc.setLines(Pet.lines("home.emptyTaps"));
       return;
     }
-    const { job, res, next, detail, busy, greet } = d;
-    UI.replace(root, hero, pc ? pc.card : null, streakCard(), grassCard(), up, stats(res), assignment(job, res), cta(job, next, detail && detail.task, pet));
+    const { job, next, busy, greet } = d;
+    UI.replace(root, hero, pc ? pc.card : null, streakCard(), up, grassCard(), learnList(d));
 
     if (pc) {
       pc.say(greet, true);
@@ -286,7 +261,9 @@
       h("span.dh-drop__icon", icon("upload", 34)),
       h("strong.dh-drop__title", "새 과제 올리기"),
       h("span.dh-drop__desc", UI.desk.matches ? "파일을 끌어다 놓거나 눌러서 고르세요. 화면 어디에 놓아도 받아요." : "눌러서 과제 파일을 고르세요."),
-      h("span.dh-drop__chips", Formats.CHIPS.map((c) => h("span.chip", c))));
+      // 모바일은 3개씩 두 줄, 데스크탑은 한 줄 (css .dh-drop__row)
+      h("span.dh-drop__chips", [Formats.CHIPS.slice(0, 3), Formats.CHIPS.slice(3)].map((row) =>
+        h("span.dh-drop__row", row.map((c) => h("span.chip", c))))));
     // 놓기 자체는 app.js 전역 드롭이 받는다. 여기서는 위에 올라왔을 때 강조만 (preventDefault 하지 않음)
     drop.addEventListener("dragenter", () => drop.classList.add("is-over"));
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("is-over")));
@@ -356,17 +333,14 @@
         h("span.dh-concept__go", icon("arrow", 20))));
   }
 
-  async function desktop(root, pet) {
-    UI.put(root, deskHero(pet, null), uploadCard(), h("div.dh-grid", h("div.skeleton.dh-skel--big"), h("div.skeleton"), h("div.skeleton")));
-    const d = await load();
-    const hero = deskHero(pet, d);
+  const gridSkeleton = () => h("div.dh-grid", h("div.skeleton.dh-skel--big"), h("div.skeleton"), h("div.skeleton"));
 
+  /** 홈 아래쪽 (모바일 · 데스크탑 같은 요소): 개념 탭 + 현재 과제 카드 + 개념 카드. 과제가 없으면 안내 카드 */
+  function learnList(d) {
     if (!d.job) {
-      UI.replace(root, hero, uploadCard(), grassCard(),
-        h("section.dh-list",
-          h("div.dh-list__head", h("h2.dh-list__title", "내 과제")),
-          h("div.dh-grid", emptyAssignment(), cta(null))));
-      return;
+      return h("section.dh-list",
+        h("div.dh-list__head", h("h2.dh-list__title", "내 과제")),
+        h("div.dh-grid", emptyAssignment(), uploadCta()));
     }
     const { job, res, byId, busy } = d;
     const concepts = [...job.concepts].sort((a, b) => a.order - b.order);
@@ -383,18 +357,23 @@
         return filter === "all" || (filter === "pass" ? passed : !passed);
       });
       UI.replace(grid,
-        assignment(job, res, { stats: true }),
+        assignment(job, res),
         ...shown.map((c) => conceptCard(job, c, byId[c.id])),
         shown.length ? null : h("p.card.dh-none", busy ? "개념을 찾고 있어요…" : filter === "pass" ? "아직 통과한 개념이 없어요." : "남은 개념이 없어요. 모두 통과!"));
     };
     draw();
-    UI.replace(root, hero, uploadCard(), grassCard(),
-      h("section.dh-list",
-        h("div.dh-list__head",
-          tabs,
-          h("a.chip.chip--link", { href: `#/job/${encodeURIComponent(job.job_id)}/results` }, "결과 · 복습")),
-        grid));
-    if (busy) return watch(job);
+    return h("section.dh-list",
+      h("div.dh-list__head",
+        tabs,
+        h("a.chip.chip--link", { href: `#/job/${encodeURIComponent(job.job_id)}/results` }, "결과 · 복습")),
+      grid);
+  }
+
+  async function desktop(root, pet) {
+    UI.put(root, deskHero(pet, null), uploadCard(), gridSkeleton());
+    const d = await load();
+    UI.replace(root, deskHero(pet, d), uploadCard(), grassCard(), learnList(d));
+    if (d.busy) return watch(d.job);
   }
 
   window.Views.home = async function (root, _params, ctx) {

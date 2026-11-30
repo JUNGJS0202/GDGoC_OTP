@@ -164,7 +164,7 @@
   function resetMock() {
     const b = h("button.btn.btn--ghost", { type: "button" }, icon("refresh", 18), "미리보기 기록 초기화");
     b.onclick = () => {
-      if (!confirm("포인트 · 출석 · 상점 구매 · 친밀도 · 통과 기록을 처음 상태로 돌릴까요? (미리보기에서만)")) return;
+      if (!confirm("포인트 · 출석 · 상점 구매 · 친밀도 · 통과 기록 · 지운 알림을 처음 상태로 돌릴까요? (미리보기에서만)")) return;
       Progress.resetMock();
       UI.toast("처음 상태로 돌렸어요. 새로고침합니다.");
       setTimeout(() => location.reload(), 700);
@@ -203,7 +203,7 @@
     UI.put(root, Badges.shelf());   // 연속 학습 뱃지 (js/badges.js)
 
     const rerender = () => App.rerender(true);
-    UI.put(root, Streak.grassCard({ title: "내 출석 잔디", summary: true }));
+    UI.put(root, Streak.grassCard({ title: "내 출석 잔디" }));
     if (ctx.pet) UI.put(root, wardrobe(rerender), avatars(rerender));
     else UI.put(root, locked("액세서리"), locked("프로필 이미지"));
 
@@ -212,7 +212,7 @@
     out.onclick = () => UI.busy(out, "로그아웃 중…", () => App.signOut());
 
     UI.put(root, h("div.me-pair",
-      h("section.card.form-card",
+      h("section.card.form-card.me-account",
         h("h3.form-label", "계정"),
         h("ul.kv",
           h("li", h("span", "아이디"), h("b", u.username)),
@@ -221,7 +221,7 @@
           API.MOCK ? h("li", h("span", "모드"), h("b", "미리보기 (가짜 서버)")) : null),
         API.MOCK ? h("div.row-btns", previewCelebrate(ctx), previewBadge(ctx), resetMock()) : null,
         h("div.me-actions", pwButton(), out)),
-      h("section.card.form-card", h("h3.form-label", "서버 상태"), health)));
+      h("section.card.form-card.me-server", h("h3.form-label", "서버 상태"), health)));
 
     try {
       const hs = await API.health();
@@ -230,7 +230,7 @@
         h("li", h("span", "앱"), dot(hs.app === "ok")),
         h("li", h("span", "데이터베이스"), dot(hs.db)),
         h("li", h("span", "AI 서버"), dot(hs.llm && hs.llm.ok)),
-        h("li", h("span", "대기 중인 과제"), h("b", hs.queue + "개")));
+        h("li", h("span", "대기 과제"), h("b", hs.queue + "개")));
     } catch (e) {
       health.replaceChildren(h("li", h("span", "상태를 불러오지 못했어요"), h("span.dot-st.is-bad", e.message)));
     }

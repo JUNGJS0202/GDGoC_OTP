@@ -1,8 +1,9 @@
 /*
  * 데스크탑 오른쪽 패널 — 레퍼런스(대시보드형) 구조. 모바일에서는 그리지 않는다 (css/desktop.css 에서도 숨김).
  *
- *   ProfileCard   어두운 카드: 캐릭터 자리(그림은 아직) · 이름 · 연속 학습 / 최고 기록 / 친밀도(또는 과제 수)
+ *   ProfileCard   어두운 카드: 캐릭터 자리(그림은 아직) · 이름 · 연속 학습 / 최고 기록 / 친밀도(또는 과제 수). 카드 전체를 누르면 프로필로
  *   내 과제        탭(학습 중 / 전체, 같은 너비) + 과제 목록, 오른쪽 링 = 평균 이해도(results.overall)
+ *                  스크롤바 없음. 넘치는 과제는 스트릭 카드 뒤로 가려지고 맞닿는 곳이 흐려진다 (휠로 넘겨 봄)
  *   학습 캘린더     월~일 7칸, 출석한 날 점, 오늘 강조, ‹ › 로 주 이동 (js/streak.js)
  *                  아래에서 올라온 시트처럼: 위 손잡이를 끌어내리거나 누르면 한 줄(불꽃 · N일 연속 · 한마디)로 접힌다.
  *                  탭(학습 중 / 전체)을 고르거나, 마우스를 '탭 + 과제 목록' 위에 두고 아래로 스크롤하면 저절로 접히고,
@@ -51,18 +52,18 @@
     const streak = Streak.count();
     const bond = window.Bond ? Bond.get() : 0;
     const stat = (label, value, unit) => h("div.side-stat", h("span", label), h("strong", value, unit ? h("small", unit) : null));
-    return h("section.side-profile", { "aria-label": "프로필" },
+    // 카드 전체를 누르면 프로필 탭으로 (안에는 다른 링크 · 버튼을 넣지 않는다)
+    return h("a.side-profile", { href: "#/me", title: "프로필 보기" },
       h("div.side-profile__top",
         // 프로필 자리: 상점에서 산 프로필 이미지를 쓸 때만 그 그림, 아니면 아이디 첫 글자 (헤더 아바타와 같음).
         // 오른쪽 아래에 지금까지 받은 가장 높은 연속 학습 뱃지 (js/badges.js)
-        h("a.side-profile__face", { href: "#/me", "aria-label": `내 프로필${Badges.current() ? " · " + Badges.current().name + " 뱃지" : ""}` },
+        h("div.side-profile__face",
           h("div.char-slot.char-slot--sm" + (pet && Progress.avatar ? ".has-avatar" : ".is-initial"),
             pet && Progress.avatar ? h("img", { src: Progress.ITEMS[Progress.avatar].img, alt: "" }) : name.slice(0, 1).toUpperCase()),
           Badges.mini(24)),
         h("div.side-profile__who",
           h("p.side-profile__name", pet ? Pet.NAME : name),
-          h("p.side-profile__sub", pet ? `${name}의 학습메이트` : "학습메이트 없이 공부 중")),
-        h("a.side-profile__more", { href: "#/me", "aria-label": "프로필 열기" }, icon("more", 22))),
+          h("p.side-profile__sub", pet ? `${name}의 학습메이트` : "학습메이트 없이 공부 중"))),
       h("div.side-stats",
         stat("연속 학습", streak, "일"),
         stat("최고 기록", Math.max(Streak.best(), streak), "일"),
@@ -84,7 +85,7 @@
     const draw = () => {
       tabs.replaceChildren(...TABS.map(([id, name]) => h("button.side-tab" + (id === tab ? ".is-on" : ""), {
         type: "button", role: "tab", "aria-selected": String(id === tab),
-        onclick: () => { tab = id; picked = true; draw(); setSheet(true, "auto"); },   // 목록을 보려는 것 → 시트를 접어 자리를 내줌
+        onclick: () => { tab = id; picked = true; draw(); markMore(); setSheet(true, "auto"); },   // 목록을 보려는 것 → 시트를 접어 자리를 내줌
       }, name)));
       const rows = (jobs || []).filter((j) => inTab(tab, j, resById[j.job_id]));
       if (!jobs) { list.replaceChildren(h("p.side-empty", UI.spinner("불러오는 중…"))); return; }
@@ -106,9 +107,18 @@
           busy ? h("span.side-job__spin", UI.spinner()) : UI.ring(res ? res.overall : null, { size: 44 }));
       }));
     };
-    draw();
-    list.addEventListener("scroll", () => setSheet(list.scrollTop > 6, "auto"), { passive: true });
     const block = h("section.side-block.side-block--jobs", { "aria-label": "내 과제" }, tabs, list);
+    // 스트릭 카드에 가려진 과제가 더 있으면 맞닿는 곳을 흐리게 (css/desktop.css .has-more). 끝까지 내리면 선명하게
+    const hidden = () => list.scrollHeight - list.clientHeight;
+    const markMore = () => block.classList.toggle("has-more", hidden() - list.scrollTop > 10);
+    new ResizeObserver(markMore).observe(list);
+    draw();
+    list.addEventListener("scroll", () => {
+      markMore();
+      if (list.scrollTop > 6) setSheet(true, "auto");
+      // 시트가 접히며 목록이 길어져 저절로 맨 위가 된 것(넘칠 게 없음)은 빼고, 직접 맨 위로 올렸을 때만 펼친다
+      else if (hidden() > 6) setSheet(false, "auto");
+    }, { passive: true });
     // 마우스가 '학습 중 · 전체' 탭과 과제 목록 위에 있을 때만: 휠을 내리면 접고, 목록 맨 위에서 올리면 (저절로 접혔던 것만) 펼친다
     block.addEventListener("wheel", (e) => {
       if (e.deltaY > 4) setSheet(true, "auto");

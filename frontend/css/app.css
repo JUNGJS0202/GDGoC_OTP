@@ -17,12 +17,38 @@ code { font-family: var(--font-mono); }
 /* 화면 하나 = .view__page 한 칸 (js/app.js). 자리를 차지하지 않아 자식들이 .view 의 flex 줄에 그대로 놓인다 */
 .view__page { display: contents; }
 .view__page > .hero { margin: 8px 0 6px; }
-.view__page > .pet-card, .view__page > .stats, .view__page > .assignment { margin-bottom: 0; }
+.view__page > .pet-card { margin-bottom: 0; }
 
 /* ── 헤더 보강 ── */
 .header__logo { flex: 1; }
-.icon-btn .dot.is-pulse { animation: pulse 1.4s ease-in-out infinite; background: var(--c-primary); }
-@keyframes pulse { 50% { transform: scale(1.5); opacity: .55; } }
+/* 알림 목록: 헤더 오른쪽 끝에 맞춰 아래로 열린다 (모바일은 헤더 너비 안에서) */
+.header { position: relative; }
+.bell-pop {
+  position: absolute; top: calc(100% + 12px); right: 0; z-index: 20; width: min(360px, 100%); padding: 16px 12px 12px;
+  border-radius: 22px; background: var(--c-surface); box-shadow: var(--nm-raised), 0 0 0 1px rgba(140, 152, 190, .2);
+  animation: bell-in .26s cubic-bezier(.2, .8, .3, 1) backwards;
+}
+/* 위 → 아래로 펼쳐짐 (-40px = 그림자가 잘리지 않는 여유) */
+@keyframes bell-in {
+  from { opacity: 0; transform: translateY(-12px); clip-path: inset(-40px -40px 100% -40px); }
+  to { opacity: 1; transform: none; clip-path: inset(-40px); }
+}
+.bell-pop:focus { outline: none; }
+.bell-pop__title { padding: 0 8px 10px; font-size: var(--fs-heading); font-weight: 800; }
+.bell-pop__empty { padding: 18px 8px 22px; font-size: var(--fs-body-sm); color: var(--c-ink-mute); text-align: center; }
+.bell-list { display: flex; flex-direction: column; gap: 8px; max-height: min(56vh, 420px); margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: none; border-radius: 16px; }
+.bell-list::-webkit-scrollbar { display: none; }
+.bell-item { position: relative; flex: none; }
+.bell-item__link { display: flex; align-items: flex-start; gap: 12px; padding: 12px 46px 12px 12px; border-radius: 16px; background: var(--c-bg); transition: background .15s ease; }
+.bell-item__link:hover { background: var(--c-primary-tint); }
+.bell-item__link:focus-visible { outline-offset: -2.5px; border-radius: 16px; }
+.bell-item__icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: var(--c-surface); color: var(--c-primary-text, var(--c-primary)); }
+.bell-item.is-failed .bell-item__icon { background: var(--c-bad-soft); color: var(--c-bad); }
+.bell-item__main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bell-item__main strong { font-size: var(--fs-body-sm); font-weight: 700; }
+.bell-item__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-meta); color: var(--c-ink-sub); }
+.bell-item__sub { font-size: var(--fs-caption); color: var(--c-ink-mute); }
+.bell-item__x { position: absolute; top: 6px; right: 6px; }
 .icon-btn--primary { width: var(--icon-btn); height: var(--icon-btn); flex: none; background: var(--c-primary); color: #fff; }
 .icon-btn--primary:disabled { opacity: .6; }
 .avatar { font-size: 15px; }
@@ -174,8 +200,7 @@ code { font-family: var(--font-mono); }
 .choices--3 { grid-template-columns: repeat(3, 1fr); }
 .choices--2 { grid-template-columns: repeat(2, 1fr); }
 .choice__emoji { font-size: 30px; line-height: 1; margin-bottom: 4px; }
-.choice__emoji--svg { display: block; width: 30px; height: 30px; color: var(--c-primary); }
-.choice input:checked + .choice__body .choice__emoji--svg { color: #fff; }
+.choice__emoji--img { display: block; width: 30px; height: 30px; object-fit: contain; }
 .choice input:checked + .choice__body .choice__emoji { filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .25)); }
 .choice { cursor: pointer; }
 .choice__body {
@@ -585,10 +610,26 @@ a.crow:active { background: rgba(67, 99, 200, .1); }
 /* 계정 카드 아래: [비밀번호 재설정 | 로그아웃] 가로로 같은 너비 */
 .me-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .me-actions .btn { width: 100%; padding: 0 10px; white-space: nowrap; }
-/* 계정 · 서버 상태: 넓은 화면에서는 좁은 카드 두 개를 나란히 (높이 맞춤) */
+/* 계정 · 서버 상태: 데스크탑은 카드 두 개를 나란히(높이 맞춤), 모바일은 계정 아래에 서버 상태.
+ * 나누는 기준은 UI.desk와 같은 1024px (그 아래는 앱 너비가 430px라 나란히 두면 찌그러진다) */
 .me-pair { display: grid; gap: 16px; align-items: stretch; }
-@media (min-width: 720px) { .me-pair { grid-template-columns: 1fr 1fr; } }
 .me-pair > .card { margin: 0; }
+@media (min-width: 1024px) { .me-pair { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1023px) {
+  .me-account { gap: 10px; padding: 16px 18px; }
+  .me-account .kv li { padding: 5px 0; font-size: 14px; }
+  .me-account .row-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .me-account .row-btns .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .me-account .btn { height: var(--btn-h-sm); padding: 0 8px; font-size: 13px; gap: 5px; white-space: nowrap; }
+  /* 서버 상태 2행(이름 · 상태) × 4열 */
+  .me-server { gap: 10px; padding: 16px 14px; }
+  .me-server .form-label { padding: 0 4px; }
+  .me-server .kv { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .me-server .kv li { flex-direction: column; justify-content: space-between; gap: 6px; padding: 4px 2px; font-size: 12px; text-align: center; word-break: keep-all; }
+  .me-server .kv li + li { border-top: 0; border-left: 1px solid rgba(140, 152, 190, .2); }
+  .me-server .kv li:only-child { grid-column: 1 / -1; }   /* 불러오는 중 · 실패 */
+  .me-server .kv b, .me-server .dot-st { font-size: 13px; }
+}
 /* 학습메이트 없이: 잠긴 칸 */
 .me-locked__title { display: inline-flex; align-items: center; gap: 8px; }
 .me-locked__title svg { color: var(--c-ink-mute); }
@@ -838,5 +879,5 @@ body.is-guest .app { padding-bottom: 48px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .view.is-in, [data-mood] > svg *, .pet__cloud *, .drop-overlay *, .spin, .skeleton, .step.is-active .step__dot, .icon-btn .dot.is-pulse { animation: none !important; }
+  .view.is-in, .bell-pop, [data-mood] > svg *, .pet__cloud *, .drop-overlay *, .spin, .skeleton, .step.is-active .step__dot { animation: none !important; }
 }

@@ -127,41 +127,55 @@
     return "꺼지지 않는 불꽃이에요. 정말 대단해요!";
   }
 
+  // 잔디 칸은 어디서나 16px 정사각형 (css/reward.css --cell과 같은 값). 카드 너비에 들어가는 만큼의 주를 보여 주고,
+  // 남는 폭은 칸 사이(가로 · 세로 같게)에 나눠 오른쪽 끝까지 맞춘다. 기록은 최근 400일만 받아서 최대 1년(53주)
+  const CELL = 16, GAP = 4, MAX_WEEKS = 53;
+
   /**
    * 출석 잔디 카드 (홈 · 프로필, 모바일 · 데스크탑 공용). 진하기 = 그날 통과한 개념 수 (js/progress.js)
-   *   weeks   보일 주 수 (기본: 모바일 15주, 데스크탑 26주 ≈ 반년)
-   *   title   카드 제목 · summary true면 연속 · 최고 기록 · 출석한 날 줄을 붙임 (프로필)
+   *   title   카드 제목
    */
-  function grassCard({ weeks, title = "출석 잔디", summary = false } = {}) {
+  function grassCard({ title = "출석 잔디" } = {}) {
     const { h, icon } = UI;
-    const n = weeks || (UI.desk && UI.desk.matches ? 26 : 15);
-    const cols = Progress.grass(n);
-    const months = cols.map((col, i) => {
-      const first = col.find((c) => c.day.endsWith("-01") || (i === 0 && c === col[0]));
-      return h("span.grass__m", first ? Number(first.day.slice(5, 7)) + "월" : "");
-    });
+    const months = h("div.grass__months");
+    const colsEl = h("div.grass__cols");
+    const grass = h("div.grass", { role: "img" },
+      h("div.grass__dow", WEEKDAY.map((d, i) => h("span", i % 2 ? d : ""))),
+      h("div.grass__body", months, colsEl));
     const cell = (c) => h("span.grass__c" + (c.future ? ".is-future" : c.frozen ? ".is-frozen" : ".l" + c.level), {
       title: c.future ? "" : `${c.day} · ${c.frozen ? "정지권으로 쉼" : c.active ? `출석 · 통과 ${c.passed}개` : "쉼"}`,
     });
-    const active = cols.flat().filter((c) => c.active).length;
-    const st = count();
-    return h("section.card.grass-card", { "aria-label": "출석 잔디", style: { "--weeks": String(n) } },
+    const draw = (n) => {
+      const cols = Progress.grass(n);
+      const starts = cols.map((col) => col.find((c) => c.day.endsWith("-01")));
+      // 달이 시작하는 주에 이름을 쓴다. 첫 주에도 쓰되, 바로 다음 주에 새 달이 시작하면 글자가 겹치니 뺀다
+      months.replaceChildren(...cols.map((col, i) => {
+        const first = starts[i] || (i === 0 && !starts[1] ? col[0] : null);
+        return h("span.grass__m", first ? Number(first.day.slice(5, 7)) + "월" : "");
+      }));
+      colsEl.replaceChildren(...cols.map((col) => h("div.grass__col", col.map(cell))));
+      const active = cols.flat().filter((c) => c.active).length;
+      grass.setAttribute("aria-label", `최근 ${n}주 출석 ${active}일`);
+    };
+    const card = h("section.card.grass-card", { "aria-label": "출석 잔디" },
       h("div.grass-card__head",
         h("div.grass-streak", h("p", h("strong", title)),
           Progress.freezes ? h("span.chip.chip--freeze", { title: "스트릭 정지권" }, "❄ " + Progress.freezes) : null),
         h("a.points", { href: "#/shop", "aria-label": "상점 가기" }, h("strong", Progress.points.toLocaleString()), h("span", "P"), icon("arrow", 16))),
-      summary ? h("div.grass-sum",
-        h("span", "연속 ", h("b", st), "일"), h("span", "최고 ", h("b", Math.max(best(), st)), "일"),
-        h("span", `최근 ${n}주 출석 `, h("b", active), "일")) : null,
-      h("div.grass", { role: "img", "aria-label": `최근 ${n}주 출석 ${active}일` },
-        h("div.grass__dow", WEEKDAY.map((d, i) => h("span", i % 2 ? d : ""))),
-        h("div.grass__body",
-          h("div.grass__months", months),
-          h("div.grass__cols", cols.map((col) => h("div.grass__col", col.map(cell)))))),
+      grass,
       h("div.grass-card__foot",
         h("span.grass__legend", "적음", [1, 2, 3, 4].map((l) => h("span.grass__c.l" + l)), "많음",
-          h("span.grass__c.is-frozen", { style: { marginLeft: "10px" } }), "정지권"),
-        h("span.form-hint", byExplain() ? "설명을 제출한 날이 출석이에요" : "앱을 연 날이 출석이에요")));
+          h("span.grass__c.is-frozen", { style: { marginLeft: "10px" } }), "정지권")));
+    let shown = 0;
+    // 높이가 변하지 않는 달 이름 줄의 너비를 잰다 (칸을 다시 그려도 관찰이 되풀이되지 않음)
+    new ResizeObserver(() => {
+      const w = months.clientWidth;
+      if (!w) return;
+      const n = Math.max(2, Math.min(MAX_WEEKS, Math.floor((w + GAP) / (CELL + GAP))));
+      card.style.setProperty("--gap", Math.floor(((w - n * CELL) / (n - 1)) * 100) / 100 + "px");
+      if (n !== shown) draw((shown = n));
+    }).observe(months);
+    return card;
   }
 
   window.Streak = { touch, count, best, week, WEEKDAY, flame, flameButton, ignite, cheer, grassCard };
